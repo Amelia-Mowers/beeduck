@@ -106,14 +106,15 @@ export async function openStage(options: { out: string; editor: { x: number; y: 
     await send('Page.navigate', { url: `${base}/#/p/${projectId}${path ? `/${path}` : ''}` });
     await sleep(1500);
   };
-  /** Put the caret just after the first place `text` appears in the open file. */
-  const caretAfter = async (text: string): Promise<void> => {
+  /** Put the caret just after the first place `text` appears in the open file; `select` also selects that many characters before it. */
+  const caretAfter = async (text: string, select = 0): Promise<void> => {
     const found = await js(`(()=>{
       const content=document.querySelector('.cm-content'); const walker=document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
       let all=''; const nodes=[]; for(let n; (n=walker.nextNode());){ nodes.push([n, all.length]); all+=n.data; }
       const lines=[...content.querySelectorAll('.cm-line')].map(l=>l.textContent).join('\\n');
       const at=all.indexOf(${JSON.stringify(text)}); if(at<0) return false; const end=at+${text.length};
-      const [node,start]=nodes.findLast(([,s])=>s<end); const sel=getSelection(); sel.collapse(node, end-start); content.focus(); return true; })()`);
+      const [node,start]=nodes.findLast(([,s])=>s<end); const sel=getSelection(); content.focus(); sel.collapse(node, end-start);
+      const from=end-${select}; if(${select}){ const [first,firstStart]=nodes.findLast(([,s])=>s<=from); sel.setBaseAndExtent(first, from-firstStart, node, end-start); } return true; })()`);
     if (!found) throw new Error(`"${text}" is not on screen in the editor`);
     await sleep(200);
   };

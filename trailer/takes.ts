@@ -8,14 +8,11 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { DESKTOP, PHONE } from './layout.ts';
 import { openStage, type Stage } from './stage.ts';
 
 const out = process.argv[2] ?? 'trailer/out';
 const wanted = process.argv.slice(3);
-
-/** Where the two windows sit on the screen, for the edit to cut them out. */
-export const DESKTOP = { editor: { x: 0, y: 0, width: 1260, height: 900 }, game: { x: 1280, y: 90, width: 1280, height: 720 } };
-export const PHONE = { editor: { x: 0, y: 0, width: 780, height: 1600 }, game: { x: 880, y: 440, width: 1280, height: 720 } };
 
 const content = (path: string): string => readFileSync(join(import.meta.dirname, '../godot/content', path), 'utf8');
 
@@ -74,12 +71,12 @@ const TAKES: Record<string, { phone?: boolean; film: (stage: Stage) => Promise<v
     await sleep(4000);
     stage.startRecording('mistake');
     await sleep(2000);
-    await stage.caretAfter('"next": "taunt');
-    await sleep(500);
-    await stage.erase(5, 120);
+    await stage.caretAfter('"next": "taunt', 5);
+    await sleep(700);
     await stage.type('tuant', 160);
     await sleep(9000);
-    await stage.erase(5, 120);
+    await stage.caretAfter('"next": "tuant', 5);
+    await sleep(700);
     await stage.type('taunt', 160);
     await sleep(7000);
   } },
