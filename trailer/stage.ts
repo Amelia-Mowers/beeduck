@@ -1,0 +1,141 @@
+// The stage the trailer is filmed on: a throwaway server holding the demo
+// project, the editor in a real browser window and the game in a real window,
+// side by side on one screen that is captured live. Because both run in real
+// time on the same screen, what is typed and what the game does stay in step.
+//
+// Run through trailer/record.sh, which supplies the virtual screen and tools.
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import WebSocket from 'ws';
+import { startApp } from '../server/app.ts';
+import * as helpers from '../test/helpers.ts';
+
+const root = join(import.meta.dirname, '..');
+export const SCREEN = { width: 1920, height: 1080 };
+
+export type Stage = Awaited<ReturnType<typeof openStage>>;
+
+/** Files of the demo project, as the team would have them at the start of the afternoon. */
+const CONTENT = ['data/enemies.json', 'data/party.json', 'data/items.csv', 'dialogue/intro.json'];
+
+export async function openStage(options: { out: string; editor: { x: number; y: number; width: number; height: number }; game: { x: number; y: number; width: number; height: number }; theme?: string }) {
+  const work = mkdtempSync(join(tmpdir(), 'beeduck-trailer-'));
+  mkdirSync(options.out, { recursive: true });
+  const children: ChildProcess[] = [];
+  const app = await startApp({ dbPath: join(work, 'trailer.db'), port: 0, devLogin: true, flushMs: 30, rawRateLimit: 100_000, staticDir: join(root, 'web/dist') });
+  const base = `http://127.0.0.1:${app.port}`;
+  const cookie = await helpers.signIn(base, 'mia');
+  const projectId: string = (await helpers.call(base, 'POST', '/api/projects', { cookie, body: { name: 'Warlord demo' } })).data.project.id;
+  const token: string = (await helpers.call(base, 'POST', `/api/projects/${projectId}/tokens`, { cookie, body: { label: 'game' } })).data.token;
+  const seed = await helpers.connect(base, projectId, cookie);
+  for (const path of CONTENT) seed.write(path, readFileSync(join(root, 'godot/content', path), 'utf8'));
+  await sleep(300);
+
+  // Windows must open on the virtual screen being filmed, not on the desktop of whoever runs this.
+  const screenOnly = { ...process.env };
+  delete screenOnly.WAYLAND_DISPLAY;
+
+  // ---- the game ----
+  spawnSync('godot', ['--headless', '--path', join(root, 'godot'), '--import'], { timeout: 120_000 });
+  const startGame = (): ChildProcess => {
+    const game = spawn('godot', ['--path', join(root, 'godot'), '--rendering-driver', 'opengl3', '--position', `${options.game.x},${options.game.y}`, '--resolution', `${options.game.width}x${options.game.height}`], {
+      env: { ...screenOnly, BEEDUCK_SERVER: base, BEEDUCK_PROJECT: projectId, BEEDUCK_TOKEN: token, BEEDUCK_SOURCE: 'cloud', BEEDUCK_CACHE_DIR: join(work, 'cache'), BEEDUCK_POLL_SECONDS: '0.2' },
+      stdio: 'ignore',
+    });
+    children.push(game);
+    return game;
+  };
+
+  // ---- the editor ----
+  const debugPort = 9300 + Math.floor(Math.random() * 500);
+  const chrome = spawn('chromium', [
+    '--no-sandbox', '--test-type', '--disable-gpu', '--ozone-platform=x11', '--no-first-run', '--no-default-browser-check', '--disable-infobars', '--hide-scrollbars', '--force-device-scale-factor=1',
+    `--remote-debugging-port=${debugPort}`, `--user-data-dir=${join(work, 'chrome')}`,
+    `--window-position=${options.editor.x},${options.editor.y}`, `--window-size=${options.editor.width},${options.editor.height}`, `--app=${base}/blank`,
+  ], { stdio: 'ignore', env: screenOnly });
+  children.push(chrome);
+  let target: any;
+  for (let i = 0; i < 80 && !target; i++) {
+    await sleep(250);
+    try { target = (await (await fetch(`http://127.0.0.1:${debugPort}/json`)).json()).find((t: any) => t.type === 'page'); } catch { /* not up yet */ }
+  }
+  if (!target) throw new Error('the browser did not start');
+  const cdp = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve) => cdp.on('open', resolve));
+  let id = 0;
+  const pending = new Map<number, (value: any) => void>();
+  const errors: string[] = [];
+  cdp.on('message', (raw: Buffer) => {
+    const message = JSON.parse(String(raw));
+    if (message.id) pending.get(message.id)?.(message.result ?? message);
+    if (message.method === 'Runtime.exceptionThrown') errors.push(message.params.exceptionDetails.exception?.description ?? message.params.exceptionDetails.text);
+  });
+  const send = (method: string, params: object = {}): Promise<any> => new Promise((resolve) => { pending.set(++id, resolve); cdp.send(JSON.stringify({ id, method, params })); });
+  const js = async (expression: string): Promise<any> => {
+    const result = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? 'page script failed');
+    return result.result?.value;
+  };
+  await send('Runtime.enable');
+  await send('Page.enable');
+  await js(`fetch('/api/dev-login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({login:'mia'})}).then(()=>{ ${options.theme ? `localStorage.setItem('beeduck-theme', ${JSON.stringify(options.theme)});` : ''} })`);
+
+  /** Open a file of the project in the editor. */
+  const show = async (path: string): Promise<void> => {
+    await send('Page.navigate', { url: `${base}/#/p/${projectId}/${path}` });
+    await sleep(1500);
+  };
+  /** Put the caret just after the first place `text` appears in the open file. */
+  const caretAfter = async (text: string): Promise<void> => {
+    const found = await js(`(()=>{
+      const content=document.querySelector('.cm-content'); const walker=document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
+      let all=''; const nodes=[]; for(let n; (n=walker.nextNode());){ nodes.push([n, all.length]); all+=n.data; }
+      const lines=[...content.querySelectorAll('.cm-line')].map(l=>l.textContent).join('\\n');
+      const at=all.indexOf(${JSON.stringify(text)}); if(at<0) return false; const end=at+${text.length};
+      const [node,start]=nodes.findLast(([,s])=>s<end); const sel=getSelection(); sel.collapse(node, end-start); content.focus(); return true; })()`);
+    if (!found) throw new Error(`"${text}" is not on screen in the editor`);
+    await sleep(200);
+  };
+  /** Type like a person: one key at a time, a little unevenly. */
+  const type = async (text: string, pace = 90): Promise<void> => {
+    for (const letter of text) {
+      await send('Input.insertText', { text: letter });
+      await sleep(pace * (0.6 + Math.random() * 0.8));
+    }
+  };
+  const erase = async (count: number, pace = 70): Promise<void> => {
+    for (let i = 0; i < count; i++) {
+      for (const kind of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type: kind, key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
+      await sleep(pace);
+    }
+  };
+
+  // ---- the camera ----
+  let camera: ChildProcess | null = null;
+  const startRecording = (name: string): void => {
+    camera = spawn('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'x11grab', '-draw_mouse', '0', '-framerate', '30', '-video_size', `${SCREEN.width}x${SCREEN.height}`, '-i', process.env.DISPLAY!,
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-qp', '0', '-pix_fmt', 'yuv444p', join(options.out, `${name}.mkv`)], { stdio: ['pipe', 'ignore', 'inherit'] });
+  };
+  const stopRecording = async (): Promise<void> => {
+    if (!camera) return;
+    const done = new Promise((resolve) => camera!.on('exit', resolve));
+    camera.stdin!.write('q');
+    await done;
+    camera = null;
+  };
+
+  const close = async (): Promise<void> => {
+    await stopRecording();
+    cdp.close();
+    for (const child of children) child.kill();
+    await seed.close().catch(() => {});
+    await app.close().catch(() => {});
+    rmSync(work, { recursive: true, force: true });
+    writeFileSync(join(options.out, 'page-errors.json'), JSON.stringify(errors, null, 1));
+  };
+
+  return { base, projectId, token, cookie, seed, startGame, show, caretAfter, type, erase, js, send, startRecording, stopRecording, close, errors };
+}

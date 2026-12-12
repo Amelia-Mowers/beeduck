@@ -224,6 +224,9 @@ The logo is in `assets/`.
 - `godot/` — the Godot addon (`addons/beeduck`), a demo scene and a test probe.
 - `test/` — server, command-line and Godot tests (`node --test`). The Godot
   tests run only when a `godot` binary is on the PATH.
+- `trailer/` — scripts that film the editor and the running demo game side by
+  side on a virtual screen (`trailer/record.sh trailer/proof.ts`), so demo
+  footage can be re-recorded when the product changes.
 - `spikes/` — the five quick tests that preceded this code, with results.
 
 ## Not built yet
