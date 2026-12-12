@@ -6,7 +6,7 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { DESKTOP, PHONE } from './layout.ts';
+import { DESKTOP, PAIR, PHONE } from './layout.ts';
 
 const root = join(import.meta.dirname, '..');
 const out = resolve(process.argv[2] ?? join(import.meta.dirname, 'out'));
@@ -14,7 +14,9 @@ const work = join(out, 'edit');
 mkdirSync(work, { recursive: true });
 
 type Box = { x: number; y: number; width: number; height: number };
-type Beat = { name: string } & ({ card: 'open' | 'close'; seconds: number } | { take: string; from: number; caption: string; phone?: boolean });
+type Beat = { name: string } & ({ card: 'open' | 'close'; seconds: number } | { take: string; from: number; caption: string; phone?: boolean;
+  /** Two editors side by side and no game. */ pair?: boolean;
+  /** Where in the take the demo ends, if before the take does. */ to?: number });
 
 /**
  * The film, in order. Every demo shows one thing and is introduced by a card
@@ -23,9 +25,9 @@ type Beat = { name: string } & ({ card: 'open' | 'close'; seconds: number } | { 
  */
 const BEATS: Beat[] = [
   { name: '0-open', card: 'open', seconds: 4 },
-  { name: '1-dialogue', take: 'dialogue', from: 1, caption: 'Rewrite a line of dialogue <b>while the game is running.</b>' },
-  { name: '2-together', take: 'together', from: 0.8, caption: 'Two people can edit the same file <b>at the same time.</b>' },
-  { name: '3-balance', take: 'balance', from: 0.5, caption: 'Balance the game <b>from a table.</b>' },
+  { name: '1-together', take: 'together', from: 0.8, pair: true, caption: 'Everyone on the team edits the same files <b>at the same time.</b>' },
+  { name: '2-dialogue', take: 'dialogue', from: 1, caption: 'What they change shows up in the game <b>while it is running.</b>' },
+  { name: '3-balance', take: 'balance', from: 0.5, to: 10, caption: 'Balance the game <b>from a table.</b>' },
   { name: '4-mistake', take: 'mistake', from: 0.8, caption: 'If a change would break the game, the game says why <b>and keeps the last version that worked.</b>' },
   { name: '5-phone', take: 'phone', from: 1, phone: true, caption: 'Fix a typo <b>from a phone.</b>' },
   { name: '6-playtest', take: 'playtest', from: 0.8, caption: 'Tag a version for a playtest. <b>The build stays on it while the team keeps editing.</b>' },
@@ -38,6 +40,7 @@ const MUSIC = join(import.meta.dirname, 'music/happy-clappy-loop.wav');
 // three quarters of its size, so each pixel of its art stays a whole square.
 const PLACE = {
   desktop: { editor: { x: 24, y: 225, width: 882, height: 630 }, game: { x: 936, y: 270, width: 960, height: 540 } },
+  pair: { editor: { x: 52, y: 225, width: 882, height: 630 }, game: { x: 986, y: 225, width: 882, height: 630 } },
   phone: { editor: { x: 330, y: 130, width: 400, height: 820 }, game: { x: 880, y: 270, width: 960, height: 540 } },
 };
 
@@ -107,19 +110,20 @@ for (const beat of BEATS) {
     still(picture(`${beat.name}-caption`, `<div class="card"><h1 class="say">${beat.caption}</h1></div>${corner}`), CAPTION_SECONDS, said);
     parts.push(said);
     // ...then the demo, with nothing to read but the screen itself.
-    const place = beat.phone ? PLACE.phone : PLACE.desktop;
-    const source = beat.phone ? PHONE : DESKTOP;
+    const place = beat.phone ? PLACE.phone : beat.pair ? PLACE.pair : PLACE.desktop;
+    // In the pair, the second person's editor stands where the game otherwise does.
+    const source = beat.phone ? PHONE : beat.pair ? { editor: PAIR.editor, game: PAIR.second } : DESKTOP;
     const take = join(out, `${beat.take}.mkv`);
-    const seconds = Math.floor((length(take) - beat.from - 0.2) * 10) / 10;
+    const seconds = Math.floor(((beat.to ?? length(take) - 0.2) - beat.from) * 10) / 10;
     const bezel = beat.phone ? `<div class="bezel" style="${at(place.editor, 16)}"></div>` : '';
-    const tags = `<div class="tag" style="left:${place.editor.x + (beat.phone ? -16 : 0)}px;top:${place.editor.y + place.editor.height + (beat.phone ? 34 : 16)}px">The editor</div><div class="tag" style="left:${place.game.x}px;top:${place.game.y + place.game.height + 16}px">The game, running</div>`;
+    const tags = `<div class="tag" style="left:${place.editor.x + (beat.phone ? -16 : 0)}px;top:${place.editor.y + place.editor.height + (beat.phone ? 34 : 16)}px">${beat.pair ? 'One person’s screen' : 'The editor'}</div><div class="tag" style="left:${place.game.x}px;top:${place.game.y + place.game.height + 16}px">${beat.pair ? 'Their teammate’s screen' : 'The game, running'}</div>`;
     const under = picture(`${beat.name}-under`, `${bezel}${tags}${corner}`);
     const over = picture(`${beat.name}-over`, `${hole(place.editor, beat.phone ? 40 : 14)}${hole(place.game, 14)}`, true);
     const cut = (from: Box, to: Box, label: string, pixel = false): string =>
       `crop=${from.width}:${from.height}:${from.x}:${from.y},scale=${to.width}:${to.height}:flags=${pixel ? 'neighbor' : 'lanczos'}[${label}]`;
     run(['-loop', '1', '-t', String(seconds), '-i', under, '-ss', String(beat.from), '-t', String(seconds), '-i', take, '-loop', '1', '-t', String(seconds), '-i', over,
       '-filter_complex', [
-        `[1:v]split[a][b]`, `[a]${cut(source.editor, place.editor, 'editor')}`, `[b]${cut(source.game, place.game, 'game', true)}`,
+        `[1:v]split[a][b]`, `[a]${cut(source.editor, place.editor, 'editor')}`, `[b]${cut(source.game, place.game, 'game', !beat.pair)}`,
         `[0:v][editor]overlay=${place.editor.x}:${place.editor.y}[one]`, `[one][game]overlay=${place.game.x}:${place.game.y}[two]`, `[two][2:v]overlay=0:0,${fade(seconds)}[film]`,
       ].join(';'), '-map', '[film]', '-t', String(seconds), ...ENCODE, file]);
     total += CAPTION_SECONDS + seconds;

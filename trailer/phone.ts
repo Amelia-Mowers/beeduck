@@ -14,8 +14,7 @@ const PROPS = `(() => {
   if (window.__phone) return;
   const style = document.createElement('style');
   style.textContent = \`
-    html.kb-open, html.kb-open body { height: calc(100% - ${KEYBOARD_HEIGHT}px) !important; }
-    html.kb-open #app { height: 100% !important; }
+    html.kb-open { height: calc(100% - ${KEYBOARD_HEIGHT}px) !important; }
     .kb { position: fixed; left: 0; right: 0; bottom: 0; height: ${KEYBOARD_HEIGHT}px; box-sizing: border-box; padding: 8px 3px 30px; background: #1d1f24; z-index: 9998;
       display: flex; flex-direction: column; gap: 9px; transform: translateY(100%); transition: transform .28s cubic-bezier(.2,.8,.2,1); font: 500 21px/1 system-ui, "Nunito", sans-serif; user-select: none; }
     html.kb-open .kb { transform: none; }

@@ -61,76 +61,114 @@ export async function openStage(options: { out: string; editor: { x: number; y: 
   };
 
   // ---- the editor ----
-  const debugPort = 9300 + Math.floor(Math.random() * 500);
-  const chrome = spawn('chromium', [
-    '--no-sandbox', '--test-type', '--disable-gpu', '--ozone-platform=x11', '--no-first-run', '--no-default-browser-check', '--disable-infobars', '--hide-scrollbars', `--force-device-scale-factor=${scale}`,
-    `--remote-debugging-port=${debugPort}`, `--user-data-dir=${join(work, 'chrome')}`,
-    `--window-position=${options.editor.x},${options.editor.y}`, // Window sizes are given in the page's own units, which on the phone are half a screen dot.
-    `--window-size=${Math.round(options.editor.width / scale)},${Math.round(options.editor.height / scale)}`, `--app=${base}/blank`,
-  ], { stdio: 'ignore', env: screenOnly });
-  children.push(chrome);
-  let target: any;
-  for (let i = 0; i < 80 && !target; i++) {
-    await sleep(250);
-    try { target = (await (await fetch(`http://127.0.0.1:${debugPort}/json`)).json()).find((t: any) => t.type === 'page'); } catch { /* not up yet */ }
-  }
-  if (!target) throw new Error('the browser did not start');
-  const cdp = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((resolve) => cdp.on('open', resolve));
-  let id = 0;
-  const pending = new Map<number, (value: any) => void>();
   const errors: string[] = [];
-  cdp.on('message', (raw: Buffer) => {
-    const message = JSON.parse(String(raw));
-    if (message.id) pending.get(message.id)?.(message.result ?? message);
-    if (message.method === 'Runtime.exceptionThrown') errors.push(message.params.exceptionDetails.exception?.description ?? message.params.exceptionDetails.text);
-  });
-  const send = (method: string, params: object = {}): Promise<any> => new Promise((resolve) => { pending.set(++id, resolve); cdp.send(JSON.stringify({ id, method, params })); });
-  const js = async (expression: string): Promise<any> => {
-    const result = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
-    if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? 'page script failed');
-    return result.result?.value;
-  };
-  await send('Runtime.enable');
-  await send('Page.enable');
-  if (options.phone) {
-    await send('Emulation.setDeviceMetricsOverride', { width: 0, height: 0, deviceScaleFactor: 0, mobile: true });
-    await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
-  }
-  // The window may still be on its opening page: go to the server and wait until it has answered.
-  await send('Page.navigate', { url: `${base}/blank` });
-  for (let i = 0; i < 40 && !(await js(`location.origin === ${JSON.stringify(base)} && document.readyState !== 'loading'`).catch(() => false)); i++) await sleep(150);
-  await js(`fetch('/api/dev-login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({login:'mia'})}).then(()=>{ ${options.theme ? `localStorage.setItem('beeduck-theme', ${JSON.stringify(options.theme)});` : ''} })`);
+  const windows: { cdp: WebSocket }[] = [];
+  /** A browser window showing the editor, signed in as `login`, with hands to work it. */
+  const browser = async (login: string, box: { x: number; y: number; width: number; height: number }) => {
+    const debugPort = 9300 + Math.floor(Math.random() * 500) + windows.length;
+    const chrome = spawn('chromium', [
+      '--no-sandbox', '--test-type', '--disable-gpu', '--ozone-platform=x11', '--no-first-run', '--no-default-browser-check', '--disable-infobars', '--hide-scrollbars', `--force-device-scale-factor=${scale}`,
+      `--remote-debugging-port=${debugPort}`, `--user-data-dir=${join(work, `chrome-${login}`)}`,
+      `--window-position=${Math.round(box.x / scale)},${Math.round(box.y / scale)}`, // Window places and sizes are given in the page's own units, which on the phone are half a screen dot.
+      `--window-size=${Math.round(box.width / scale)},${Math.round(box.height / scale)}`, `--app=${base}/blank`,
+    ], { stdio: 'ignore', env: screenOnly });
+    children.push(chrome);
+    let target: any;
+    for (let i = 0; i < 80 && !target; i++) {
+      await sleep(250);
+      try { target = (await (await fetch(`http://127.0.0.1:${debugPort}/json`)).json()).find((t: any) => t.type === 'page'); } catch { /* not up yet */ }
+    }
+    if (!target) throw new Error('the browser did not start');
+    const cdp = new WebSocket(target.webSocketDebuggerUrl);
+    await new Promise((resolve) => cdp.on('open', resolve));
+    let id = 0;
+    const pending = new Map<number, (value: any) => void>();
+    cdp.on('message', (raw: Buffer) => {
+      const message = JSON.parse(String(raw));
+      if (message.id) pending.get(message.id)?.(message.result ?? message);
+      if (message.method === 'Runtime.exceptionThrown') errors.push(message.params.exceptionDetails.exception?.description ?? message.params.exceptionDetails.text);
+    });
+    const send = (method: string, params: object = {}): Promise<any> => new Promise((resolve) => { pending.set(++id, resolve); cdp.send(JSON.stringify({ id, method, params })); });
+    const js = async (expression: string): Promise<any> => {
+      const result = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+      if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? 'page script failed');
+      return result.result?.value;
+    };
+    await send('Runtime.enable');
+    await send('Page.enable');
+    // Each window behaves as the one in front, so every person's own caret shows.
+    await send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    if (options.phone) {
+      await send('Emulation.setDeviceMetricsOverride', { width: 0, height: 0, deviceScaleFactor: 0, mobile: true });
+      await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+    }
+    // The window may still be on its opening page: go to the server and wait until it has answered.
+    await send('Page.navigate', { url: `${base}/blank` });
+    for (let i = 0; i < 40 && !(await js(`location.origin === ${JSON.stringify(base)} && document.readyState !== 'loading'`).catch(() => false)); i++) await sleep(150);
+    await js(`fetch('/api/dev-login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({login:${JSON.stringify(login)}})}).then(()=>{ ${options.theme ? `localStorage.setItem('beeduck-theme', ${JSON.stringify(options.theme)});` : ''} })`);
 
-  /** Open a file of the project in the editor. */
-  const show = async (path: string): Promise<void> => {
-    await send('Page.navigate', { url: `${base}/#/p/${projectId}${path ? `/${path}` : ''}` });
-    await sleep(1500);
+    /** Open a file of the project in the editor. */
+    const show = async (path: string): Promise<void> => {
+      await send('Page.navigate', { url: `${base}/#/p/${projectId}${path ? `/${path}` : ''}` });
+      await sleep(1500);
+    };
+    /** Put the caret just after the first place `text` appears in the open file; `select` also selects that many characters before it. */
+    const caretAfter = async (text: string, select = 0): Promise<void> => {
+      const found = await js(`(()=>{
+        const content=document.querySelector('.cm-content'); const walker=document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
+        let all=''; const nodes=[]; for(let n; (n=walker.nextNode());){ nodes.push([n, all.length]); all+=n.data; }
+        const lines=[...content.querySelectorAll('.cm-line')].map(l=>l.textContent).join('\\n');
+        const at=all.indexOf(${JSON.stringify(text)}); if(at<0) return false; const end=at+${text.length};
+        const [node,start]=nodes.findLast(([,s])=>s<end); const sel=getSelection(); content.focus(); sel.collapse(node, end-start);
+        const from=end-${select}; if(${select}){ const [first,firstStart]=nodes.findLast(([,s])=>s<=from); sel.setBaseAndExtent(first, from-firstStart, node, end-start); } return true; })()`);
+      if (!found) throw new Error(`"${text}" is not on screen in the editor`);
+      await sleep(200);
+    };
+    /** Type like a person: one key at a time, a little unevenly. */
+    const type = async (text: string, pace = 90): Promise<void> => {
+      for (const letter of text) {
+        await send('Input.insertText', { text: letter });
+        await sleep(pace * (0.6 + Math.random() * 0.8));
+      }
+    };
+    const erase = async (count: number, pace = 70): Promise<void> => {
+      for (let i = 0; i < count; i++) {
+        for (const kind of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type: kind, key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
+        await sleep(pace);
+      }
+    };
+
+    /** Rest the mouse on the first element matching `selector`, as someone does to read what a mark says. */
+    const hover = async (selector: string): Promise<void> => {
+      const at = await js(`(()=>{ const e=document.querySelector(${JSON.stringify(selector)}); if(!e) return null; const b=e.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()`);
+      if (!at) throw new Error(`nothing to point at: ${selector}`);
+      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x - 30, y: at.y + 20 });
+      await sleep(60);
+      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y });
+    };
+    /** Press a key that is not a letter, such as Enter. */
+    const press = async (key: string, code: number): Promise<void> => {
+      for (const kind of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type: kind, key, code: key, windowsVirtualKeyCode: code, text: key === 'Enter' && kind === 'keyDown' ? '\r' : undefined });
+      await sleep(200);
+    };
+    /** Click the first visible element matching `selector` whose text or label includes `text`. */
+    const click = async (selector: string, text = ''): Promise<void> => {
+      const found = await js(`(()=>{ const e=[...document.querySelectorAll(${JSON.stringify(selector)})].find((e)=>e.getClientRects().length && (e.textContent.includes(${JSON.stringify(text)}) || (e.getAttribute('aria-label')??'').includes(${JSON.stringify(text)}))); if(!e) return false; e.click(); if (e.matches('input')) { e.focus(); e.select(); } return true; })()`);
+      if (!found) throw new Error(`nothing to click: ${selector} "${text}"`);
+      await sleep(400);
+    };
+    return { send, js, show, caretAfter, type, erase, hover, press, click, cdp };
   };
-  /** Put the caret just after the first place `text` appears in the open file; `select` also selects that many characters before it. */
-  const caretAfter = async (text: string, select = 0): Promise<void> => {
-    const found = await js(`(()=>{
-      const content=document.querySelector('.cm-content'); const walker=document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
-      let all=''; const nodes=[]; for(let n; (n=walker.nextNode());){ nodes.push([n, all.length]); all+=n.data; }
-      const lines=[...content.querySelectorAll('.cm-line')].map(l=>l.textContent).join('\\n');
-      const at=all.indexOf(${JSON.stringify(text)}); if(at<0) return false; const end=at+${text.length};
-      const [node,start]=nodes.findLast(([,s])=>s<end); const sel=getSelection(); content.focus(); sel.collapse(node, end-start);
-      const from=end-${select}; if(${select}){ const [first,firstStart]=nodes.findLast(([,s])=>s<=from); sel.setBaseAndExtent(first, from-firstStart, node, end-start); } return true; })()`);
-    if (!found) throw new Error(`"${text}" is not on screen in the editor`);
-    await sleep(200);
-  };
-  /** Type like a person: one key at a time, a little unevenly. */
-  const type = async (text: string, pace = 90): Promise<void> => {
-    for (const letter of text) {
-      await send('Input.insertText', { text: letter });
-      await sleep(pace * (0.6 + Math.random() * 0.8));
-    }
-  };
-  const erase = async (count: number, pace = 70): Promise<void> => {
-    for (let i = 0; i < count; i++) {
-      for (const kind of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type: kind, key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
-      await sleep(pace);
-    }
+  const main = await browser('mia', options.editor);
+  const { send, js } = main;
+  windows.push(main);
+  /** A second person at their own browser window, signed in and on the project. */
+  const second = async (login: string, box: { x: number; y: number; width: number; height: number }) => {
+    await helpers.signIn(base, login);
+    await helpers.call(base, 'POST', `/api/projects/${projectId}/members`, { cookie, body: { login } });
+    const theirs = await browser(login, box);
+    windows.push(theirs);
+    return theirs;
   };
 
   // ---- the camera ----
@@ -149,32 +187,12 @@ export async function openStage(options: { out: string; editor: { x: number; y: 
 
   const close = async (): Promise<void> => {
     await stopRecording();
-    cdp.close();
+    for (const window of windows) window.cdp.close();
     for (const child of children) child.kill();
     await seed.close().catch(() => {});
     await app.close().catch(() => {});
     rmSync(work, { recursive: true, force: true });
     writeFileSync(join(options.out, 'page-errors.json'), JSON.stringify(errors, null, 1));
-  };
-
-  /** Rest the mouse on the first element matching `selector`, as someone does to read what a mark says. */
-  const hover = async (selector: string): Promise<void> => {
-    const at = await js(`(()=>{ const e=document.querySelector(${JSON.stringify(selector)}); if(!e) return null; const b=e.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()`);
-    if (!at) throw new Error(`nothing to point at: ${selector}`);
-    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x - 30, y: at.y + 20 });
-    await sleep(60);
-    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y });
-  };
-  /** Press a key that is not a letter, such as Enter. */
-  const press = async (key: string, code: number): Promise<void> => {
-    for (const kind of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type: kind, key, code: key, windowsVirtualKeyCode: code, text: key === 'Enter' && kind === 'keyDown' ? '\r' : undefined });
-    await sleep(200);
-  };
-  /** Click the first visible element matching `selector` whose text or label includes `text`. */
-  const click = async (selector: string, text = ''): Promise<void> => {
-    const found = await js(`(()=>{ const e=[...document.querySelectorAll(${JSON.stringify(selector)})].find((e)=>e.getClientRects().length && (e.textContent.includes(${JSON.stringify(text)}) || (e.getAttribute('aria-label')??'').includes(${JSON.stringify(text)}))); if(!e) return false; e.click(); if (e.matches('input')) { e.focus(); e.select(); } return true; })()`);
-    if (!found) throw new Error(`nothing to click: ${selector} "${text}"`);
-    await sleep(400);
   };
 
   /**
@@ -225,5 +243,5 @@ export async function openStage(options: { out: string; editor: { x: number; y: 
 
   const phone = phoneHands({ send, js });
 
-  return { phone, peer, press, click, hover, base, projectId, token, cookie, seed, startGame, show, caretAfter, type, erase, js, send, startRecording, stopRecording, close, errors };
+  return { ...main, second, phone, peer, base, projectId, token, cookie, seed, startGame, startRecording, stopRecording, close, errors };
 }

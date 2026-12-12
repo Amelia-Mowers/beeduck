@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import * as helpers from '../test/helpers.ts';
-import { DESKTOP, PHONE } from './layout.ts';
+import { DESKTOP, PAIR, PHONE } from './layout.ts';
 import { openStage, type Stage } from './stage.ts';
 
 const out = process.argv[2] ?? 'trailer/out';
@@ -33,23 +33,21 @@ const TAKES: Record<string, { phone?: boolean; film: (stage: Stage) => Promise<v
     await sleep(4000);
   } },
 
-  // Together: two people in one file. A teammate renames the boss while the designer raises its health.
+  // Together: two people at their own screens, in one file. Each rewrites a different line and sees the other's words arrive.
   together: { film: async (stage) => {
-    stage.startGame('health');
-    const dana = await stage.peer('dana');
-    await stage.show('data/enemies.json');
-    dana.goTo('data/enemies.json', '"name": "The Warlord');
-    await sleep(4000);
+    const dana = await stage.second('dana', PAIR.second);
+    await Promise.all([stage.show('dialogue/intro.json'), dana.show('dialogue/intro.json')]);
+    await sleep(3000);
     stage.startRecording('together');
-    await sleep(1800);
-    await stage.caretAfter('"health": 120', 3);
-    await sleep(500);
+    await sleep(1500);
+    await stage.caretAfter('Welcome, traveller.', 'Welcome, traveller.'.length);
+    await dana.caretAfter('Nobody has crossed in a month.', 'in a month.'.length);
+    await sleep(900);
     await Promise.all([
-      (async () => { await sleep(1300); await stage.type('260', 330); })(),
-      dana.retype('data/enemies.json', '"name": "The Warlord', 'The Warlord'.length, 'Grumbold the Loud', 150),
+      stage.type('Halt! Who goes there?', 120),
+      (async () => { await sleep(700); await dana.type('since the spring thaw.', 125); })(),
     ]);
-    await sleep(4500);
-    await dana.leave();
+    await sleep(2500);
   } },
 
   // Balance: the sword does almost nothing; its damage is raised in the table and the fight turns.
@@ -64,7 +62,7 @@ const TAKES: Record<string, { phone?: boolean; film: (stage: Stage) => Promise<v
     await stage.click('input[data-row="1"][data-column="2"]');
     await sleep(700);
     await stage.type('30', 350);
-    await sleep(8500);
+    await sleep(7000);
   } },
 
   // Mistake: a value the game cannot use. The game says why in the editor and keeps the last version that worked.
