@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 128" role="img" aria-label="BeeDuck">
+  <title>BeeDuck</title>
+  <defs>
+    <clipPath id="wm-body"><ellipse cx="56" cy="84" rx="42" ry="28"/></clipPath>
+  </defs>
+  <g fill="none" stroke="#f2b632" stroke-width="4.5" stroke-linecap="round">
+    <path d="M80 26 C78 14 70 9 62 10"/>
+    <path d="M92 24 C94 12 102 8 110 10"/>
+  </g>
+  <circle cx="61" cy="10" r="5" fill="#f2b632"/>
+  <circle cx="111" cy="10" r="5" fill="#f2b632"/>
+  <path d="M20 76 L6 54 L32 64 Z" fill="#f2b632"/>
+  <ellipse cx="56" cy="84" rx="42" ry="28" fill="#f2b632"/>
+  <g clip-path="url(#wm-body)" fill="#2b2118">
+    <rect x="34" y="50" width="13" height="70"/>
+    <rect x="59" y="50" width="13" height="70"/>
+  </g>
+  <circle cx="86" cy="46" r="23" fill="#f2b632"/>
+  <path d="M105 42 C116 42 124 46 125 51 C119 57 111 58 104 55 Z" fill="#e8742a"/>
+  <circle cx="93" cy="40" r="4" fill="#2b2118"/>
+  <g fill="#ffffff" fill-opacity=".82" stroke="#2b2118" stroke-width="3">
+    <ellipse cx="40" cy="50" rx="19" ry="10" transform="rotate(-28 40 50)"/>
+    <ellipse cx="54" cy="46" rx="14" ry="7.5" transform="rotate(-52 54 46)"/>
+  </g>
+  <text x="146" y="96" font-family="'Inter', 'Helvetica Neue', Arial, sans-serif" font-size="74" font-weight="800" letter-spacing="-2" fill="#2b2118">Bee<tspan fill="#d79921">Duck</tspan></text>
+</svg>

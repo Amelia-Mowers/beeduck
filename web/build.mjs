@@ -39,6 +39,7 @@ if (import.meta.main) {
   });
   await cp(join(web, 'index.html'), join(dist, 'index.html'));
   await cp(join(web, 'src/style.css'), join(dist, 'style.css'));
+  await cp(join(web, '../assets/logo.svg'), join(dist, 'logo.svg'));
   await rm(join(dist, 'onig.wasm'), { force: true });
   const grammars = await buildGrammars(join(dist, 'grammars'));
   console.log(`built web/dist with ${grammars.length} grammars: ${grammars.map((grammar) => grammar.id).join(', ')}`);

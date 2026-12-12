@@ -45,7 +45,7 @@ async function projectsView(user: User): Promise<void> {
     },
   });
   page(
-    h('header', { class: 'topbar' }, h('span', { class: 'brand' }, 'BeeDuck'), h('span', { class: 'spacer' }), accountMenu(user)),
+    h('header', { class: 'topbar' }, h('span', { class: 'brand' }, h('img', { src: '/logo.svg', alt: '', width: '22', height: '22' }), 'BeeDuck'), h('span', { class: 'spacer' }), accountMenu(user)),
     h('main', { class: 'projects-page' },
       h('h1', {}, 'Projects'),
       projects.length

@@ -174,7 +174,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   const shell = h('div', { class: 'workspace' },
     h('header', { class: 'topbar' },
       iconButton('menu', 'Show or hide files', () => shell.classList.toggle('files-open'), 'only-narrow'),
-      h('a', { class: 'brand', href: '#/', title: 'All projects' }, 'BeeDuck'),
+      h('a', { class: 'brand', href: '#/', title: 'All projects' }, h('img', { src: '/logo.svg', alt: '', width: '22', height: '22' }), 'BeeDuck'),
       h('span', { class: 'sep', 'aria-hidden': 'true' }, '/'),
       h('span', { class: 'project-title' }, info.project.name),
       status, peers, h('span', { class: 'spacer' }),
