@@ -32,7 +32,7 @@ before(async () => {
   projectId = (await helpers.call(server.base, 'POST', '/api/projects', { cookie, body: { name: 'Jam game' } })).data.project.id;
   token = (await helpers.call(server.base, 'POST', `/api/projects/${projectId}/tokens`, { cookie, body: { label: 'cli' } })).data.token;
   client = await helpers.connect(server.base, projectId, cookie);
-  client.write('dialogue/intro.dialogue', '~ start\nNathan: Hello.\n');
+  client.write('dialogue/intro.txt', '~ start\nNathan: Hello.\n');
   client.write('data/enemies.json', '{"slime":{"health":30}}\n');
   await sleep(80);
 });
@@ -63,65 +63,69 @@ test('init writes the config and keeps the token out of git', async () => {
 });
 
 test('first pull writes the files and a lock file', async () => {
-  assert.match((await beeduck('status')).out, /Nothing pulled yet[\s\S]*Added upstream:\n  data\/enemies\.json\n  dialogue\/intro\.dialogue/);
+  assert.match((await beeduck('status')).out, /Nothing pulled yet[\s\S]*Added upstream:\n  data\/enemies\.json\n  dialogue\/intro\.txt/);
   const result = await beeduck('pull');
   assert.equal(result.code, 0);
-  assert.equal(local('dialogue/intro.dialogue'), '~ start\nNathan: Hello.\n');
+  assert.equal(local('dialogue/intro.txt'), '~ start\nNathan: Hello.\n');
   assert.equal(local('data/enemies.json'), '{"slime":{"health":30}}\n');
   const lock = JSON.parse(readFileSync(join(repo, 'beeduck.lock'), 'utf8'));
   assert.equal(lock.project, projectId);
-  assert.deepEqual(Object.keys(lock.files), ['data/enemies.json', 'dialogue/intro.dialogue']);
+  assert.deepEqual(Object.keys(lock.files), ['data/enemies.json', 'dialogue/intro.txt']);
+  assert.deepEqual(lock.types, {
+    'data/enemies.json': { type: 'json', format: 'json', live: true },
+    'dialogue/intro.txt': { type: 'text', format: '', live: true },
+  }, 'the lock says what each file is, for the game\'s local copy');
   assert.match((await beeduck('status')).out, /Up to date\./);
   assert.match((await beeduck('pull')).out, /Already at version/);
 });
 
 test('status shows upstream changes and pull applies them, including deletions', async () => {
-  client.write('dialogue/intro.dialogue', '~ start\nNathan: Hello again.\n');
-  client.write('dialogue/shop.dialogue', '~ shop\nKeeper: Welcome.\n');
+  client.write('dialogue/intro.txt', '~ start\nNathan: Hello again.\n');
+  client.write('dialogue/shop.txt', '~ shop\nKeeper: Welcome.\n');
   client.files.delete('data/enemies.json');
   await sleep(80);
   const status = (await beeduck('status')).out;
-  assert.match(status, /Added upstream:\n  dialogue\/shop\.dialogue/);
-  assert.match(status, /Changed upstream:\n  dialogue\/intro\.dialogue/);
+  assert.match(status, /Added upstream:\n  dialogue\/shop\.txt/);
+  assert.match(status, /Changed upstream:\n  dialogue\/intro\.txt/);
   assert.match(status, /Removed upstream:\n  data\/enemies\.json/);
   assert.match(status, /Run "beeduck pull" to update/);
   assert.equal((await beeduck('pull')).code, 0);
-  assert.equal(local('dialogue/intro.dialogue'), '~ start\nNathan: Hello again.\n');
+  assert.equal(local('dialogue/intro.txt'), '~ start\nNathan: Hello again.\n');
   assert.equal(existsSync(join(repo, 'content/data')), false, 'the emptied folder is removed too');
 });
 
 test('pull refuses to overwrite local edits unless forced', async () => {
-  writeFileSync(join(repo, 'content/dialogue/intro.dialogue'), 'my local tweak\n');
-  writeFileSync(join(repo, 'content/dialogue/untracked.dialogue'), 'made by hand\n');
+  writeFileSync(join(repo, 'content/dialogue/intro.txt'), 'my local tweak\n');
+  writeFileSync(join(repo, 'content/dialogue/untracked.txt'), 'made by hand\n');
   // A local edit alone is reported but does not block: upstream has not changed that file.
-  assert.match((await beeduck('status')).out, /Edited locally since the last pull:\n  dialogue\/intro\.dialogue/);
+  assert.match((await beeduck('status')).out, /Edited locally since the last pull:\n  dialogue\/intro\.txt/);
 
-  client.write('dialogue/intro.dialogue', '~ start\nNathan: Third take.\n');
-  client.write('dialogue/untracked.dialogue', 'made in the editor\n');
+  client.write('dialogue/intro.txt', '~ start\nNathan: Third take.\n');
+  client.write('dialogue/untracked.txt', 'made in the editor\n');
   await sleep(80);
   const refused = await beeduck('pull');
   assert.equal(refused.code, 2);
-  assert.match(refused.out, /dialogue\/intro\.dialogue[\s\S]*dialogue\/untracked\.dialogue[\s\S]*Nothing was changed/);
-  assert.equal(local('dialogue/intro.dialogue'), 'my local tweak\n');
-  assert.equal(local('dialogue/untracked.dialogue'), 'made by hand\n');
+  assert.match(refused.out, /dialogue\/intro\.txt[\s\S]*dialogue\/untracked\.txt[\s\S]*Nothing was changed/);
+  assert.equal(local('dialogue/intro.txt'), 'my local tweak\n');
+  assert.equal(local('dialogue/untracked.txt'), 'made by hand\n');
 
   assert.equal((await beeduck('pull', '--force')).code, 0);
-  assert.equal(local('dialogue/intro.dialogue'), '~ start\nNathan: Third take.\n');
-  assert.equal(local('dialogue/untracked.dialogue'), 'made in the editor\n');
+  assert.equal(local('dialogue/intro.txt'), '~ start\nNathan: Third take.\n');
+  assert.equal(local('dialogue/untracked.txt'), 'made in the editor\n');
 });
 
 test('a snapshot or an old version can be pulled', async () => {
   assert.equal((await helpers.call(server.base, 'POST', `/api/projects/${projectId}/snapshots`, { cookie, body: { name: 'playtest-1' } })).status, 201);
-  client.write('dialogue/intro.dialogue', '~ start\nNathan: After the snapshot.\n');
+  client.write('dialogue/intro.txt', '~ start\nNathan: After the snapshot.\n');
   await sleep(80);
   assert.equal((await beeduck('pull')).code, 0);
-  assert.equal(local('dialogue/intro.dialogue'), '~ start\nNathan: After the snapshot.\n');
+  assert.equal(local('dialogue/intro.txt'), '~ start\nNathan: After the snapshot.\n');
   const back = await beeduck('pull', '--snapshot', 'playtest-1');
   assert.match(back.out, /snapshot playtest-1/);
-  assert.equal(local('dialogue/intro.dialogue'), '~ start\nNathan: Third take.\n');
+  assert.equal(local('dialogue/intro.txt'), '~ start\nNathan: Third take.\n');
   assert.equal(JSON.parse(readFileSync(join(repo, 'beeduck.lock'), 'utf8')).snapshot, 'playtest-1');
   assert.equal((await beeduck('pull', '--version', '1')).code, 0);
-  assert.equal(local('dialogue/intro.dialogue'), '~ start\nNathan: Hello.\n');
+  assert.equal(local('dialogue/intro.txt'), '~ start\nNathan: Hello.\n');
   assert.match((await beeduck('pull', '--snapshot', 'nope')).out, /Not found on the server/);
   assert.match((await beeduck('pull', '--snapshot', 'a', '--version', '1')).out, /not both/);
 });

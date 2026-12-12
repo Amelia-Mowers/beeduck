@@ -12,5 +12,5 @@ func _process(_delta: float) -> void:
 	# Reading at the point of use needs no signals: the values are always current.
 	var text: String = "Slime health: %s   speed: %s\n" % [enemies.slime.health, enemies.slime.speed]
 	text += "Sword damage: %s\n\n" % [items.sword.damage]
-	text += "dialogue/intro.dialogue (raw text):\n" + BeeDuck.get_text("dialogue/intro.dialogue")
+	text += "dialogue/intro.txt (raw text):\n" + BeeDuck.get_text("dialogue/intro.txt")
 	lines.text = text

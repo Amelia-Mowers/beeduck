@@ -1,21 +1,45 @@
 // Bundles the web app into web/dist, which the server serves as static files.
 import { build } from 'esbuild';
-import { cp, mkdir } from 'node:fs/promises';
+import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { PACKAGED } from './grammars.mjs';
 
 const web = import.meta.dirname;
-const dist = join(web, 'dist');
-await mkdir(dist, { recursive: true });
-await build({
-  entryPoints: [join(web, 'src/main.ts')],
-  bundle: true,
-  format: 'esm',
-  minify: !process.argv.includes('--dev'),
-  sourcemap: true,
-  outfile: join(dist, 'app.js'),
-});
-await cp(join(web, 'index.html'), join(dist, 'index.html'));
-await cp(join(web, 'src/style.css'), join(dist, 'style.css'));
-await cp(join(web, 'grammars'), join(dist, 'grammars'), { recursive: true });
-await cp(join(web, '../node_modules/vscode-oniguruma/release/onig.wasm'), join(dist, 'onig.wasm'));
-console.log('built web/dist');
+const modules = join(web, '../node_modules');
+
+/** Collect every grammar into `out` as <id>.wasm, <id>.scm and <id>.injections.scm, with an index.json listing them. */
+export async function buildGrammars(out) {
+  await rm(out, { recursive: true, force: true });
+  await mkdir(out, { recursive: true });
+  const index = [];
+  for (const grammar of PACKAGED) {
+    await cp(join(modules, grammar.wasm), join(out, `${grammar.id}.wasm`));
+    const queries = await Promise.all(grammar.queries.map((file) => readFile(join(modules, file), 'utf8')));
+    await writeFile(join(out, `${grammar.id}.scm`), queries.join('\n'));
+    const injections = await Promise.all((grammar.injections ?? []).map((file) => readFile(join(modules, file), 'utf8')));
+    await writeFile(join(out, `${grammar.id}.injections.scm`), injections.join('\n'));
+    index.push({ id: grammar.id, name: grammar.name });
+  }
+  index.sort((a, b) => a.name.localeCompare(b.name));
+  await writeFile(join(out, 'index.json'), JSON.stringify(index));
+  await cp(join(modules, 'web-tree-sitter/web-tree-sitter.wasm'), join(out, 'web-tree-sitter.wasm'));
+  return index;
+}
+
+if (import.meta.main) {
+  const dist = join(web, 'dist');
+  await mkdir(dist, { recursive: true });
+  await build({
+    entryPoints: [join(web, 'src/main.ts')],
+    bundle: true,
+    format: 'esm',
+    minify: !process.argv.includes('--dev'),
+    sourcemap: true,
+    outfile: join(dist, 'app.js'),
+  });
+  await cp(join(web, 'index.html'), join(dist, 'index.html'));
+  await cp(join(web, 'src/style.css'), join(dist, 'style.css'));
+  await rm(join(dist, 'onig.wasm'), { force: true });
+  const grammars = await buildGrammars(join(dist, 'grammars'));
+  console.log(`built web/dist with ${grammars.length} grammars: ${grammars.map((grammar) => grammar.id).join(', ')}`);
+}

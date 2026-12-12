@@ -4,7 +4,7 @@
 // in a lock file, and refuses to overwrite local edits unless told to.
 //
 // It talks to two endpoints, which together are the whole read protocol:
-//   GET /raw/<project>/manifest          -> { version, files: [{ path, size, sha256 }] }
+//   GET /raw/<project>/manifest          -> { version, files: [{ path, size, sha256, type, format, live }] }
 //   GET /raw/<project>/files/<path>      -> the file as plain text
 // Both take "Authorization: Bearer <token>" and ?version=N or ?snapshot=name.
 import { createHash } from 'node:crypto';
@@ -17,9 +17,11 @@ export const LOCK_FILE = 'beeduck.lock';
 export const TOKEN_FILE = '.beeduck-token';
 
 type Config = { server: string; project: string; dir: string };
-type ManifestFile = { path: string; size: number; sha256: string };
+type ManifestFile = { path: string; size: number; sha256: string; type?: string; format?: string; live?: boolean };
+/** What a pulled file is, so the game can read it without guessing from its name. */
+type FileKind = { type: string; format: string; live: boolean };
 type Manifest = { project: string; version: number; files: ManifestFile[] };
-type Lock = { server: string; project: string; version: number; snapshot: string | null; pulledAt: string; files: Record<string, string> };
+type Lock = { server: string; project: string; version: number; snapshot: string | null; pulledAt: string; files: Record<string, string>; types?: Record<string, FileKind> };
 type Flags = Record<string, string | true>;
 
 /** A problem to report without a stack trace. `code` 2 means local edits blocked the pull. */
@@ -254,6 +256,9 @@ async function pull(cwd: string, flags: Flags, out: (line: string) => void): Pro
     snapshot: typeof flags.snapshot === 'string' ? flags.snapshot : null,
     pulledAt: new Date().toISOString(),
     files: Object.fromEntries(manifest.files.map((file) => [file.path, file.sha256]).sort(([a], [b]) => a.localeCompare(b))),
+    types: Object.fromEntries(manifest.files
+      .map((file): [string, FileKind] => [file.path, { type: String(file.type ?? ''), format: file.format === 'json' || file.format === 'csv' ? file.format : '', live: file.live === true }])
+      .sort(([a], [b]) => a.localeCompare(b))),
   };
   await writeFile(join(cwd, LOCK_FILE), JSON.stringify(next, null, 2) + '\n');
 

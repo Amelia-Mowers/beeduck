@@ -1,0 +1,121 @@
+// File types: what a file *is*, decided by the project and not by its name.
+// A type says which grammar highlights the file, whether its contents are data
+// a game can read as properties (and in which format), and whether a running
+// game may take changes to it. The same code runs on the server and in the
+// browser, so both agree on what every file is.
+
+export type DataFormat = '' | 'json' | 'csv';
+
+export type FileType = {
+  /** Stable id, used by per-file choices. */
+  id: string;
+  name: string;
+  /** Glob patterns. One without a slash is matched against the file name alone. */
+  patterns: string[];
+  /** Id of a Tree-sitter grammar the editor has, or '' for none. */
+  grammar: string;
+  /** How the contents are stored, if they are data. */
+  format: DataFormat;
+  /** Whether a running game may take changes to files of this type. */
+  live: boolean;
+};
+
+export type Settings = {
+  types: FileType[];
+  /** Per-file choices that override the patterns: path -> type id. */
+  overrides: Record<string, string>;
+};
+
+/** What a file is when nothing matches it. */
+export const PLAIN: FileType = { id: '', name: 'Plain text', patterns: [], grammar: '', format: '', live: false };
+
+const type = (id: string, name: string, patterns: string[], grammar: string, format: DataFormat, live: boolean): FileType =>
+  ({ id, name, patterns, grammar, format, live });
+
+/** What a new project starts with. Engine code is not live; data and prose are. */
+export const DEFAULT_TYPES: FileType[] = [
+  type('json', 'JSON', ['*.json'], 'json', 'json', true),
+  type('csv', 'CSV', ['*.csv'], '', 'csv', true),
+  type('yaml', 'YAML', ['*.yaml', '*.yml'], 'yaml', '', true),
+  type('toml', 'TOML', ['*.toml'], 'toml', '', true),
+  type('markdown', 'Markdown', ['*.md'], '', '', true),
+  type('text', 'Text', ['*.txt'], '', '', true),
+  type('gdscript', 'GDScript', ['*.gd'], '', '', false),
+  type('csharp', 'C#', ['*.cs'], 'csharp', '', false),
+  type('lua', 'Lua', ['*.lua'], 'lua', '', false),
+  type('python', 'Python', ['*.py'], 'python', '', false),
+  type('javascript', 'JavaScript', ['*.js', '*.mjs'], 'javascript', '', false),
+  type('typescript', 'TypeScript', ['*.ts'], 'typescript', '', false),
+  type('html', 'HTML', ['*.html'], 'html', '', false),
+  type('css', 'CSS', ['*.css'], 'css', '', false),
+];
+
+export const MAX_TYPES = 64;
+const ID = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+const GRAMMAR = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+
+export function validPattern(pattern: unknown): pattern is string {
+  return typeof pattern === 'string' && pattern.length > 0 && pattern.length <= 100 && !/[\u0000-\u001f\\]/.test(pattern) && pattern.trim() === pattern;
+}
+
+/** A usable type from untrusted input, or null. */
+export function cleanType(value: unknown): FileType | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const raw = value as Record<string, unknown>;
+  if (typeof raw.id !== 'string' || !ID.test(raw.id)) return null;
+  if (typeof raw.name !== 'string' || raw.name.trim() === '' || raw.name.length > 40) return null;
+  if (!Array.isArray(raw.patterns) || raw.patterns.length > 16 || !raw.patterns.every(validPattern)) return null;
+  const grammar = typeof raw.grammar === 'string' && GRAMMAR.test(raw.grammar) ? raw.grammar : '';
+  const format: DataFormat = raw.format === 'json' || raw.format === 'csv' ? raw.format : '';
+  return { id: raw.id, name: raw.name.trim(), patterns: [...raw.patterns], grammar, format, live: raw.live === true };
+}
+
+/** The type table from untrusted input. Anything unusable falls back to the defaults. */
+export function cleanTypes(value: unknown): FileType[] {
+  if (!Array.isArray(value) || value.length > MAX_TYPES) return DEFAULT_TYPES;
+  const seen = new Set<string>();
+  const types: FileType[] = [];
+  for (const entry of value) {
+    const cleaned = cleanType(entry);
+    if (!cleaned || seen.has(cleaned.id)) return DEFAULT_TYPES;
+    seen.add(cleaned.id);
+    types.push(cleaned);
+  }
+  return types;
+}
+
+const compiled = new Map<string, RegExp>();
+function regexFor(pattern: string): RegExp {
+  let regex = compiled.get(pattern);
+  if (!regex) {
+    let source = '';
+    for (let i = 0; i < pattern.length; i++) {
+      const c = pattern[i];
+      if (c === '*' && pattern[i + 1] === '*') {
+        source += '.*';
+        i++;
+        if (pattern[i + 1] === '/') i++; // "**/" also matches no folder at all
+      } else if (c === '*') source += '[^/]*';
+      else if (c === '?') source += '[^/]';
+      else source += c.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+    }
+    compiled.set(pattern, regex = new RegExp(`^${source}$`));
+  }
+  return regex;
+}
+
+/** `*.json` matches any file of that name; `enemies/*.txt` matches the whole path. */
+export function matches(pattern: string, path: string): boolean {
+  const subject = pattern.includes('/') ? path : path.slice(path.lastIndexOf('/') + 1);
+  return regexFor(pattern).test(subject);
+}
+
+/** What a file is: its own choice if it has one, else the first type whose pattern matches. */
+export function typeFor(path: string, settings: Settings): FileType {
+  const chosen = settings.overrides[path];
+  if (chosen !== undefined) {
+    const found = settings.types.find((candidate) => candidate.id === chosen);
+    if (found) return found;
+  }
+  return settings.types.find((candidate) => candidate.patterns.some((pattern) => matches(pattern, path))) ?? PLAIN;
+}

@@ -7,7 +7,8 @@ import * as awarenessProtocol from 'y-protocols/awareness';
 import * as encoding from 'lib0/encoding';
 import * as decoding from 'lib0/decoding';
 import type { WebSocket } from 'ws';
-import { type Db, filesAt, transaction, validPath } from './db.ts';
+import { type Db, filesAt, settingsAt, transaction, validPath } from './db.ts';
+import { cleanTypes, DEFAULT_TYPES, type Settings } from '../shared/filetypes.ts';
 
 const MESSAGE_SYNC = 0;
 const MESSAGE_AWARENESS = 1;
@@ -23,6 +24,7 @@ export class Room {
   readonly awareness = new awarenessProtocol.Awareness(this.doc);
   readonly conns = new Map<WebSocket, Conn>();
   private saved: Map<string, string>;
+  private savedSettings: string;
   private authors = new Set<string>();
   private timer: NodeJS.Timeout | null = null;
   private pendingUpdates = 0;
@@ -43,6 +45,7 @@ export class Room {
 
     const { version } = db.prepare('SELECT version FROM projects WHERE id = ?').get(projectId) as { version: number };
     this.saved = filesAt(db, projectId, version);
+    this.savedSettings = JSON.stringify(settingsAt(db, projectId, version));
 
     this.doc.on('update', (update: Uint8Array, origin: unknown) => {
       db.prepare('INSERT INTO doc_updates (project_id, data) VALUES (?, ?)').run(projectId, update);
@@ -98,7 +101,26 @@ export class Room {
     return files;
   }
 
-  /** Record a new project version if any file differs from the last one. Returns the current version. */
+  /**
+   * The file types and per-file choices in the live document. Clients write
+   * them, so they are checked here: a table that does not validate counts as
+   * the defaults, and choices for missing files or types are dropped.
+   */
+  currentSettings(files: Map<string, string> = this.currentFiles()): Settings {
+    let types = DEFAULT_TYPES;
+    const stored = this.doc.getMap('settings').get('types');
+    if (typeof stored === 'string' && stored.length < 64_000) {
+      try { types = cleanTypes(JSON.parse(stored)); } catch { /* keep the defaults */ }
+    }
+    const ids = new Set(types.map((type) => type.id));
+    const overrides: Record<string, string> = {};
+    for (const [path, id] of [...this.doc.getMap('fileTypes')].sort(([a], [b]) => a.localeCompare(b))) {
+      if (files.has(path) && typeof id === 'string' && ids.has(id)) overrides[path] = id;
+    }
+    return { types, overrides };
+  }
+
+  /** Record a new project version if any file or file type differs from the last one. Returns the current version. */
   flush(): number {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
@@ -113,7 +135,9 @@ export class Room {
       if (!current.has(path)) changed.push([path, null]);
     }
     const project = this.db.prepare('SELECT version FROM projects WHERE id = ?').get(this.projectId) as { version: number };
-    if (changed.length === 0 || bytes > MAX_PROJECT_BYTES) return project.version;
+    const settings = JSON.stringify(this.currentSettings(current));
+    const settingsChanged = settings !== this.savedSettings;
+    if ((changed.length === 0 && !settingsChanged) || bytes > MAX_PROJECT_BYTES) return project.version;
 
     const version = project.version + 1;
     transaction(this.db, () => {
@@ -122,8 +146,10 @@ export class Room {
         .run(this.projectId, version, JSON.stringify([...this.authors].sort()), Date.now());
       const insert = this.db.prepare('INSERT INTO file_versions (project_id, version, path, content) VALUES (?, ?, ?, ?)');
       for (const [path, content] of changed) insert.run(this.projectId, version, path, content);
+      if (settingsChanged) this.db.prepare('INSERT INTO settings_versions (project_id, version, content) VALUES (?, ?, ?)').run(this.projectId, version, settings);
     });
     this.saved = current;
+    this.savedSettings = settings;
     this.authors.clear();
     return version;
   }

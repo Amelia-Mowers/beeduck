@@ -4,13 +4,14 @@ import * as Y from 'yjs';
 import { WebsocketProvider } from 'y-websocket';
 import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next';
 import { basicSetup, EditorView } from 'codemirror';
-import { EditorState, type Extension } from '@codemirror/state';
+import { Compartment, EditorState, type Extension } from '@codemirror/state';
 import { keymap } from '@codemirror/view';
-import { json, jsonParseLinter } from '@codemirror/lang-json';
 import { linter, lintGutter, type Diagnostic } from '@codemirror/lint';
+import { cleanType, cleanTypes, DEFAULT_TYPES, typeFor, validPattern, type FileType, type Settings } from '../../shared/filetypes.ts';
+import { dataProblems } from './checks.ts';
+import { loadGrammar, syntax, syntaxErrorsIn, type Reader } from './syntax.ts';
 import { accountMenu, api, colorFor, fileHash, PATH_RULES, validPath, type User } from './shared.ts';
 import { confirmButton, copyText, errorMessage, h, icon, iconButton, inlineForm, put, timeAgo, toast } from './ui.ts';
-import { loadTextMateGrammar, textMateHighlight } from './textmate.ts';
 import { editorTheme } from './themes.ts';
 
 export type Workspace = { projectId: string; navigate: (path: string | null) => void; destroy: () => void };
@@ -23,28 +24,61 @@ type ProjectInfo = {
 };
 type HistoryEntry = { version: number; authors: string[]; created_at: number; deleted: number };
 type Token = { id: number; label: string; created_at: number; last_used_at: number | null };
-type Tab = 'history' | 'snapshots' | 'access';
+type Tab = 'history' | 'snapshots' | 'types' | 'access';
+type GrammarInfo = { id: string; name: string };
 type Folder = { path: string; folders: Map<string, Folder>; files: string[] };
 type Edit = { kind: 'new' } | { kind: 'rename'; path: string };
 
-const STARTERS = ['dialogue/intro.dialogue', 'data/enemies.json', 'notes.txt'];
+const STARTERS = ['data/enemies.json', 'data/items.csv', 'notes.txt'];
 
-let dialogueHighlight: Promise<Extension> | null = null;
-// Marks the place where JSON stops parsing. An empty file is not an error yet.
-const parseJson = jsonParseLinter();
-const jsonLint = linter((view): Diagnostic[] => (view.state.doc.toString().trim() === '' ? [] : parseJson(view)), { delay: 300 });
+const readGrammar: Reader = async (file) => {
+  const res = await fetch(`/grammars/${file}`);
+  if (!res.ok) throw new Error(`Could not load ${file}`);
+  return new Uint8Array(await res.arrayBuffer());
+};
 
-function languageFor(path: string): Promise<Extension> {
-  if (path.endsWith('.json')) return Promise.resolve([json(), jsonLint, lintGutter()]);
-  if (path.endsWith('.dialogue')) {
-    dialogueHighlight ??= fetch('/grammars/dialogue.tmLanguage.json')
-      .then((res) => res.json())
-      .then((grammar) => loadTextMateGrammar('/onig.wasm', { [grammar.scopeName]: grammar }, grammar.scopeName))
-      .then(textMateHighlight)
-      .catch(() => []); // highlighting is a nicety; the editor works without it
-    return dialogueHighlight;
+let grammarList: Promise<GrammarInfo[]> | null = null;
+/** The grammars this server has, for the File types panel. */
+function grammars(): Promise<GrammarInfo[]> {
+  return grammarList ??= fetch('/grammars/index.json').then((res) => res.json() as Promise<GrammarInfo[]>).catch(() => {
+    grammarList = null;
+    return [];
+  });
+}
+
+const failedGrammars = new Set<string>();
+
+/**
+ * Everything the editor does for a file comes from its type: the grammar
+ * highlights it and marks syntax errors, and a data format adds the strict
+ * check a game would apply.
+ */
+async function languageFor(type: FileType): Promise<Extension> {
+  const extensions: Extension[] = [];
+  if (type.grammar) {
+    try {
+      extensions.push(syntax(await loadGrammar(type.grammar, readGrammar), readGrammar));
+    } catch {
+      // Highlighting is a nicety; the editor works without it. Say so once.
+      if (!failedGrammars.has(type.grammar)) toast(`Highlighting for ${type.name} could not be loaded, so these files show as plain text.`, { error: true });
+      failedGrammars.add(type.grammar);
+    }
   }
-  return Promise.resolve([]);
+  if (type.grammar || type.format) {
+    extensions.push(lintGutter(), linter((view): Diagnostic[] => {
+      const length = view.state.doc.length;
+      // The strict check is exact about where data breaks, so it goes first.
+      const strict = dataProblems(type.format, view.state.doc.toString());
+      if (strict.length) return strict;
+      return syntaxErrorsIn(view).map((mark) => {
+        // An error can swallow many lines; mark where it starts.
+        const from = Math.min(mark.from, length);
+        const to = Math.min(Math.max(mark.to, from + 1), view.state.doc.lineAt(from).to, length);
+        return { from: Math.min(from, to), to, severity: 'error', message: mark.message };
+      });
+    }, { delay: 300 }));
+  }
+  return extensions;
 }
 
 export async function openWorkspace(root: HTMLElement, user: User, projectId: string, initialPath: string | null): Promise<Workspace | null> {
@@ -60,6 +94,9 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
 
   const doc = new Y.Doc();
   const files = doc.getMap<Y.Text>('files');
+  // File types are project settings, synced like the files are.
+  const settingsMap = doc.getMap<string>('settings');
+  const fileTypes = doc.getMap<string>('fileTypes');
   const provider = new WebsocketProvider(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/sync`, projectId, doc);
   const color = colorFor(user.login);
   provider.awareness.setLocalStateField('user', { name: user.login, color, colorLight: color.replace('40%)', '40% / .25)') });
@@ -78,6 +115,22 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   let selfChange: 'rename' | 'delete' | null = null;
   let wasEmpty: boolean | null = null;
   const collapsed = new Set<string>();
+  const language = new Compartment();
+  let openType = '';
+  let expandedType: string | null = null;
+  let cachedSettings: Settings | null = null;
+
+  function settings(): Settings {
+    if (cachedSettings) return cachedSettings;
+    let types = DEFAULT_TYPES;
+    const stored = settingsMap.get('types');
+    if (typeof stored === 'string') {
+      try { types = cleanTypes(JSON.parse(stored)); } catch { /* keep the defaults */ }
+    }
+    const overrides: Record<string, string> = {};
+    for (const [path, id] of fileTypes) if (typeof id === 'string') overrides[path] = id;
+    return cachedSettings = { types, overrides };
+  }
 
   // ---- skeleton -----------------------------------------------------------
 
@@ -87,7 +140,12 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   const offline = h('div', { class: 'notice warn', hidden: true }, 'Connection lost. Keep typing: your edits stay in this tab and sync when it returns.');
   const crumb = h('span', { class: 'crumb' });
   const saved = h('span', { class: 'saved' });
-  const filebar = h('div', { class: 'filebar', hidden: true }, crumb, h('span', { class: 'spacer' }), saved);
+  const typePick = h('select', { class: 'type-pick', 'aria-label': 'File type', title: 'What this file is: how it is highlighted and whether a game reads it as data', onchange: () => {
+    if (!openPath) return;
+    if (typePick.value === '') fileTypes.delete(openPath);
+    else fileTypes.set(openPath, typePick.value);
+  } });
+  const filebar = h('div', { class: 'filebar', hidden: true }, crumb, h('span', { class: 'spacer' }), saved, typePick);
   const banner = h('div', { class: 'notice', hidden: true });
   const stage = h('div', { class: 'stage' });
   const panel = h('aside', { class: 'panel', hidden: true });
@@ -101,7 +159,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       h('span', { class: 'sep', 'aria-hidden': 'true' }, '/'),
       h('span', { class: 'project-title' }, info.project.name),
       status, peers, h('span', { class: 'spacer' }),
-      tabButton('history', 'clock', 'History'), tabButton('snapshots', 'tag', 'Snapshots'), tabButton('access', 'people', 'Access'),
+      tabButton('history', 'clock', 'History'), tabButton('snapshots', 'tag', 'Snapshots'), tabButton('types', 'braces', 'File types'), tabButton('access', 'people', 'Access'),
       accountMenu(user)),
     h('div', { class: 'scrim', onclick: () => shell.classList.remove('files-open') }),
     tree,
@@ -167,15 +225,18 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       return goto(null);
     }
     const turn = ++opening;
-    const language = await languageFor(path);
+    const type = typeFor(path, settings());
+    const extensions = await languageFor(type);
     if (turn !== opening) return;
     openPath = path;
+    openType = JSON.stringify(type);
+    renderTypePick();
     previewing = null;
     banner.hidden = true;
     filebar.hidden = false;
     put(crumb, ...path.split('/').flatMap((part, i, all) => [h('span', { class: i === all.length - 1 ? 'leaf' : '' }, part), i < all.length - 1 && h('span', { class: 'sep' }, '/')]));
     showSaved();
-    mount(text.toString(), [keymap.of(yUndoManagerKeymap), language, yCollab(text, provider.awareness, { undoManager: new Y.UndoManager(text) })]);
+    mount(text.toString(), [keymap.of(yUndoManagerKeymap), language.of(extensions), yCollab(text, provider.awareness, { undoManager: new Y.UndoManager(text) })]);
     shell.classList.remove('files-open');
     renderTree();
     if (tab === 'history') void renderPanel();
@@ -196,10 +257,10 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     try {
       if (!entry.deleted) ({ content } = await api('GET', `/projects/${projectId}/file?path=${encodeURIComponent(path)}&version=${entry.version}`));
     } catch (e) { return toast(errorMessage(e), { error: true }); }
-    const language = await languageFor(path);
+    const extensions = await languageFor(typeFor(path, settings()));
     if (openPath !== path) return;
     previewing = entry;
-    mount(content, [language, EditorState.readOnly.of(true), EditorView.editable.of(false)]);
+    mount(content, [extensions, EditorState.readOnly.of(true), EditorView.editable.of(false)]);
     banner.hidden = false;
     put(banner,
       h('span', {}, entry.deleted ? `In version ${entry.version} this file was deleted.` : `Viewing version ${entry.version} from ${timeAgo(entry.created_at)}. Read-only.`),
@@ -212,6 +273,40 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       } }, 'Restore this version'),
       h('button', { type: 'button', onclick: () => void open(path) }, 'Back to current'));
     void renderPanel();
+  }
+
+  // ---- file types ---------------------------------------------------------
+
+  function renderTypePick(): void {
+    if (!openPath) return;
+    const { types, overrides } = settings();
+    const byName = typeFor(openPath, { types, overrides: {} });
+    const chosen = types.some((type) => type.id === overrides[openPath!]) ? overrides[openPath] : '';
+    put(typePick,
+      h('option', { value: '', selected: chosen === '' }, `${byName.name} (from the file name)`),
+      ...types.map((type) => h('option', { value: type.id, selected: chosen === type.id }, type.name)));
+    typePick.value = chosen;
+  }
+
+  /** Types or a file's choice changed, here or for a collaborator: bring the open editor in line. */
+  async function typesChanged(): Promise<void> {
+    cachedSettings = null;
+    if (tab === 'types' && !(document.activeElement instanceof HTMLElement && panel.contains(document.activeElement))) void renderPanel();
+    if (!openPath) return;
+    renderTypePick();
+    const path = openPath;
+    const type = typeFor(path, settings());
+    if (JSON.stringify(type) === openType) return;
+    openType = JSON.stringify(type);
+    const turn = opening;
+    const extensions = await languageFor(type);
+    if (turn !== opening || openPath !== path || JSON.stringify(type) !== openType) return;
+    if (previewing) return;
+    view?.dispatch({ effects: language.reconfigure(extensions) });
+  }
+
+  function saveTypes(types: FileType[]): void {
+    settingsMap.set('types', JSON.stringify(types));
   }
 
   // ---- files --------------------------------------------------------------
@@ -246,6 +341,11 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       text.insert(0, files.get(from)?.toString() ?? '');
       files.set(to, text);
       files.delete(from);
+      const chosen = fileTypes.get(from);
+      if (chosen !== undefined) {
+        fileTypes.set(to, chosen);
+        fileTypes.delete(from);
+      }
     });
     selfChange = null;
     if (wasOpen) goto(to);
@@ -253,12 +353,17 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
 
   function deleteFile(path: string): void {
     const content = files.get(path)?.toString() ?? '';
+    const chosen = fileTypes.get(path);
     selfChange = 'delete';
-    files.delete(path);
+    doc.transact(() => {
+      files.delete(path);
+      fileTypes.delete(path);
+    });
     selfChange = null;
     toast(`Deleted ${path}.`, { action: { label: 'Undo', run: () => {
       if (files.has(path)) return toast(`${path} exists again, so nothing was restored.`);
       replaceText(path, content);
+      if (chosen !== undefined) fileTypes.set(path, chosen);
     } } });
   }
 
@@ -415,6 +520,109 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
         !info.snapshots.length && h('p', { class: 'note' }, 'No snapshots yet.'),
         h('h3', {}, 'Export'),
         h('a', { class: 'button', href: `/api/projects/${projectId}/export.zip` }, icon('download'), 'Download current files (.zip)'));
+    } else if (showing === 'types') {
+      const available = await grammars();
+      if (tab !== showing) return;
+      const { types, overrides } = settings();
+      const paths = [...files.keys()].filter(validPath);
+      const usedBy = (type: FileType): number => paths.filter((path) => typeFor(path, { types, overrides }).id === type.id).length;
+      const isDefault = JSON.stringify(types) === JSON.stringify(DEFAULT_TYPES);
+
+      /** Save one changed type and redraw, keeping the keyboard where it was. */
+      const change = (id: string, patch: Partial<FileType>): void => {
+        const next = settings().types.map((type) => (type.id === id ? cleanType({ ...type, ...patch }) : type));
+        if (next.some((type) => type === null)) return;
+        const field = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.field : undefined;
+        saveTypes(next as FileType[]);
+        cachedSettings = null;
+        void renderPanel().then(() => { if (field) panel.querySelector<HTMLElement>(`[data-field="${field}"]`)?.focus(); });
+      };
+
+      const card = (type: FileType, index: number): HTMLElement => {
+        const open = expandedType === type.id;
+        const grammarName = available.find((grammar) => grammar.id === type.grammar)?.name ?? (type.grammar ? `${type.grammar} (not installed)` : 'no highlighting');
+        const summary = [type.patterns.join(', ') || 'no pattern', grammarName, type.format ? `${type.format.toUpperCase()} data` : null, type.live ? 'live' : 'not live'].filter(Boolean).join(' · ');
+        const head = h('button', { type: 'button', class: 'item', 'aria-expanded': String(open), onclick: () => { expandedType = open ? null : type.id; void renderPanel(); } },
+          h('strong', {}, type.name), h('small', {}, summary));
+        if (!open) return h('li', {}, head);
+
+        const error = h('p', { class: 'field-error', role: 'alert', hidden: true });
+        const fail = (message: string): void => { error.textContent = message; error.hidden = false; };
+        const name = h('input', { id: 'type-name', 'data-field': 'name', value: type.name, maxlength: '40', autocomplete: 'off', onchange: () => {
+          if (!name.value.trim()) return fail('Give the type a name.');
+          change(type.id, { name: name.value.trim() });
+        } });
+        const patterns = h('input', { id: 'type-patterns', 'data-field': 'patterns', value: type.patterns.join(', '), placeholder: '*.enemy, bosses/*.txt', autocomplete: 'off', spellcheck: 'false', onchange: () => {
+          const list = patterns.value.split(',').map((pattern) => pattern.trim()).filter(Boolean);
+          if (list.length > 16 || !list.every(validPattern)) return fail('Patterns are separated by commas, at most 16, each up to 100 characters.');
+          change(type.id, { patterns: list });
+        } });
+        const grammar = h('select', { id: 'type-grammar', 'data-field': 'grammar', onchange: () => change(type.id, { grammar: grammar.value }) },
+          h('option', { value: '' }, 'None (plain text)'),
+          ...available.map((entry) => h('option', { value: entry.id }, entry.name)),
+          type.grammar && !available.some((entry) => entry.id === type.grammar) && h('option', { value: type.grammar }, `${type.grammar} (not installed)`));
+        grammar.value = type.grammar;
+        const format = h('select', { id: 'type-format', 'data-field': 'format', onchange: () => change(type.id, { format: format.value as FileType['format'] }) },
+          h('option', { value: '' }, 'Text (not data)'), h('option', { value: 'json' }, 'JSON'), h('option', { value: 'csv' }, 'CSV'));
+        format.value = type.format;
+        const live = h('input', { type: 'checkbox', id: 'type-live', 'data-field': 'live', checked: type.live, onchange: () => change(type.id, { live: live.checked }) });
+        const move = (by: number): void => {
+          const next = [...settings().types];
+          const at = next.findIndex((entry) => entry.id === type.id);
+          if (at < 0 || at + by < 0 || at + by >= next.length) return;
+          [next[at], next[at + by]] = [next[at + by], next[at]];
+          saveTypes(next);
+          cachedSettings = null;
+          void renderPanel();
+        };
+        const count = usedBy(type);
+        return h('li', { class: 'type-card' }, head,
+          h('div', { class: 'type-form' },
+            h('label', { for: 'type-name' }, 'Name'), name,
+            h('label', { for: 'type-patterns' }, 'Files it matches'), patterns,
+            h('p', { class: 'field-hint' }, 'Patterns separated by commas. *.enemy matches by file name; bosses/*.txt matches the whole path.'),
+            h('label', { for: 'type-grammar' }, 'Highlighting'), grammar,
+            h('label', { for: 'type-format' }, 'Stored as'), format,
+            h('p', { class: 'field-hint' }, 'JSON and CSV files are checked as you type, and a game can read them as properties.'),
+            h('label', { class: 'check' }, live, 'A running game takes changes to these files live'),
+            error,
+            h('p', { class: 'field-hint' }, `${count === 1 ? '1 file is' : `${count} files are`} this type now.`),
+            h('div', { class: 'field-row' },
+              h('button', { type: 'button', disabled: index === 0, title: 'Earlier types win when two match the same file', onclick: () => move(-1) }, 'Move up'),
+              h('button', { type: 'button', disabled: index === types.length - 1, onclick: () => move(1) }, 'Move down'),
+              h('button', { type: 'button', class: 'danger', onclick: () => {
+                const before = settings().types;
+                saveTypes(before.filter((entry) => entry.id !== type.id));
+                expandedType = null;
+                cachedSettings = null;
+                void renderPanel();
+                toast(`Removed the type ${type.name}.`, { action: { label: 'Undo', run: () => saveTypes(before) } });
+              } }, 'Remove'))));
+      };
+
+      panelFrame('File types',
+        h('p', { class: 'note' }, 'A file type says how files are highlighted, whether a game can read them as data, and whether a running game takes changes to them. The first type in the list that matches a file wins. One file can also be given a type from the bar above the editor.'),
+        h('div', { class: 'field-row' },
+          h('button', { type: 'button', class: 'primary', onclick: () => {
+            const before = settings().types;
+            if (before.length >= 64) return toast('A project can have at most 64 file types.', { error: true });
+            let id = '';
+            do id = `type-${Math.random().toString(36).slice(2, 8)}`; while (before.some((type) => type.id === id));
+            saveTypes([{ id, name: 'New type', patterns: [], grammar: '', format: '', live: true }, ...before]);
+            expandedType = id;
+            cachedSettings = null;
+            void renderPanel().then(() => panel.querySelector<HTMLInputElement>('[data-field="name"]')?.select());
+          } }, icon('plus'), 'Add a type'),
+          !isDefault && h('button', { type: 'button', onclick: () => {
+            const before = settings().types;
+            saveTypes(DEFAULT_TYPES);
+            expandedType = null;
+            cachedSettings = null;
+            void renderPanel();
+            toast('File types are back to the defaults.', { action: { label: 'Undo', run: () => saveTypes(before) } });
+          } }, 'Reset to defaults')),
+        h('ol', { class: 'list' }, ...types.map(card)),
+        !types.length && h('p', { class: 'note' }, 'No types: every file is plain text.'));
     } else if (showing === 'access') {
       let tokens: Token[] = [];
       try {
@@ -477,6 +685,9 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     }
     renderTree();
   });
+
+  settingsMap.observe(() => void typesChanged());
+  fileTypes.observe(() => void typesChanged());
 
   let everConnected = false;
   provider.on('status', ({ status: state }: { status: string }) => {

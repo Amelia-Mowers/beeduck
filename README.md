@@ -32,7 +32,14 @@ file, default `beeduck.db`), `BEEDUCK_DEV_LOGIN=1`, `BEEDUCK_SECURE_COOKIES=1`
   an account.
 - A project is a folder tree of text files, synced live between everyone who
   has it open, with shared cursors.
-- Syntax highlighting from a TextMate grammar (`.dialogue`) and for JSON.
+- File types are a project setting, not something read off the file name. A
+  type says which grammar highlights a file, whether its contents are data
+  (JSON or CSV) and whether a running game takes changes to it. Types match
+  files by pattern (`*.enemy`), and one file can be given a type directly. So a
+  `.enemy` file can be JSON underneath, and the game reads it as properties.
+  See [File types and grammars](#file-types-and-grammars).
+- Highlighting and syntax error marks come from Tree-sitter, for every language
+  the same way. JSON and CSV files also get the strict check a game applies.
 - A new version is recorded two seconds after edits stop, with the logins that
   edited. The History panel shows a file's versions and can restore one.
 - Named snapshots tag the project at its current version.
@@ -42,7 +49,7 @@ file, default `beeduck.db`), `BEEDUCK_DEV_LOGIN=1`, `BEEDUCK_SECURE_COOKIES=1`
 
   ```sh
   curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:4477/raw/$PROJECT/manifest
-  curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:4477/raw/$PROJECT/files/dialogue/intro.dialogue
+  curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:4477/raw/$PROJECT/files/data/enemies.json
   # add ?snapshot=name or ?version=N for an older state
   ```
 
@@ -52,6 +59,35 @@ file, default `beeduck.db`), `BEEDUCK_DEV_LOGIN=1`, `BEEDUCK_SECURE_COOKIES=1`
 - Works at phone width: the file list and side panel slide over the editor.
 - Colour themes: Gruvbox (default), Solarized, Catppuccin and Rosé Pine, each
   light and dark, following the system setting unless one is picked.
+
+## File types and grammars
+
+The **File types** panel in the editor lists the project's types. Each has a
+name, the patterns it matches, a grammar for highlighting, how it is stored
+(text, JSON or CSV) and whether it is live. The first type in the list that
+matches a file wins; the selector above the editor gives one file a type
+whatever its name. The table is synced and versioned with the project, and
+`/raw/<project>/manifest` reports each file's `type`, `format` and `live`, so
+the command-line tool and the Godot addon never guess from a file name.
+
+Grammars shipped: C#, CSS, HTML, JavaScript, JSON, Lua, Python, TOML,
+TypeScript and YAML. A grammar is two files, a compiled Tree-sitter parser
+(`.wasm`) and a highlight query (`.scm`). Each one here is taken unchanged
+from an npm package that publishes both; to add a language, add a line to
+`web/grammars.mjs` and run `npm run build`. `npm test` loads every grammar,
+compiles its query and parses a sample.
+
+A language embedded in another is highlighted too, and gets error marks:
+script and style inside HTML, for example. This follows the injection query
+the outer grammar's package publishes, and applies when the embedded language
+is one of the grammars above. It goes one level deep.
+
+Nothing in this repo writes or adjusts a grammar. Languages with no published
+parser and highlight query (GDScript's package ships no query; dialogue has
+no grammar at all) are plain text until the custom grammar work is done.
+
+Tree-sitter grammars are forgiving, so some text a compiler rejects shows no
+error mark. That is why data files also get the strict check.
 
 ## Pulling content into a game repo
 
@@ -85,7 +121,7 @@ content source, then **Test connection** and **Save**. The token goes to
 `project.godot` and is not shown again after saving.
 
 ```gdscript
-# Data files (JSON, CSV) read as properties.
+# Data files (any file whose type is stored as JSON or CSV) read as properties.
 @export var enemies: BeeDuckData            # set path to "data/enemies.json" in the inspector
 var items := BeeDuck.open("data/items.csv") # or get one in code
 
@@ -97,7 +133,7 @@ func _ready():
     enemies.changed.connect(rebuild)   # only for things derived from the data
 
 # Any file as raw text.
-var script_text: String = BeeDuck.get_text("dialogue/intro.dialogue")
+var script_text: String = BeeDuck.get_text("notes/intro.txt")
 ```
 
 Content comes from one of three sources:
@@ -117,14 +153,16 @@ the `beeduck/source` project setting.
   and `BeeDuck.errors` says why.
 - Properties have no autocomplete or type checking. Reading a key that does not
   exist is an error in debug builds.
-- Dialogue files are available as raw text only. Dialogue Manager numbers its
-  lines by position, so swapping text under a running conversation can send it
-  to the wrong line; live dialogue waits for a format with stable line IDs.
 - If the server cannot be reached, the game keeps the last version it fetched
   (cached under `user://beeduck`) and `BeeDuck.stale` turns true. It does not
   switch to the local copy.
-- Only `json`, `csv`, `txt`, `md` and `dialogue` files update live. Engine
-  scripts never do. Change the list with `"live": [...]` in `beeduck.json`.
+- What a file is comes from the project's file types: a file reads as
+  properties when its type is stored as JSON or CSV, and updates live when its
+  type says so. Engine files (`.gd`, `.cs`, shaders, scenes, resources) never
+  update live, whatever the project says. `"live": [...]` in `beeduck.json`
+  replaces the project's choice with a list of extensions.
+- The local copy gets the same information from `beeduck.lock`, which
+  `beeduck pull` writes. Without it, only `.json` and `.csv` read as data.
 - `addons/beeduck/status_overlay.gd` is a corner label showing the source,
   version and any held files in debug builds.
 
@@ -135,7 +173,8 @@ the `beeduck/source` project setting.
 
 - `server/` — HTTP API, raw file serving, live sync, database (`node:sqlite`).
   Runs as TypeScript directly; there is no server build step.
-- `web/` — the browser app, bundled by esbuild.
+- `shared/` — file type rules used by both the server and the browser.
+- `web/` — the browser app, bundled by esbuild, and the grammars it ships.
 - `cli/` — the `beeduck` command-line tool, with no dependencies.
 - `godot/` — the Godot addon (`addons/beeduck`), a demo scene and a test probe.
 - `test/` — server, command-line and Godot tests (`node --test`). The Godot
@@ -146,7 +185,8 @@ the `beeduck/source` project setting.
 
 Google and GitHub sign-in (also for the command-line tool, which takes a
 token for now), the compile-report API and server-side last-known-good, the
-trust prompt for live engine scripts, live dialogue (needs a dialogue format
-with stable line IDs),
-importing grammars from the UI, Tree-sitter checks in the editor, the CSV grid
-view, and a self-hosting package.
+trust prompt for live engine scripts, custom grammars and a dialogue format (a separate project; until then
+nothing here is specific to dialogue),
+uploading a grammar from the editor (grammars are added at build time for
+now), running the parser off the main thread, the CSV grid view, and a
+self-hosting package.

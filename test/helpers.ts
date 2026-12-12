@@ -88,7 +88,13 @@ export async function connect(base: string, projectId: string, cookie: string | 
       text.insert(0, content);
     });
   };
+  /** Replace the project's file type table, as the editor's File types panel does. */
+  const setTypes = (types: unknown): void => { doc.getMap('settings').set('types', JSON.stringify(types)); };
+  /** Choose a type for one file, or clear the choice with null. */
+  const setFileType = (path: string, id: string | null): void => {
+    if (id === null) doc.getMap('fileTypes').delete(path); else doc.getMap('fileTypes').set(path, id);
+  };
   const close = (): Promise<void> => new Promise((resolve) => { ws.on('close', () => resolve()); ws.close(); });
-  return { doc, ws, files, write, close };
+  return { doc, ws, files, write, setTypes, setFileType, close };
 }
 

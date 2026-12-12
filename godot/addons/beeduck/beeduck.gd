@@ -25,11 +25,15 @@ signal status_changed
 
 const CONFIG_PATH := "res://beeduck.json"
 const TOKEN_PATH := "res://.beeduck-token"
-## File types that may update live. Override with "live" in beeduck.json.
-## Engine scripts are deliberately not in the list.
-const DEFAULT_LIVE: Array = ["json", "csv", "txt", "md", "dialogue"]
-## File types whose contents can be read as properties through [BeeDuckData].
-const DATA_TYPES: Array = ["json", "csv"]
+const LOCK_PATH := "res://beeduck.lock"
+## What a file is comes from the project's file types: the server says, for
+## each file, how its contents are stored ("json", "csv" or "") and whether it
+## may update live. These lists are only the fallback for a file nothing has
+## described: a local copy that was never pulled, or an older server.
+const DEFAULT_LIVE: Array = ["json", "csv", "txt", "md", "yaml", "yml", "toml"]
+const DEFAULT_FORMATS: Dictionary = { "json": "json", "csv": "csv" }
+## Engine files are never taken live, whatever the server says about them.
+const NEVER_LIVE: Array = ["gd", "cs", "gdshader", "gdshaderinc", "tscn", "scn", "tres", "res", "gdextension"]
 
 ## "local", "cloud" or "snapshot".
 var source: String = "local"
@@ -49,7 +53,9 @@ var _server: String = ""
 var _project: String = ""
 var _dir: String = "content"
 var _token: String = ""
-var _live: Array = DEFAULT_LIVE
+var _live_override: Variant = null  # "live" in beeduck.json: extensions, replacing what the server says
+var _meta: Dictionary = {}        # path -> { format, live } for the remote version in use
+var _local_meta: Dictionary = {}  # the same for the local copy, from beeduck.lock
 var _cache_dir: String = ""
 var _files: Dictionary = {}      # path -> text of the remote version in use
 var _hashes: Dictionary = {}     # path -> sha256 of that text
@@ -169,7 +175,13 @@ func _load_config() -> void:
 		_project = str(config.get("project", ""))
 		_dir = str(config.get("dir", "content"))
 		if config.get("live") is Array:
-			_live = config["live"]
+			_live_override = config["live"]
+	if FileAccess.file_exists(LOCK_PATH):
+		var lock: Variant = JSON.parse_string(FileAccess.get_file_as_string(LOCK_PATH))
+		if lock is Dictionary and lock.get("types") is Dictionary:
+			for path: Variant in lock["types"]:
+				if lock["types"][path] is Dictionary:
+					_local_meta[path] = _clean_meta(str(path), lock["types"][path])
 	if OS.get_environment("BEEDUCK_SERVER") != "":
 		_server = OS.get_environment("BEEDUCK_SERVER")
 	if OS.get_environment("BEEDUCK_PROJECT") != "":
@@ -218,8 +230,39 @@ func _choose_source() -> void:
 		_cache_dir = "%s/%s/%s" % [base, _project.validate_filename(), slot]
 
 
+## What the server (or the lock file) said about one file, checked.
+func _clean_meta(path: String, entry: Dictionary) -> Dictionary:
+	var extension: String = path.get_extension()
+	var format: Variant = entry.get("format")
+	if not format is String or not ["", "json", "csv"].has(format):
+		format = DEFAULT_FORMATS.get(extension, "")
+	var live: Variant = entry.get("live")
+	if not live is bool:
+		live = DEFAULT_LIVE.has(extension)
+	return { "format": format, "live": live }
+
+
+func _live_in(meta: Dictionary, path: String) -> bool:
+	var extension: String = path.get_extension()
+	if NEVER_LIVE.has(extension):
+		return false
+	if _live_override is Array:
+		return _live_override.has(extension)
+	if meta.has(path):
+		return meta[path]["live"]
+	return DEFAULT_LIVE.has(extension)
+
+
 func _is_live(path: String) -> bool:
-	return _live.has(path.get_extension())
+	return _live_in(_meta, path)
+
+
+## How a file's contents are stored: "json", "csv", or "" when it is not data.
+func _format(path: String) -> String:
+	var meta: Dictionary = _meta if _uses_remote(path) else _local_meta
+	if meta.has(path):
+		return meta[path]["format"]
+	return DEFAULT_FORMATS.get(path.get_extension(), "")
 
 
 func _uses_remote(path: String) -> bool:
@@ -265,6 +308,10 @@ func _load_cache() -> void:
 		files[path] = bytes.get_string_from_utf8()
 	_files = files
 	_hashes = manifest["files"]
+	if manifest.get("meta") is Dictionary:
+		for path: String in manifest["meta"]:
+			if manifest["meta"][path] is Dictionary:
+				_meta[path] = _clean_meta(path, manifest["meta"][path])
 	version = int(manifest.get("version", 0))
 	_remote_ready = true
 	stale = true  # until the server confirms it
@@ -285,7 +332,7 @@ func _save_cache(written: Array, removed: Array) -> void:
 	DirAccess.make_dir_recursive_absolute(_cache_dir)
 	var manifest := FileAccess.open(_cache_dir + "/manifest.json", FileAccess.WRITE)
 	if manifest != null:
-		manifest.store_string(JSON.stringify({ "version": version, "files": _hashes }))
+		manifest.store_string(JSON.stringify({ "version": version, "files": _hashes, "meta": _meta }))
 		manifest.close()
 
 
@@ -332,10 +379,12 @@ func _sync() -> String:
 	var remote_version: int = int(manifest.get("version", 0))
 
 	var hashes: Dictionary = {}
+	var meta: Dictionary = {}
 	for entry: Variant in manifest["files"]:
 		if not entry is Dictionary or not _safe_path(entry.get("path")) or not entry.get("sha256") is String:
 			return "the server sent an unsafe file path"
-		if _is_live(entry["path"]):
+		meta[entry["path"]] = _clean_meta(entry["path"], entry)
+		if _live_in(meta, entry["path"]):
 			hashes[entry["path"]] = entry["sha256"]
 
 	var fetched: Dictionary = {}
@@ -361,15 +410,22 @@ func _sync() -> String:
 	var new_files: Dictionary = {}
 	for path: String in hashes:
 		new_files[path] = fetched[path] if fetched.has(path) else _files[path]
+	# A file whose contents are the same but is now read differently (its type
+	# changed from text to JSON, say) counts as changed too.
+	var retyped: Array = []
+	for path: String in hashes:
+		if not fetched.has(path) and _meta.has(path) and _meta[path]["format"] != meta[path]["format"]:
+			retyped.append(path)
 	_files = new_files
 	_hashes = hashes
+	_meta = meta
 	_remote_ready = true
 	var changed_version: bool = version != remote_version
 	version = remote_version
 	if not fetched.is_empty() or not removed.is_empty() or changed_version or first:
 		_save_cache(fetched.keys(), removed)
 
-	for path: String in fetched.keys() + removed:
+	for path: String in fetched.keys() + removed + retyped:
 		if _data.has(path):
 			_refresh_data(path)
 		file_changed.emit(path)
@@ -392,15 +448,17 @@ func _set_error(path: String, message: String) -> void:
 
 
 func _refresh_data(path: String) -> void:
-	if not DATA_TYPES.has(path.get_extension()):
-		push_error("BeeDuck: %s is not a data file. Properties work on %s files; use get_text() for the rest." % [path, ", ".join(DATA_TYPES)])
-		return
 	if not has_file(path):
 		_data.erase(path)
 		_set_error(path, "")
 		return
+	var format: String = _format(path)
+	if format == "":
+		_data.erase(path)
+		push_error("BeeDuck: %s is not a data file. Properties work on files whose type is stored as JSON or CSV (set in the editor's File types panel); use get_text() for the rest." % path)
+		return
 	var parsed: Variant
-	if path.get_extension() == "csv":
+	if format == "csv":
 		parsed = _parse_csv(get_text(path))
 	else:
 		var parser := JSON.new()

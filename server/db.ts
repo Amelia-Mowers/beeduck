@@ -1,6 +1,7 @@
 // The embedded database: accounts, projects, the Yjs update log, and the
 // version history that raw URLs and exports are served from.
 import { DatabaseSync } from 'node:sqlite';
+import { DEFAULT_TYPES, type Settings } from '../shared/filetypes.ts';
 
 export type Db = DatabaseSync;
 
@@ -73,6 +74,14 @@ CREATE TABLE IF NOT EXISTS file_versions (
   PRIMARY KEY (project_id, path, version)
 );
 
+-- The file type table and per-file choices, whenever they changed. JSON.
+CREATE TABLE IF NOT EXISTS settings_versions (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL,
+  content TEXT NOT NULL,
+  PRIMARY KEY (project_id, version)
+);
+
 CREATE TABLE IF NOT EXISTS snapshots (
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
@@ -118,6 +127,15 @@ export function fileAt(db: Db, projectId: string, path: string, version: number)
     WHERE project_id = ? AND path = ? AND version <= ?
     ORDER BY version DESC LIMIT 1`).get(projectId, path, version) as { content: string | null } | undefined;
   return row?.content ?? null;
+}
+
+/** The file types and per-file choices as they stood at `version`. */
+export function settingsAt(db: Db, projectId: string, version: number): Settings {
+  const row = db.prepare(`
+    SELECT content FROM settings_versions
+    WHERE project_id = ? AND version <= ?
+    ORDER BY version DESC LIMIT 1`).get(projectId, version) as { content: string } | undefined;
+  return row ? JSON.parse(row.content) as Settings : { types: DEFAULT_TYPES, overrides: {} };
 }
 
 /** Paths are stored and served as given, so keep them boring. */

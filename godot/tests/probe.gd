@@ -14,7 +14,7 @@ func _ready() -> void:
 	BeeDuck.status_changed.connect(_status)
 	enemies.changed.connect(func() -> void: enemies_changed += 1)
 	_status()
-	for path: String in ["data/enemies.json", "data/items.csv", "dialogue/intro.dialogue"]:
+	for path: String in ["data/enemies.json", "data/items.csv", "dialogue/intro.txt"]:
 		_report(path)
 
 
@@ -47,5 +47,9 @@ func _report(path: String) -> void:
 			"sword_damage": items.sword.damage if items.has("sword") else null,
 			"maul": items.maul if items.has("maul") else null,
 		})
+	elif path.ends_with(".enemy"):
+		# A custom file type: JSON underneath, whatever the file is called.
+		var boss: BeeDuckData = BeeDuck.open(path)
+		_say("boss", { "exists": BeeDuck.has_file(path), "health": boss.health if BeeDuck.has_file(path) and boss.data != null else null })
 	else:
 		_say("file", { "path": path, "exists": BeeDuck.has_file(path), "text": BeeDuck.get_text(path) if BeeDuck.has_file(path) else "" })

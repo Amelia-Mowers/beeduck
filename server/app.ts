@@ -4,7 +4,8 @@ import { createHash, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import { WebSocketServer } from 'ws';
-import { type Db, fileAt, filesAt, openDb, transaction, validPath } from './db.ts';
+import { type Db, fileAt, filesAt, openDb, settingsAt, transaction, validPath } from './db.ts';
+import { typeFor } from '../shared/filetypes.ts';
 import { Rooms } from './sync.ts';
 import { zip } from './zip.ts';
 
@@ -307,9 +308,12 @@ export async function startApp(options: Options): Promise<{ server: Server; port
     const version = requestedVersion(project, url.searchParams);
 
     if (kind === 'manifest' && rest.length === 0) {
-      const files = [...filesAt(db, project.id, version)].map(([path, content]) => ({
-        path, size: Buffer.byteLength(content), sha256: sha256(content),
-      }));
+      // Each file says what it is, so a game or tool never has to guess from the name.
+      const settings = settingsAt(db, project.id, version);
+      const files = [...filesAt(db, project.id, version)].map(([path, content]) => {
+        const type = typeFor(path, settings);
+        return { path, size: Buffer.byteLength(content), sha256: sha256(content), type: type.id, format: type.format, live: type.live };
+      });
       return json(res, 200, { project: project.id, version, files });
     }
     if (kind === 'files') {

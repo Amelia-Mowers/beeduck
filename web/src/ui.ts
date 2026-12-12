@@ -34,6 +34,7 @@ const ICONS = {
   download: '<path d="M10 3v10M6 9.5l4 4 4-4M4 17h12"/>',
   copy: '<rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M13 7V4.5A1.5 1.5 0 0011.5 3h-7A1.5 1.5 0 003 4.5v7A1.5 1.5 0 004.5 13H7"/>',
   check: '<path d="M4 10.5l4 4 8-9"/>',
+  braces: '<path d="M7.5 3.5c-2 0-2 1.5-2 3s0 3-2 3.5c2 .5 2 2 2 3.5s0 3 2 3M12.5 3.5c2 0 2 1.5 2 3s0 3 2 3.5c-2 .5-2 2-2 3.5s0 3-2 3"/>',
 } as const;
 
 export function icon(name: keyof typeof ICONS): HTMLElement {

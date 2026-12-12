@@ -20,7 +20,7 @@ export async function api<T = any>(method: string, path: string, body?: unknown)
   return data;
 }
 
-export const PATH_RULES = 'Use names separated by "/", for example dialogue/intro.dialogue. No "..", backslashes or empty parts.';
+export const PATH_RULES = 'Use names separated by "/", for example data/enemies.json. No "..", backslashes or empty parts.';
 
 export function validPath(path: string): boolean {
   return path.length > 0 && path.length <= 200 && !/[\u0000-\u001f\\]/.test(path)

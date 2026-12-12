@@ -66,7 +66,7 @@ before(async () => {
   projectId = (await helpers.call(server.base, 'POST', '/api/projects', { cookie, body: { name: 'Jam game' } })).data.project.id;
   token = (await helpers.call(server.base, 'POST', `/api/projects/${projectId}/tokens`, { cookie, body: { label: 'godot' } })).data.token;
   client = await helpers.connect(server.base, projectId, cookie);
-  client.write('dialogue/intro.dialogue', '~ start\nNathan: Hello from the cloud.\n');
+  client.write('dialogue/intro.txt', '~ start\nNathan: Hello from the cloud.\n');
   client.write('data/enemies.json', '{"slime":{"health":40,"speed":1.5}}');
   client.write('data/items.csv', 'id,name,damage\nsword,Sword,7\n');
   client.write('scripts/player.gd', 'extends Node\n');
@@ -86,7 +86,7 @@ test('cloud: the game starts on the local copy, then takes the cloud version', {
   await seen('cloud source', status((e) => e.source === 'cloud'));
   assert.equal((await seen('a first reading', enemies(() => true))).health, 30, 'the local copy until the server answers');
   await seen('the cloud value through property syntax', enemies((e) => e.health === 40));
-  await seen('the cloud dialogue as raw text', file('dialogue/intro.dialogue', '~ start\nNathan: Hello from the cloud.\n'));
+  await seen('the cloud dialogue as raw text', file('dialogue/intro.txt', '~ start\nNathan: Hello from the cloud.\n'));
   await seen('a confirmed version', status((e) => e.version >= 1 && !e.stale));
 });
 
@@ -127,6 +127,33 @@ test('cloud: engine scripts are never taken live', { skip: !hasGodot }, async ()
   client.write('scripts/player.gd', 'extends Node\nfunc _ready(): OS.crash("nope")\n');
   client.write('notes.txt', 'marker');
   await seen('the later text file', (e) => e.kind === 'file' && e.path === 'notes.txt' && e.text === 'marker', from);
+  assert.equal(events.some((e) => e.kind === 'file' && e.path === 'scripts/player.gd'), false);
+});
+
+test('cloud: a custom file type reads as properties once the project says it is JSON', { skip: !hasGodot }, async () => {
+  const { DEFAULT_TYPES } = await import('../shared/filetypes.ts');
+  let from = events.length;
+  client.write('bosses/final.enemy', '{"health": 900}');
+  client.write('notes.txt', 'marker 2');
+  await seen('the later text file', file('notes.txt', 'marker 2'), from);
+  assert.equal(events.some((e) => e.kind === 'boss'), false, 'an unknown kind of file is not taken live');
+
+  client.setTypes([
+    { id: 'enemy', name: 'Enemy stats', patterns: ['*.enemy'], grammar: 'json', format: 'json', live: true },
+    // A project cannot make engine scripts live, whatever its table says.
+    { id: 'gdscript', name: 'GDScript', patterns: ['*.gd'], grammar: '', format: '', live: true },
+    ...DEFAULT_TYPES.filter((type) => type.id !== 'gdscript'),
+  ]);
+  assert.equal((await seen('the boss', (e) => e.kind === 'boss' && e.exists, from)).health, 900);
+
+  // The same contents, read differently: choosing "Text" for the file stops it being data.
+  from = events.length;
+  client.setFileType('bosses/final.enemy', 'text');
+  client.write('notes.txt', 'marker 3');
+  await seen('the later text file', file('notes.txt', 'marker 3'), from);
+  client.setFileType('bosses/final.enemy', null);
+  client.write('bosses/final.enemy', '{"health": 950}');
+  assert.equal((await seen('the edited boss', (e) => e.kind === 'boss' && e.health === 950, from)).health, 950);
   assert.equal(events.some((e) => e.kind === 'file' && e.path === 'scripts/player.gd'), false);
 });
 
