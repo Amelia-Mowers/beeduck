@@ -1,27 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 128" role="img" aria-label="BeeDuck">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 128" role="img" aria-label="BeeDuck">
   <title>BeeDuck</title>
-  <defs>
-    <clipPath id="wmd-body"><ellipse cx="56" cy="84" rx="42" ry="28"/></clipPath>
-  </defs>
-  <g fill="none" stroke="#f2b632" stroke-width="4.5" stroke-linecap="round">
-    <path d="M80 26 C78 14 70 9 62 10"/>
-    <path d="M92 24 C94 12 102 8 110 10"/>
+  <g transform="translate(6 12.5) scale(0.8)">
+  <defs><clipPath id="cell-d"><path d="M56 16 L98 40 L98 88 L56 112 L14 88 L14 40 Z"/></clipPath></defs>
+  <path d="M98 50 L124 64 L98 78 Z" fill="#e8742a" stroke="#e8742a" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M56 16 L98 40 L98 88 L56 112 L14 88 L14 40 Z" fill="#f2b632" stroke="#f2b632" stroke-width="8" stroke-linejoin="round"/>
+  <g clip-path="url(#cell-d)" fill="#2b2118">
+    <rect x="22" y="0" width="13" height="128"/>
+    <rect x="45" y="0" width="13" height="128"/>
   </g>
-  <circle cx="61" cy="10" r="5" fill="#f2b632"/>
-  <circle cx="111" cy="10" r="5" fill="#f2b632"/>
-  <path d="M20 76 L6 54 L32 64 Z" fill="#f2b632"/>
-  <!-- wings: two teardrops rising from the back, tucked behind the body -->
-  <g fill="#ffffff" fill-opacity=".9" stroke="#2b2118" stroke-width="3" stroke-linejoin="round">
-    <path d="M52 62 C36 62 14 52 11 36 C9 23 25 20 36 30 C45 38 50 50 52 62 Z"/>
-    <path d="M55 62 C45 52 37 35 42 23 C46 13 58 17 60 30 C61 42 58 53 55 62 Z"/>
+  <circle cx="79" cy="52" r="6" fill="#2b2118"/>
   </g>
-  <ellipse cx="56" cy="84" rx="42" ry="28" fill="#f2b632"/>
-  <g clip-path="url(#wmd-body)" fill="#2b2118">
-    <rect x="34" y="50" width="13" height="70"/>
-    <rect x="59" y="50" width="13" height="70"/>
-  </g>
-  <circle cx="86" cy="46" r="23" fill="#f2b632"/>
-  <path d="M105 42 C116 42 124 46 125 51 C119 57 111 58 104 55 Z" fill="#e8742a"/>
-  <circle cx="93" cy="40" r="4" fill="#2b2118"/>
-  <text x="146" y="96" font-family="'Inter', 'Helvetica Neue', Arial, sans-serif" font-size="74" font-weight="800" letter-spacing="-2" fill="#fbf1c7">Bee<tspan fill="#d79921">Duck</tspan></text>
+  <text x="122" y="91" font-family="'Inter', 'Helvetica Neue', Arial, sans-serif" font-size="76" font-weight="800" letter-spacing="-2.5" fill="#fbf1c7">Bee<tspan fill="#d79921">Duck</tspan></text>
 </svg>

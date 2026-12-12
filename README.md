@@ -178,6 +178,11 @@ the `beeduck/source` project setting.
   current and a Dictionary taken once (`var slime = enemies.slime`) keeps up.
 - JSON that does not parse is not applied: the game keeps the last good values
   and `BeeDuck.errors` says why.
+- The game can add rules of its own with `BeeDuck.add_check(path, callable)`:
+  the callable gets the parsed contents and returns problems such as
+  `{ "message": "A slime needs health above zero", "find": "\"health\"" }`.
+  Content that breaks a rule is held back like content that does not parse,
+  and the editor shows the message on the text named by `find`.
 - A game on the `cloud` source posts a compile report for the data files in
   each version it takes (turn it off with the `beeduck/report` project
   setting). Reports only describe: the server never changes content because of

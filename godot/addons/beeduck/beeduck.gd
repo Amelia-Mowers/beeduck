@@ -71,6 +71,7 @@ var _hashes: Dictionary = {}     # path -> sha256 of that text
 var _remote_ready: bool = false  # a remote version is in use
 var _data: Dictionary = {}       # path -> last good parsed value, updated in place
 var _relays: Dictionary = {}     # path -> BeeDuckData
+var _checks: Dictionary = {}     # path -> Array of Callable: the game's own rules
 var _http: HTTPRequest
 var _timer: Timer
 var _busy: bool = false
@@ -143,6 +144,29 @@ func open(path: String) -> BeeDuckData:
 ## The containers are updated in place when the file changes, so a reference
 ## taken once keeps showing current values. If the newest text does not parse,
 ## the last good value stays and the problem is recorded in [member errors].
+## Add a rule of the game's own for a data file: something only the game can
+## know, such as "every line's next must name a line that exists".
+##
+## [param check] is called with the file's parsed contents each time they
+## change, and returns an Array of problems, empty when all is well. A problem
+## is a Dictionary: [code]{ "message": "...", "find": "text to mark" }[/code].
+## [code]find[/code] is optional: the first place that text appears in the file
+## is where the editor shows the message. [code]"line"[/code] (counted from 0)
+## may be given instead.
+##
+## Content that breaks a rule is treated like content that does not parse: the
+## game keeps the last good version, [member errors] says why, and the editor
+## shows the message on the line.
+func add_check(path: String, check: Callable) -> void:
+	if not _checks.has(path):
+		_checks[path] = []
+	_checks[path].append(check)
+	if _data.has(path) or errors.has(path):
+		_refresh_data(path)
+	if _remote_ready and _files.has(path):
+		_report(version, [path])
+
+
 func get_data(path: String) -> Variant:
 	if not _data.has(path):
 		_refresh_data(path)
@@ -375,6 +399,8 @@ func _fetch(path_and_query: String) -> Dictionary:
 		return { "error": "could not reach %s" % _server }
 	if result[1] == 401:
 		return { "error": "the server refused the token" }
+	if result[1] == 429:
+		return { "error": "the server asked this game to slow down (too many requests in a minute)" }
 	if result[1] != 200:
 		return { "error": "the server answered %d for %s" % [result[1], path_and_query] }
 	return { "body": result[3] }
@@ -457,17 +483,58 @@ func _sync() -> String:
 
 # ---- reporting: tell the server how this version went ----------------------
 
-## Check a data file the way the game reads it. Returns {} when it is fine,
-## else { line, message } with the line counted from 0.
-func _check(path: String) -> Dictionary:
-	if _meta[path]["format"] != "json":
-		return {}  # CSV is read leniently; there is nothing to reject
-	var parser := JSON.new()
-	if parser.parse(_files[path]) != OK:
-		return { "line": parser.get_error_line(), "message": parser.get_error_message() }
-	if not parser.data is Dictionary and not parser.data is Array:
-		return { "line": 0, "message": "The top level must be an object or an array" }
-	return {}
+## The game's own rules for a file, applied to freshly parsed contents.
+## Returns the problems as { message, find?, line? }.
+func _broken_rules(path: String, parsed: Variant) -> Array:
+	var problems: Array = []
+	for check: Callable in _checks.get(path, []):
+		if not check.is_valid():
+			continue
+		var found: Variant = check.call(parsed)
+		if found is Array:
+			for problem: Variant in found:
+				if problem is Dictionary and problem.get("message") is String and problem["message"] != "":
+					problems.append(problem)
+	return problems
+
+
+## Check a data file the way the game reads it: does it parse, and does it
+## keep the game's own rules. Returns diagnostics in the shape the server takes.
+func _diagnose(path: String) -> Array:
+	var text: String = _files[path]
+	var format: String = _meta[path]["format"]
+	var parsed: Variant
+	if format == "json":
+		var parser := JSON.new()
+		if parser.parse(text) != OK:
+			return [_diagnostic(parser.get_error_line(), 0, 0, parser.get_error_message())]
+		if not parser.data is Dictionary and not parser.data is Array:
+			return [_diagnostic(0, 0, 0, "The top level must be an object or an array")]
+		parsed = parser.data
+	else:
+		parsed = _parse_csv(text)  # CSV is read leniently; only the game's rules can reject it
+	var diagnostics: Array = []
+	for problem: Dictionary in _broken_rules(path, parsed):
+		var line: int = int(problem.get("line", 0))
+		var character: int = 0
+		var length: int = 0
+		var wanted: Variant = problem.get("find")
+		if wanted is String and wanted != "":
+			var at: int = text.find(wanted)
+			if at >= 0:
+				var before: String = text.substr(0, at)
+				line = before.count("\n")
+				character = at - (before.rfind("\n") + 1)
+				length = wanted.length()
+		diagnostics.append(_diagnostic(line, character, length, problem["message"]))
+	return diagnostics
+
+
+static func _diagnostic(line: int, character: int, length: int, message: String) -> Dictionary:
+	return {
+		"range": { "start": { "line": line, "character": character }, "end": { "line": line, "character": character + length } },
+		"severity": 1, "message": message, "source": "godot",
+	}
 
 
 ## Post a compile report for the data files that just changed. Reports only
@@ -480,12 +547,8 @@ func _report(remote_version: int, paths: Array) -> void:
 	for path: String in paths:
 		if not _files.has(path) or _meta[path]["format"] == "":
 			continue
-		var problem: Dictionary = _check(path)
-		var diagnostics: Array = []
-		if not problem.is_empty():
-			var at: Dictionary = { "line": problem["line"], "character": 0 }
-			diagnostics.append({ "range": { "start": at, "end": at }, "severity": 1, "message": problem["message"], "source": "godot" })
-		files.append({ "path": path, "ok": problem.is_empty(), "diagnostics": diagnostics })
+		var diagnostics: Array = _diagnose(path)
+		files.append({ "path": path, "ok": diagnostics.is_empty(), "diagnostics": diagnostics })
 	if files.is_empty():
 		return
 	var engine: Dictionary = Engine.get_version_info()
@@ -538,8 +601,13 @@ func _refresh_data(path: String) -> void:
 		if not parsed is Dictionary and not parsed is Array:
 			_set_error(path, "the top level must be an object or an array")
 			return
+	var problems: Array = _broken_rules(path, parsed)
+	if not problems.is_empty() and _data.has(path):
+		_set_error(path, problems[0]["message"])
+		return  # keep the last good version
 	_data[path] = _merge(_data.get(path), parsed)
-	_set_error(path, "")
+	# With nothing good to fall back on, the content is used and the problem still shown.
+	_set_error(path, "" if problems.is_empty() else problems[0]["message"])
 
 
 ## Copy `new` into `old` without replacing containers, so references held by

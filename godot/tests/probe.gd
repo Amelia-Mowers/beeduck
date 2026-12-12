@@ -11,6 +11,11 @@ var enemies_changed: int = 0
 
 func _ready() -> void:
 	BeeDuck.file_changed.connect(_report)
+	# A rule only the game knows: content that breaks it is held back like content that does not parse.
+	BeeDuck.add_check("data/enemies.json", func(data: Variant) -> Array:
+		if data is Dictionary and data.has("slime") and data["slime"].get("health", 1) <= 0:
+			return [{ "message": "A slime needs health above zero", "find": "\"health\"" }]
+		return [])
 	BeeDuck.status_changed.connect(_status)
 	enemies.changed.connect(func() -> void: enemies_changed += 1)
 	_status()

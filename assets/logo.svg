@@ -1,31 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="BeeDuck">
   <title>BeeDuck</title>
-  <defs>
-    <clipPath id="body"><ellipse cx="56" cy="84" rx="42" ry="28"/></clipPath>
-  </defs>
-  <!-- antennae -->
-  <g fill="none" stroke="#f2b632" stroke-width="4.5" stroke-linecap="round">
-    <path d="M80 26 C78 14 70 9 62 10"/>
-    <path d="M92 24 C94 12 102 8 110 10"/>
+  <!-- A honeycomb cell with bee stripes, an eye and a duck's bill. -->
+  <defs><clipPath id="cell"><path d="M56 16 L98 40 L98 88 L56 112 L14 88 L14 40 Z"/></clipPath></defs>
+  <path d="M98 50 L124 64 L98 78 Z" fill="#e8742a" stroke="#e8742a" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M56 16 L98 40 L98 88 L56 112 L14 88 L14 40 Z" fill="#f2b632" stroke="#f2b632" stroke-width="8" stroke-linejoin="round"/>
+  <g clip-path="url(#cell)" fill="#2b2118">
+    <rect x="22" y="0" width="13" height="128"/>
+    <rect x="45" y="0" width="13" height="128"/>
   </g>
-  <circle cx="61" cy="10" r="5" fill="#f2b632"/>
-  <circle cx="111" cy="10" r="5" fill="#f2b632"/>
-  <!-- tail -->
-  <path d="M20 76 L6 54 L32 64 Z" fill="#f2b632"/>
-  <!-- wings: two teardrops rising from the back, tucked behind the body -->
-  <g fill="#ffffff" fill-opacity=".9" stroke="#2b2118" stroke-width="3" stroke-linejoin="round">
-    <path d="M52 62 C36 62 14 52 11 36 C9 23 25 20 36 30 C45 38 50 50 52 62 Z"/>
-    <path d="M55 62 C45 52 37 35 42 23 C46 13 58 17 60 30 C61 42 58 53 55 62 Z"/>
-  </g>
-  <!-- body with bee stripes -->
-  <ellipse cx="56" cy="84" rx="42" ry="28" fill="#f2b632"/>
-  <g clip-path="url(#body)" fill="#2b2118">
-    <rect x="34" y="50" width="13" height="70"/>
-    <rect x="59" y="50" width="13" height="70"/>
-  </g>
-  <!-- head -->
-  <circle cx="86" cy="46" r="23" fill="#f2b632"/>
-  <!-- beak -->
-  <path d="M105 42 C116 42 124 46 125 51 C119 57 111 58 104 55 Z" fill="#e8742a"/>
-  <circle cx="93" cy="40" r="4" fill="#2b2118"/>
+  <circle cx="79" cy="52" r="6" fill="#2b2118"/>
 </svg>

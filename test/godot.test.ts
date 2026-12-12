@@ -11,7 +11,8 @@ import * as helpers from './helpers.ts';
 
 const project = join(import.meta.dirname, '..', 'godot');
 const hasGodot = spawnSync('godot', ['--version']).status === 0;
-const server = helpers.testServer();
+// A game polling four times a second needs the limit a real server has.
+const server = helpers.testServer(100_000);
 const cache = mkdtempSync(join(tmpdir(), 'beeduck-godot-cache-'));
 let cookie: string, projectId: string, token: string, port: number;
 let client: Awaited<ReturnType<typeof helpers.connect>>;
@@ -25,7 +26,8 @@ function launch(env: Record<string, string> = {}): void {
       ...process.env, BEEDUCK_SERVER: server.base, BEEDUCK_PROJECT: projectId, BEEDUCK_TOKEN: token,
       BEEDUCK_CACHE_DIR: cache, BEEDUCK_POLL_SECONDS: '0.25', ...env,
     },
-    stdio: ['ignore', 'pipe', 'ignore'],
+    // GODOT_STDERR=1 shows the engine's own errors when a test needs debugging.
+    stdio: ['ignore', 'pipe', process.env.GODOT_STDERR ? 'inherit' : 'ignore'],
   });
   let buffer = '';
   game.stdout!.on('data', (chunk: Buffer) => {
@@ -196,6 +198,30 @@ test('cloud: the game reports how each version went, and a last-good game skips 
   await sleep(100);
   launch();
   await seen('the current value', enemies((e) => e.health === 45));
+});
+
+test('cloud: a rule of the game\'s own holds back content and is reported with the place to mark', { skip: !hasGodot }, async () => {
+  const status = async (): Promise<any> => (await helpers.call(server.base, 'GET', `/api/projects/${projectId}/reports?path=data/enemies.json`, { cookie })).data;
+  const until = async (want: (s: any) => boolean): Promise<any> => {
+    let found: any;
+    for (let waited = 0; waited < 10_000; waited += 100) {
+      found = await status();
+      if (want(found)) return found;
+      await sleep(100);
+    }
+    assert.fail(`the server never had the expected report; it has ${JSON.stringify(found)}`);
+  };
+  const from = events.length;
+  client.write('data/enemies.json', '{"slime":{\n  "health":-5}}');
+  const held = await seen('the broken rule', enemies((e) => e.error !== ''), from);
+  assert.deepEqual([held.health, held.error], [45, 'A slime needs health above zero']);
+  const failed = await until((s) => s.report?.ok === false);
+  assert.deepEqual(failed.report.diagnostics, [{
+    range: { start: { line: 1, character: 2 }, end: { line: 1, character: 10 } }, severity: 1, message: 'A slime needs health above zero', source: 'godot',
+  }]);
+  client.write('data/enemies.json', '{"slime":{"health":45}}');
+  await until((s) => s.report?.ok === true);
+  await seen('the error cleared', enemies((e) => e.error === '' && e.health === 45), from);
 });
 
 test('offline: the game keeps the last version and says it is stale', { skip: !hasGodot }, async () => {

@@ -13,13 +13,14 @@ import { startApp } from '../server/app.ts';
 
 export type App = Awaited<ReturnType<typeof startApp>>;
 
-export function testServer() {
+/** `rawRateLimit` is token requests a minute: low by default so the limit itself can be tested quickly. */
+export function testServer(rawRateLimit = 50) {
   const dir = mkdtempSync(join(tmpdir(), 'beeduck-test-'));
   const state = { dir, app: null as unknown as App, base: '' };
   return Object.assign(state, {
     /** Pass the previous port to come back at the same address after a stop. */
     start: async (port = 0): Promise<void> => {
-      state.app = await startApp({ dbPath: join(dir, 'test.db'), port, devLogin: true, flushMs: 30, rawRateLimit: 50, staticDir: dir });
+      state.app = await startApp({ dbPath: join(dir, 'test.db'), port, devLogin: true, flushMs: 30, rawRateLimit, staticDir: dir });
       state.base = `http://127.0.0.1:${state.app.port}`;
     },
     stop: async (): Promise<void> => { await state.app.close().catch(() => {}); rmSync(dir, { recursive: true, force: true }); },
