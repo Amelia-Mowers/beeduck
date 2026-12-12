@@ -25,6 +25,8 @@
     "@codemirror/lint": "^6.9.8",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.3",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "@fontsource-variable/nunito": "^5.3.1",
     "@lezer/highlight": "^1.2.5",
     "@tree-sitter-grammars/tree-sitter-lua": "^0.4.1",
     "@tree-sitter-grammars/tree-sitter-toml": "^0.7.0",

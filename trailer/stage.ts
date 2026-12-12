@@ -12,16 +12,20 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import WebSocket from 'ws';
 import { startApp } from '../server/app.ts';
 import * as helpers from '../test/helpers.ts';
+import { phoneHands } from './phone.ts';
 
 const root = join(import.meta.dirname, '..');
-export const SCREEN = { width: 1920, height: 1080 };
+const [screenWidth, screenHeight] = (process.env.TRAILER_SCREEN ?? '1920x1080').split('x').map(Number);
+export const SCREEN = { width: screenWidth, height: screenHeight };
 
 export type Stage = Awaited<ReturnType<typeof openStage>>;
 
 /** Files of the demo project, as the team would have them at the start of the afternoon. */
 const CONTENT = ['data/enemies.json', 'data/party.json', 'data/items.csv', 'dialogue/intro.json'];
 
-export async function openStage(options: { out: string; editor: { x: number; y: number; width: number; height: number }; game: { x: number; y: number; width: number; height: number }; theme?: string }) {
+export async function openStage(options: { out: string; editor: { x: number; y: number; width: number; height: number }; game: { x: number; y: number; width: number; height: number }; theme?: string;
+  /** Film the editor as a phone: the window is drawn at twice the detail and answers to touch. */
+  phone?: boolean }) {
   const work = mkdtempSync(join(tmpdir(), 'beeduck-trailer-'));
   mkdirSync(options.out, { recursive: true });
   const children: ChildProcess[] = [];
@@ -52,9 +56,10 @@ export async function openStage(options: { out: string; editor: { x: number; y: 
   // ---- the editor ----
   const debugPort = 9300 + Math.floor(Math.random() * 500);
   const chrome = spawn('chromium', [
-    '--no-sandbox', '--test-type', '--disable-gpu', '--ozone-platform=x11', '--no-first-run', '--no-default-browser-check', '--disable-infobars', '--hide-scrollbars', '--force-device-scale-factor=1',
+    '--no-sandbox', '--test-type', '--disable-gpu', '--ozone-platform=x11', '--no-first-run', '--no-default-browser-check', '--disable-infobars', '--hide-scrollbars', `--force-device-scale-factor=${options.phone ? 2 : 1}`,
     `--remote-debugging-port=${debugPort}`, `--user-data-dir=${join(work, 'chrome')}`,
-    `--window-position=${options.editor.x},${options.editor.y}`, `--window-size=${options.editor.width},${options.editor.height}`, `--app=${base}/blank`,
+    `--window-position=${options.editor.x},${options.editor.y}`, // Window sizes are given in the page's own units, which on the phone are half a screen dot.
+    `--window-size=${options.editor.width / (options.phone ? 2 : 1)},${options.editor.height / (options.phone ? 2 : 1)}`, `--app=${base}/blank`,
   ], { stdio: 'ignore', env: screenOnly });
   children.push(chrome);
   let target: any;
@@ -81,11 +86,15 @@ export async function openStage(options: { out: string; editor: { x: number; y: 
   };
   await send('Runtime.enable');
   await send('Page.enable');
+  if (options.phone) {
+    await send('Emulation.setDeviceMetricsOverride', { width: 0, height: 0, deviceScaleFactor: 0, mobile: true });
+    await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  }
   await js(`fetch('/api/dev-login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({login:'mia'})}).then(()=>{ ${options.theme ? `localStorage.setItem('beeduck-theme', ${JSON.stringify(options.theme)});` : ''} })`);
 
   /** Open a file of the project in the editor. */
   const show = async (path: string): Promise<void> => {
-    await send('Page.navigate', { url: `${base}/#/p/${projectId}/${path}` });
+    await send('Page.navigate', { url: `${base}/#/p/${projectId}${path ? `/${path}` : ''}` });
     await sleep(1500);
   };
   /** Put the caret just after the first place `text` appears in the open file. */
@@ -137,5 +146,7 @@ export async function openStage(options: { out: string; editor: { x: number; y: 
     writeFileSync(join(options.out, 'page-errors.json'), JSON.stringify(errors, null, 1));
   };
 
-  return { base, projectId, token, cookie, seed, startGame, show, caretAfter, type, erase, js, send, startRecording, stopRecording, close, errors };
+  const phone = phoneHands({ send, js });
+
+  return { phone, base, projectId, token, cookie, seed, startGame, show, caretAfter, type, erase, js, send, startRecording, stopRecording, close, errors };
 }

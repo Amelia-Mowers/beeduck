@@ -40,6 +40,13 @@ if (import.meta.main) {
   await cp(join(web, 'index.html'), join(dist, 'index.html'));
   await cp(join(web, 'src/style.css'), join(dist, 'style.css'));
   await cp(join(web, '../assets/logo.svg'), join(dist, 'logo.svg'));
+  // The typefaces ship with the app, so it looks the same on every machine.
+  for (const [family, file] of [['nunito', 'nunito'], ['jetbrains-mono', 'jetbrains-mono']]) {
+    for (const part of ['latin', 'latin-ext']) {
+      await cp(join(web, `../node_modules/@fontsource-variable/${family}/files/${file}-${part}-wght-normal.woff2`), join(dist, `fonts/${file}-${part}.woff2`));
+    }
+    await cp(join(web, `../node_modules/@fontsource-variable/${family}/LICENSE`), join(dist, `fonts/${file}-LICENSE.txt`));
+  }
   await rm(join(dist, 'onig.wasm'), { force: true });
   const grammars = await buildGrammars(join(dist, 'grammars'));
   console.log(`built web/dist with ${grammars.length} grammars: ${grammars.map((grammar) => grammar.id).join(', ')}`);
