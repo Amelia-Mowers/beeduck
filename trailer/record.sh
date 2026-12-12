@@ -6,5 +6,5 @@ set -e
 cd "$(dirname "$0")/.."
 npm run build >/dev/null
 export TRAILER_SCREEN="${TRAILER_SCREEN:-1920x1080}"
-exec nix shell nixpkgs#godot_4 nixpkgs#chromium nixpkgs#xvfb-run nixpkgs#ffmpeg-full -c \
+exec nix shell github:NixOS/nixpkgs/nixos-unstable#godot_4 nixpkgs#chromium nixpkgs#xvfb-run nixpkgs#ffmpeg-full -c \
   xvfb-run -a -s "-screen 0 ${TRAILER_SCREEN}x24" node "$@"

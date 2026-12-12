@@ -25,7 +25,7 @@ const TAKES: Record<string, { phone?: boolean; film: (stage: Stage) => Promise<v
     await sleep(4000);
     stage.startRecording('dialogue');
     await sleep(2200);
-    await stage.caretAfter('The road north is closed.');
+    await stage.caretAfter('"speaker": "Old Marlow', 'Old Marlow'.length);
     await sleep(600);
     await stage.erase('closed.'.length, 110);
     await sleep(500);
@@ -40,12 +40,13 @@ const TAKES: Record<string, { phone?: boolean; film: (stage: Stage) => Promise<v
     await sleep(3000);
     stage.startRecording('together');
     await sleep(1500);
-    await stage.caretAfter('Welcome, traveller.', 'Welcome, traveller.'.length);
-    await dana.caretAfter('Nobody has crossed in a month.', 'in a month.'.length);
+    // Each writes where the line above is short, so the other's name tag never sits on top of words.
+    await stage.caretAfter('"speaker": "Old Marlow', 'Old Marlow'.length);
+    await dana.caretAfter('The Warlord holds the bridge', 'the bridge'.length);
     await sleep(900);
     await Promise.all([
-      stage.type('Halt! Who goes there?', 120),
-      (async () => { await sleep(700); await dana.type('since the spring thaw.', 125); })(),
+      stage.type('Marlow the Ferryman', 135),
+      (async () => { await sleep(700); await dana.type('the bridge and the mill', 125); })(),
     ]);
     await sleep(2500);
   } },
@@ -75,9 +76,7 @@ const TAKES: Record<string, { phone?: boolean; film: (stage: Stage) => Promise<v
     await stage.caretAfter('"health": 120', 3);
     await sleep(600);
     await stage.type('0', 200);
-    for (let waited = 0; waited < 8000 && !(await stage.js(`!!document.querySelector('.cm-lintRange-error')`)); waited += 200) await sleep(200);
-    await sleep(600);
-    await stage.hover('.cm-lintRange-error');
+    for (let waited = 0; waited < 8000 && !(await stage.js(`document.querySelector('.game-says')?.hidden === false`)); waited += 200) await sleep(200);
     await sleep(5500);
   } },
 

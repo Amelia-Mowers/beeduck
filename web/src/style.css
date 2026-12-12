@@ -224,3 +224,10 @@ button.item { display: grid; gap: 0; justify-content: stretch; }
 
 /* Other people's carets carry their name all the time, not only on hover. */
 .cm-ySelectionInfo { opacity: 1 !important; font-family: "Nunito", system-ui, sans-serif !important; font-size: 11px !important; font-weight: 700 !important; padding: 1px 5px !important; border-radius: 4px 4px 4px 0; top: -1.5em !important; }
+
+/* What the game said about the open file, in words. */
+.game-says { display: flex; flex-direction: column; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--danger) 10%, var(--bg)); }
+.game-problem { all: unset; cursor: pointer; padding: 7px 14px; font-size: 13.5px; line-height: 1.35; color: var(--ink); }
+.game-problem + .game-problem { border-top: 1px solid var(--line); }
+.game-problem b { color: var(--danger); font-weight: 800; margin-right: 6px; }
+.game-problem:hover, .game-problem:focus-visible { background: color-mix(in srgb, var(--danger) 18%, var(--bg)); }

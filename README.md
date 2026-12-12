@@ -103,7 +103,7 @@ error mark. That is why data files also get the strict check.
 curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   http://127.0.0.1:4477/raw/$PROJECT/reports -d '{
     "version": 12,
-    "labels": { "engine": "Godot 4.6", "commit": "abc123", "dirty": false },
+    "labels": { "engine": "Godot 4.7", "commit": "abc123", "dirty": false },
     "files": [{ "path": "data/enemies.json", "ok": false, "diagnostics": [{
       "range": { "start": { "line": 3, "character": 0 }, "end": { "line": 3, "character": 0 } },
       "severity": 1, "message": "Expected a value" }] }]

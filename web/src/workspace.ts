@@ -175,6 +175,8 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     } }, name)));
   const filebar = h('div', { class: 'filebar', hidden: true }, crumb, h('span', { class: 'spacer' }), gamePill, saved, viewPick, typePick);
   const banner = h('div', { class: 'notice', hidden: true });
+  /** What the game said is wrong with the open file, in words, where a phone or a table can show it too. */
+  const gameSays = h('div', { class: 'game-says', role: 'status', hidden: true });
   const stage = h('div', { class: 'stage' });
   const panel = h('aside', { class: 'panel', hidden: true });
   const tabButtons = {} as Record<Tab, HTMLButtonElement>;
@@ -191,7 +193,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       accountMenu(user)),
     h('div', { class: 'scrim', onclick: () => shell.classList.remove('files-open') }),
     tree,
-    h('main', { class: 'main' }, offline, filebar, banner, stage),
+    h('main', { class: 'main' }, offline, filebar, banner, gameSays, stage),
     panel);
 
   // ---- saving indicator ---------------------------------------------------
@@ -267,7 +269,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     openType = JSON.stringify(type);
     engineMarks = [];
     checkedText = null;
-    gamePill.hidden = true;
+    gamePill.hidden = gameSays.hidden = true;
     renderTypePick();
     previewing = null;
     banner.hidden = true;
@@ -312,7 +314,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     previewing = entry;
     engineMarks = [];
     checkedText = null;
-    gamePill.hidden = true;
+    gamePill.hidden = gameSays.hidden = true;
     viewPick.hidden = true;
     mount(content, [extensions, EditorState.readOnly.of(true), EditorView.editable.of(false)]);
     banner.hidden = false;
@@ -348,6 +350,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     const report = found.report;
     let marks: Diagnostic[] = [];
     gamePill.hidden = !report;
+    gameSays.hidden = !report || report.ok || report.diagnostics.length === 0;
     if (report) {
       const engine = typeof report.labels.engine === 'string' ? report.labels.engine : 'The game';
       const problems = report.diagnostics.length;
@@ -365,6 +368,14 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
         return { from: Math.min(from, to), to, severity: diagnostic.severity === 1 ? 'error' : 'warning', message: diagnostic.message, source: engine };
       });
     }
+    if (report && !gameSays.hidden) {
+      const doc = (view?.state ?? EditorState.create({ doc: text })).doc;
+      gameSays.replaceChildren(...marks.map((mark) => h('button', { type: 'button', class: 'game-problem', onclick: () => {
+        if (!view) return;
+        view.dispatch({ selection: { anchor: mark.from }, scrollIntoView: true });
+        view.focus();
+      } }, h('b', {}, `The game, line ${doc.lineAt(mark.from).number}:`), ` ${mark.message}`)));
+    }
     const changed = JSON.stringify(marks) !== JSON.stringify(engineMarks);
     engineMarks = marks;
     checkedText = text;
@@ -375,7 +386,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   function dropStaleReport(): void {
     if (checkedText === null || !openPath || (files.get(openPath)?.toString() ?? '') === checkedText) return;
     checkedText = null;
-    gamePill.hidden = true;
+    gamePill.hidden = gameSays.hidden = true;
     if (engineMarks.length) {
       engineMarks = [];
       if (view) relint(view);

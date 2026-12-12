@@ -76,6 +76,14 @@ func _ready() -> void:
 	var status := CanvasLayer.new()
 	status.set_script(STATUS)
 	add_child(status)
+	# A build held on a tagged version says so, since nothing else on screen would.
+	if BeeDuck.source == "snapshot":
+		var held := CanvasLayer.new()
+		add_child(held)
+		var tag: Label = _label(30, Color(0.98, 0.74, 0.18))
+		tag.text = "Playtest build: %s" % BeeDuck.snapshot
+		tag.position = Vector2(28, 652)
+		held.add_child(tag)
 	# Rules only the game can know. Content that breaks one is held back, the
 	# way content that does not parse is, and the editor shows the message.
 	BeeDuck.add_check("dialogue/intro.json", _check_dialogue)
