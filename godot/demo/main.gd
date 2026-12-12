@@ -1,210 +1,167 @@
 extends Node2D
-## A small fight that never ends, for showing BeeDuck: a knight and a boss
-## trade blows while they talk. Every number and every line of dialogue is read
-## from the project's files at the moment it is used, so an edit in the web
-## editor shows up while the game runs.
+## Three small scenes for showing BeeDuck. Each shows one thing, and everything
+## it shows is read from the project's files at the moment it is used, so an
+## edit in the web editor shows up while the game runs.
 ##
-##   data/enemies.json     the boss: health, damage, how often it strikes
-##   data/party.json       the knight
-##   data/items.csv        the knight's weapon damage
-##   dialogue/intro.json   lines keyed by name; each says who speaks and which
-##                         line comes next
+##   talk    A traveller talks to one character. The line on screen follows
+##           dialogue/intro.json as it is typed: what was deleted is taken
+##           back, and the rest is written out from where the two still agree.
+##   health  The boss stands alone. Its health bar is as long as its health in
+##           data/enemies.json, and grows or shrinks when that changes.
+##   damage  The knight strikes the boss with the weapon in data/items.csv.
 ##
-## The scene is built in code so it is one file to read.
+## Keys 1, 2 and 3 change scene; Space or Enter goes to the next line of
+## dialogue. To start on a scene: godot --path godot -- --scene=damage
+##
+## The world is drawn on one pixel grid: every sprite is the same scale and
+## sits on whole pixels. Text and bars are drawn sharp on top of it.
 
 const SHEET: Texture2D = preload("res://demo/assets/tiny_dungeon.png")
-const STATUS := preload("res://addons/beeduck/status_overlay.gd")
 const TYPEFACE: Font = preload("res://demo/assets/nunito.ttf")
+const STATUS := preload("res://addons/beeduck/status_overlay.gd")
 const TILE: int = 16
 const COLUMNS: int = 12
+## Screen pixels to one pixel of the art. The window is 1280x720, so the world is 160x90.
+const PIXEL: int = 8
 const PIXELS_PER_HEALTH: float = 3.0
-const LETTERS_PER_SECOND: float = 30.0
-const LINE_HOLD_SECONDS: float = 2.4
+const LETTERS_PER_SECOND: float = 32.0
+const ERASE_PER_SECOND: float = 60.0
 
 const FLOOR_TILES: Array = [48, 49, 48, 48, 50, 48, 49, 48]
 const WALL_TILE: int = 40
 const BANNER_TILE: int = 29
 const KNIGHT_TILE: int = 96
+const ELDER_TILE: int = 84
 const BOSS_TILE: int = 110
+const SCENES: Array = ["talk", "health", "damage"]
 
 var enemies: BeeDuckData = BeeDuck.open("data/enemies.json")
 var party: BeeDuckData = BeeDuck.open("data/party.json")
 var items: BeeDuckData = BeeDuck.open("data/items.csv")
 var dialogue: BeeDuckData = BeeDuck.open("dialogue/intro.json")
 
-var knight: Dictionary
-var boss: Dictionary
+var scene: String = "talk"
+var world: Node2D
+var ui: Control
+var _bold := FontVariation.new()
+
+# talk
 var speaker_label: Label
 var line_label: Label
 var line_id: String = ""
-var line_shown: float = 0.0
-var line_text: String = ""
-var line_held: float = 0.0
-var _bold := FontVariation.new()
+var shown: String = ""
+var letters_owed: float = 0.0
+
+# health and damage
+var boss: Sprite2D
+var boss_home: Vector2
+var knight: Sprite2D
+var knight_home: Vector2
+var bar_back: Panel
+var bar_fill: Panel
+var bar_label: Label
+var boss_health: float = -1.0
+var shown_max: float = 0.0
+var strike_wait: float = 1.0
+var boss_down: float = 0.0
 
 
 func _ready() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	_bold.base_font = TYPEFACE
 	_bold.variation_opentype = { TextServerManager.get_primary_interface().name_to_tag("wght"): 700 }
-	_build_room()
-	knight = _build_fighter(KNIGHT_TILE, Vector2(390, 400), 11.0, Color(0.45, 0.78, 0.42))
-	boss = _build_fighter(BOSS_TILE, Vector2(890, 380), 15.0, Color(0.86, 0.3, 0.26))
-	_build_dialogue_box()
+	for argument: String in OS.get_cmdline_user_args():
+		if argument.begins_with("--scene=") and argument.trim_prefix("--scene=") in SCENES:
+			scene = argument.trim_prefix("--scene=")
 	var status := CanvasLayer.new()
 	status.set_script(STATUS)
 	add_child(status)
-	# A rule only the game can know: the editor shows it on the line, and the
-	# game keeps the last good script until it is fixed.
+	# Rules only the game can know. Content that breaks one is held back, the
+	# way content that does not parse is, and the editor shows the message.
 	BeeDuck.add_check("dialogue/intro.json", _check_dialogue)
+	BeeDuck.add_check("data/enemies.json", _check_enemies)
+	_build()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not event is InputEventKey or not event.pressed or event.echo:
+		return
+	var key: int = event.keycode
+	if key >= KEY_1 and key <= KEY_3:
+		scene = SCENES[key - KEY_1]
+		_build()
+	elif (key == KEY_SPACE or key == KEY_ENTER) and scene == "talk":
+		_next_line()
+
+
+func _process(delta: float) -> void:
+	if scene == "talk":
+		_tick_talk(delta)
+	else:
+		_tick_boss(delta)
 
 
 # ---- reading the live data --------------------------------------------------
 
-## A value from a data file, or a fallback while the file is missing or broken.
+## A value from a data file, or a fallback while the file is missing or the value is the wrong kind.
 static func _value(data: Variant, keys: Array, fallback: Variant) -> Variant:
 	for key: Variant in keys:
 		if not data is Dictionary or not data.has(key):
 			return fallback
 		data = data[key]
-	return data if typeof(data) == typeof(fallback) or (data is float and fallback is float) or (data is int and fallback is float) else fallback
+	var number: bool = (data is float or data is int) and (fallback is float or fallback is int)
+	return data if number or typeof(data) == typeof(fallback) else fallback
 
 
-func _boss_stats() -> Dictionary:
-	return {
-		"name": _value(enemies.data, ["warlord", "name"], "The Warlord"),
-		"health": maxf(1.0, _value(enemies.data, ["warlord", "health"], 120.0)),
-		"damage": _value(enemies.data, ["warlord", "damage"], 6.0),
-		"seconds": maxf(0.3, _value(enemies.data, ["warlord", "attack_seconds"], 1.6)),
-	}
+func _boss_name() -> String:
+	return _value(enemies.data, ["warlord", "name"], "The Warlord")
 
 
-func _knight_stats() -> Dictionary:
+func _boss_max() -> float:
+	return maxf(1.0, _value(enemies.data, ["warlord", "health"], 120.0))
+
+
+func _weapon_damage() -> float:
 	var weapon: String = _value(party.data, ["knight", "weapon"], "sword")
-	return {
-		"name": _value(party.data, ["knight", "name"], "Sir Quill"),
-		"health": maxf(1.0, _value(party.data, ["knight", "health"], 80.0)),
-		"damage": _value(items.data, [weapon, "damage"], 7.0),
-		"seconds": maxf(0.3, _value(party.data, ["knight", "attack_seconds"], 1.1)),
-	}
+	return maxf(0.0, _value(items.data, [weapon, "damage"], 7.0))
 
 
-# ---- the fight ---------------------------------------------------------------
+# ---- talk --------------------------------------------------------------------
 
-func _process(delta: float) -> void:
-	var knight_stats: Dictionary = _knight_stats()
-	var boss_stats: Dictionary = _boss_stats()
-	_tick(knight, knight_stats, boss, delta)
-	_tick(boss, boss_stats, knight, delta)
-	_draw_bar(knight, knight_stats, delta)
-	_draw_bar(boss, boss_stats, delta)
-	_tick_dialogue(delta)
+func _lines() -> Dictionary:
+	return _value(dialogue.data, ["lines"], {})
 
 
-func _tick(fighter: Dictionary, stats: Dictionary, target: Dictionary, delta: float) -> void:
-	if fighter["health"] < 0.0:
-		fighter["health"] = stats["health"]  # first frame: start full
-	fighter["health"] = minf(fighter["health"], stats["health"])
-	if fighter["down"] > 0.0:
-		fighter["down"] -= delta
-		if fighter["down"] <= 0.0:
-			fighter["health"] = stats["health"]
-			create_tween().tween_property(fighter["sprite"], "modulate:a", 1.0, 0.3)
-		return
-	if target["down"] > 0.0:
-		return
-	fighter["wait"] -= delta
-	if fighter["wait"] > 0.0:
-		return
-	fighter["wait"] = stats["seconds"]
-	_strike(fighter, target, float(stats["damage"]))
+func _next_line() -> void:
+	var lines: Dictionary = _lines()
+	var line: Variant = lines.get(line_id)
+	var next: String = str(line.get("next", "")) if line is Dictionary else ""
+	line_id = next if lines.has(next) else str(_value(dialogue.data, ["start"], ""))
+	shown = ""
 
 
-func _strike(fighter: Dictionary, target: Dictionary, damage: float) -> void:
-	var sprite: Sprite2D = fighter["sprite"]
-	var home: Vector2 = fighter["home"]
-	var reach: Vector2 = home.lerp(target["home"], 0.35)
-	var lunge := create_tween()
-	lunge.tween_property(sprite, "position", reach, 0.1).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	lunge.tween_property(sprite, "position", home, 0.18).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-	await get_tree().create_timer(0.1).timeout
-	target["health"] = maxf(0.0, target["health"] - damage)
-	var hurt: Sprite2D = target["sprite"]
-	hurt.modulate = Color(1.0, 0.45, 0.45, hurt.modulate.a)
-	create_tween().tween_property(hurt, "modulate", Color(1, 1, 1, hurt.modulate.a), 0.25)
-	_float_number(target["home"] + Vector2(target["height"] * 0.5 + 10.0, -40), damage)
-	if target["health"] <= 0.0:
-		target["down"] = 1.8
-		target["wait"] = 0.6
-		create_tween().tween_property(hurt, "modulate:a", 0.0, 0.4)
-
-
-func _float_number(at: Vector2, amount: float) -> void:
-	var label := _label(34, Color(1.0, 0.92, 0.6))
-	label.text = "-%s" % (str(int(amount)) if is_equal_approx(amount, roundf(amount)) else "%.1f" % amount)
-	label.position = at + Vector2(-20, 0)
-	add_child(label)
-	var rise := create_tween()
-	rise.set_parallel(true)
-	rise.tween_property(label, "position:y", at.y - 70.0, 0.7)
-	rise.tween_property(label, "modulate:a", 0.0, 0.7)
-	rise.chain().tween_callback(label.queue_free)
-
-
-func _draw_bar(fighter: Dictionary, stats: Dictionary, delta: float) -> void:
-	# The bar's length is the fighter's full health, so raising it in the editor
-	# makes the bar grow on screen.
-	fighter["shown_max"] = lerpf(fighter["shown_max"], float(stats["health"]), minf(1.0, delta * 8.0)) if fighter["shown_max"] > 0.0 else float(stats["health"])
-	var width: float = clampf(fighter["shown_max"] * PIXELS_PER_HEALTH, 60.0, 560.0)
-	var home: Vector2 = fighter["home"]
-	var top: float = home.y - fighter["height"] / 2.0 - 64.0
-	var back: ColorRect = fighter["bar_back"]
-	var fill: ColorRect = fighter["bar_fill"]
-	var label: Label = fighter["label"]
-	back.position = Vector2(home.x - width / 2.0 - 4.0, top - 4.0)
-	back.size = Vector2(width + 8.0, 30.0)
-	fill.position = Vector2(home.x - width / 2.0, top)
-	fill.size = Vector2(width * clampf(fighter["health"] / maxf(1.0, fighter["shown_max"]), 0.0, 1.0), 22.0)
-	label.text = "%s   %d / %d" % [stats["name"], int(ceilf(fighter["health"])), int(stats["health"])]
-	label.position = Vector2(home.x - 280.0, top - 48.0)
-
-
-# ---- the dialogue ------------------------------------------------------------
-
-func _tick_dialogue(delta: float) -> void:
-	var lines: Variant = _value(dialogue.data, ["lines"], {})
-	if lines.is_empty():
-		speaker_label.text = ""
-		line_label.text = ""
-		return
+func _tick_talk(delta: float) -> void:
+	var lines: Dictionary = _lines()
 	if not lines.has(line_id):
-		line_id = _value(dialogue.data, ["start"], "")
+		line_id = str(_value(dialogue.data, ["start"], ""))
 		if not lines.has(line_id):
-			line_id = lines.keys()[0]
-		line_shown = 0.0
-		line_held = 0.0
-	var line: Dictionary = lines[line_id] if lines[line_id] is Dictionary else {}
-	var text: String = str(line.get("text", ""))
-	if text != line_text:
-		# The writer changed this line while it was on screen: keep what still
-		# matches and type out the rest.
-		var same: int = 0
-		while same < text.length() and same < line_text.length() and text[same] == line_text[same]:
-			same += 1
-		line_shown = minf(line_shown, float(same))
-		line_text = text
-		line_held = 0.0
-	line_shown = minf(line_shown + delta * LETTERS_PER_SECOND, float(text.length()))
-	speaker_label.text = str(line.get("speaker", ""))
-	line_label.text = text.substr(0, int(line_shown))
-	if int(line_shown) >= text.length():
-		line_held += delta
-		if line_held >= LINE_HOLD_SECONDS:
-			var next: String = str(line.get("next", ""))
-			line_id = next if lines.has(next) else str(_value(dialogue.data, ["start"], ""))
-			line_shown = 0.0
-			line_held = 0.0
-			line_text = ""
+			line_id = "" if lines.is_empty() else str(lines.keys()[0])
+		shown = ""
+	var line: Variant = lines.get(line_id)
+	var text: String = str(line.get("text", "")) if line is Dictionary else ""
+	speaker_label.text = str(line.get("speaker", "")) if line is Dictionary else ""
+	# The line may have been rewritten while it is on screen. Take back what no
+	# longer matches, one letter at a time, then write on from there.
+	letters_owed += delta * (LETTERS_PER_SECOND if text.begins_with(shown) else ERASE_PER_SECOND)
+	while letters_owed >= 1.0:
+		letters_owed -= 1.0
+		if not text.begins_with(shown):
+			shown = shown.substr(0, shown.length() - 1)
+		elif shown.length() < text.length():
+			shown = text.substr(0, shown.length() + 1)
+		else:
+			letters_owed = 0.0
+	line_label.text = shown
 
 
 ## Every line must say something, and must go on to a line that exists.
@@ -222,12 +179,134 @@ func _check_dialogue(data: Variant) -> Array:
 			problems.append({ "message": "The line \"%s\" has nothing to say" % id, "find": "\"%s\"" % id })
 			continue
 		var next: String = str(line.get("next", ""))
-		if next != "" and not lines.has(next):
-			problems.append({ "message": "The line \"%s\" goes on to \"%s\", but there is no line with that name" % [id, next], "find": "\"%s\"" % next })
+		if not lines.has(next):
+			problems.append({ "message": "The line \"%s\" goes on to \"%s\", but there is no line with that name" % [id, next], "find": "\"next\"" })
 	return problems
 
 
-# ---- building the scene -------------------------------------------------------
+# ---- health and damage -----------------------------------------------------------
+
+## A boss with no health cannot be fought.
+func _check_enemies(data: Variant) -> Array:
+	var health: Variant = _value(data, ["warlord", "health"], 1.0)
+	if health <= 0:
+		return [{ "message": "The Warlord needs health above zero, or the fight ends before it starts", "find": "\"health\"" }]
+	return []
+
+
+func _tick_boss(delta: float) -> void:
+	var full: float = _boss_max()
+	if boss_health < 0.0:
+		boss_health = full
+		shown_max = full
+	# Raising the boss's health tops it up by the same amount; lowering it caps it.
+	if not is_equal_approx(full, shown_max) and absf(full - shown_max) < 0.5:
+		shown_max = full
+	var before: float = shown_max
+	shown_max = move_toward(lerpf(shown_max, full, minf(1.0, delta * 3.5)), full, delta * 4.0)
+	boss_health = clampf(boss_health + maxf(0.0, shown_max - before), 0.0, shown_max)
+
+	if scene == "damage":
+		if boss_down > 0.0:
+			boss_down -= delta
+			if boss_down <= 0.0:
+				boss_health = full
+				boss.visible = true
+		else:
+			strike_wait -= delta
+			if strike_wait <= 0.0:
+				strike_wait = maxf(0.3, _value(party.data, ["knight", "attack_seconds"], 0.9))
+				_strike()
+
+	var width: float = clampf(shown_max * PIXELS_PER_HEALTH, 60.0, 1100.0)
+	var centre: float = (boss_home.x + TILE / 2.0) * PIXEL
+	var top: float = boss_home.y * PIXEL - 56.0
+	bar_back.position = Vector2(centre - width / 2.0 - 5.0, top - 5.0)
+	bar_back.size = Vector2(width + 10.0, 34.0)
+	bar_fill.position = Vector2(centre - width / 2.0, top)
+	bar_fill.size = Vector2(width * clampf(boss_health / maxf(1.0, shown_max), 0.0, 1.0), 24.0)
+	bar_fill.visible = bar_fill.size.x >= 1.0
+	bar_label.text = "%s   %d / %d" % [_boss_name(), int(ceilf(boss_health)), int(roundf(shown_max))]
+	bar_label.position = Vector2(centre - 500.0, top - 62.0)
+
+
+func _strike() -> void:
+	var damage: float = _weapon_damage()
+	# The lunge moves in whole pixels of the art, so the knight never sits between two.
+	var lunge := create_tween()
+	lunge.tween_method(_lunge, 0.0, 1.0, 0.09)
+	lunge.tween_method(_lunge, 1.0, 0.0, 0.16)
+	await get_tree().create_timer(0.09).timeout
+	boss_health = maxf(0.0, boss_health - damage)
+	boss.modulate = Color(1.0, 0.5, 0.5)
+	create_tween().tween_property(boss, "modulate", Color.WHITE, 0.2)
+	_float_number(Vector2((boss_home.x + TILE) * PIXEL + 20.0, (boss_home.y + 8) * PIXEL), damage)
+	if boss_health <= 0.0:
+		boss_down = 1.6
+		strike_wait = 2.2
+		var blink := create_tween()
+		for _i: int in 3:
+			blink.tween_callback(func() -> void: boss.visible = false)
+			blink.tween_interval(0.08)
+			blink.tween_callback(func() -> void: boss.visible = true)
+			blink.tween_interval(0.08)
+		blink.tween_callback(func() -> void: boss.visible = false)
+
+
+func _lunge(amount: float) -> void:
+	knight.position = knight_home + Vector2(roundf(amount * 14.0), 0)
+
+
+func _float_number(at: Vector2, amount: float) -> void:
+	var big: bool = amount >= 10.0
+	var label := _label(64 if big else 40, Color(1.0, 0.86, 0.4) if big else Color(1.0, 0.95, 0.8))
+	label.text = "-%s" % (str(int(amount)) if is_equal_approx(amount, roundf(amount)) else "%.1f" % amount)
+	label.position = at
+	ui.add_child(label)
+	var rise := create_tween()
+	rise.set_parallel(true)
+	rise.tween_property(label, "position:y", at.y - 60.0, 0.8).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+	rise.tween_property(label, "modulate:a", 0.0, 0.8).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
+	rise.chain().tween_callback(label.queue_free)
+
+
+# ---- building a scene ---------------------------------------------------------
+
+func _build() -> void:
+	for child: Node in [world, ui]:
+		if child:
+			child.queue_free()
+	world = Node2D.new()
+	world.scale = Vector2(PIXEL, PIXEL)
+	add_child(world)
+	ui = Control.new()
+	ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(ui)
+	_build_room()
+	boss_health = -1.0
+	boss_down = 0.0
+	strike_wait = 1.0
+	line_id = ""
+	shown = ""
+	if scene == "talk":
+		_sprite(KNIGHT_TILE, Vector2(48, 44))
+		_sprite(ELDER_TILE, Vector2(88, 44))
+		_build_dialogue_box()
+	else:
+		if scene == "damage":
+			knight_home = Vector2(44, 52)
+			knight = _sprite(KNIGHT_TILE, knight_home)
+			boss_home = Vector2(76, 52)
+		else:
+			boss_home = Vector2(72, 52)
+		boss = _sprite(BOSS_TILE, boss_home)
+		bar_back = _panel(Color(0.1, 0.07, 0.06, 0.92), 8)
+		bar_fill = _panel(Color(0.86, 0.3, 0.26), 4)
+		bar_label = _label(34, Color(1, 0.97, 0.88))
+		bar_label.size = Vector2(1000, 44)
+		bar_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		ui.add_child(bar_label)
+
 
 func _tile(index: int) -> AtlasTexture:
 	var atlas := AtlasTexture.new()
@@ -236,84 +315,57 @@ func _tile(index: int) -> AtlasTexture:
 	return atlas
 
 
+## A sprite in the world, placed in whole pixels of the art.
+func _sprite(tile: int, at: Vector2) -> Sprite2D:
+	var sprite := Sprite2D.new()
+	sprite.texture = _tile(tile)
+	sprite.centered = false
+	sprite.position = at
+	world.add_child(sprite)
+	return sprite
+
+
 func _label(size: int, color: Color) -> Label:
 	var label := Label.new()
 	label.add_theme_font_override("font", _bold)
 	label.add_theme_font_size_override("font_size", size)
 	label.add_theme_color_override("font_color", color)
 	label.add_theme_color_override("font_outline_color", Color(0.1, 0.07, 0.06))
-	label.add_theme_constant_override("outline_size", 6)
+	label.add_theme_constant_override("outline_size", 8)
 	return label
 
 
+func _panel(color: Color, radius: int, border: Color = Color.TRANSPARENT) -> Panel:
+	var style := StyleBoxFlat.new()
+	style.bg_color = color
+	style.set_corner_radius_all(radius)
+	if border.a > 0.0:
+		style.border_color = border
+		style.set_border_width_all(3)
+	var panel := Panel.new()
+	panel.add_theme_stylebox_override("panel", style)
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui.add_child(panel)
+	return panel
+
+
 func _build_room() -> void:
-	var scale_by: float = 6.0
-	var step: float = TILE * scale_by
-	for row: int in 8:
-		for column: int in 14:
-			var sprite := Sprite2D.new()
-			sprite.texture = _tile(WALL_TILE if row < 2 else FLOOR_TILES[(column * 3 + row * 5) % FLOOR_TILES.size()])
-			sprite.centered = false
-			sprite.scale = Vector2(scale_by, scale_by)
-			sprite.position = Vector2(column * step - 32.0, row * step - 24.0)
-			add_child(sprite)
-	for column: int in [2, 6, 10]:
-		var banner := Sprite2D.new()
-		banner.texture = _tile(BANNER_TILE)
-		banner.centered = false
-		banner.scale = Vector2(scale_by, scale_by)
-		banner.position = Vector2(column * step + 16.0, 0.5 * step - 24.0)
-		add_child(banner)
-	var shade := ColorRect.new()
-	shade.color = Color(0.08, 0.05, 0.1, 0.25)
-	shade.size = Vector2(1280, 720)
-	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(shade)
-
-
-func _build_fighter(tile: int, at: Vector2, scale_by: float, bar_color: Color) -> Dictionary:
-	var shadow := ColorRect.new()
-	shadow.color = Color(0, 0, 0, 0.28)
-	shadow.size = Vector2(TILE * scale_by * 0.7, 18.0)
-	shadow.position = at + Vector2(-shadow.size.x / 2.0, TILE * scale_by / 2.0 - 14.0)
-	add_child(shadow)
-	var sprite := Sprite2D.new()
-	sprite.texture = _tile(tile)
-	sprite.scale = Vector2(scale_by, scale_by)
-	sprite.position = at
-	add_child(sprite)
-	var back := ColorRect.new()
-	back.color = Color(0.1, 0.07, 0.06, 0.9)
-	add_child(back)
-	var fill := ColorRect.new()
-	fill.color = bar_color
-	add_child(fill)
-	var label := _label(26, Color(1, 0.97, 0.88))
-	label.size = Vector2(560, 40)
-	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	add_child(label)
-	return {
-		"sprite": sprite, "home": at, "height": TILE * scale_by, "bar_back": back, "bar_fill": fill, "label": label,
-		"health": -1.0, "shown_max": 0.0, "wait": 0.8 if tile == KNIGHT_TILE else 1.4, "down": 0.0,
-	}
+	for row: int in 6:
+		for column: int in 10:
+			_sprite(WALL_TILE if row < 2 else FLOOR_TILES[(column * 3 + row * 5) % FLOOR_TILES.size()], Vector2(column * TILE, row * TILE))
+	for column: int in [2, 7]:
+		_sprite(BANNER_TILE, Vector2(column * TILE, 8))
 
 
 func _build_dialogue_box() -> void:
-	var edge := ColorRect.new()
-	edge.color = Color(0.95, 0.71, 0.2)
-	edge.position = Vector2(56, 548)
-	edge.size = Vector2(1168, 148)
-	add_child(edge)
-	var box := ColorRect.new()
-	box.color = Color(0.12, 0.09, 0.1, 0.96)
-	box.position = Vector2(60, 552)
-	box.size = Vector2(1160, 140)
-	add_child(box)
-	speaker_label = _label(26, Color(0.95, 0.71, 0.2))
-	speaker_label.position = Vector2(88, 560)
-	add_child(speaker_label)
-	line_label = _label(32, Color(1, 0.97, 0.88))
-	line_label.position = Vector2(88, 604)
-	line_label.size = Vector2(1104, 84)
+	var box := _panel(Color(0.11, 0.09, 0.1, 0.96), 14, Color(0.95, 0.71, 0.2))
+	box.position = Vector2(60, 520)
+	box.size = Vector2(1160, 168)
+	speaker_label = _label(30, Color(0.95, 0.71, 0.2))
+	speaker_label.position = Vector2(92, 534)
+	ui.add_child(speaker_label)
+	line_label = _label(38, Color(1, 0.97, 0.88))
+	line_label.position = Vector2(92, 580)
+	line_label.size = Vector2(1096, 100)
 	line_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	add_child(line_label)
+	ui.add_child(line_label)

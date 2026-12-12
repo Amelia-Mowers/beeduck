@@ -14,24 +14,31 @@ const work = join(out, 'edit');
 mkdirSync(work, { recursive: true });
 
 type Box = { x: number; y: number; width: number; height: number };
-type Beat = { name: string; seconds: number } & ({ card: 'open' | 'close' } | { take: string; from: number; caption: string; phone?: boolean });
+type Beat = { name: string } & ({ card: 'open' | 'close'; seconds: number } | { take: string; from: number; caption: string; phone?: boolean });
 
-/** The film, in order. `from` is where in the take the beat starts. */
+/**
+ * The film, in order. Every demo shows one thing and is introduced by a card
+ * that says what to watch for, so nobody has to read and watch at once.
+ * `from` is where in the take the demo starts; it runs to the take's end.
+ */
 const BEATS: Beat[] = [
-  { name: '0-problem', card: 'open', seconds: 5 },
-  { name: '1-hook', take: 'hook', from: 1.5, seconds: 11, caption: 'Write a line. <b>Hear it in the game.</b>' },
-  { name: '2-together', take: 'together', from: 1.5, seconds: 10, caption: 'The whole team, in the same files, <b>at the same time.</b>' },
-  { name: '3-tuning', take: 'tuning', from: 1.5, seconds: 8, caption: 'Tune the numbers <b>while the fight is running.</b>' },
-  { name: '4-mistake', take: 'mistake', from: 1.5, seconds: 14, caption: 'Break something? The game says where, <b>and keeps playing the last version that worked.</b>' },
-  { name: '5-phone', take: 'phone', from: 2.5, seconds: 11, phone: true, caption: 'Fix a typo <b>from your phone.</b>' },
-  { name: '6-playtest', take: 'playtest', from: 1, seconds: 13, caption: 'Tag a version for the playtest. <b>Keep editing; the build stays put.</b>' },
-  { name: '7-close', card: 'close', seconds: 6 },
+  { name: '0-open', card: 'open', seconds: 4 },
+  { name: '1-dialogue', take: 'dialogue', from: 1, caption: 'Rewrite a line of dialogue <b>while the game is running.</b>' },
+  { name: '2-together', take: 'together', from: 0.8, caption: 'Two people can edit the same file <b>at the same time.</b>' },
+  { name: '3-balance', take: 'balance', from: 0.5, caption: 'Balance the game <b>from a table.</b>' },
+  { name: '4-mistake', take: 'mistake', from: 0.8, caption: 'If a change would break the game, the game says why <b>and keeps the last version that worked.</b>' },
+  { name: '5-phone', take: 'phone', from: 1, phone: true, caption: 'Fix a typo <b>from a phone.</b>' },
+  { name: '6-playtest', take: 'playtest', from: 0.8, caption: 'Tag a version for a playtest. <b>The build stays on it while the team keeps editing.</b>' },
+  { name: '7-close', card: 'close', seconds: 5 },
 ];
+const CAPTION_SECONDS = 2.8;
+const MUSIC = join(import.meta.dirname, 'music/happy-clappy-loop.wav');
 
-// Where the footage sits in the 1920x1080 frame.
+// Where the footage sits in the 1920x1080 frame. The game is shown at exactly
+// three quarters of its size, so each pixel of its art stays a whole square.
 const PLACE = {
-  desktop: { editor: { x: 48, y: 268, width: 924, height: 660 }, game: { x: 988, y: 350, width: 884, height: 497 } },
-  phone: { editor: { x: 330, y: 206, width: 400, height: 820 }, game: { x: 880, y: 340, width: 980, height: 551 } },
+  desktop: { editor: { x: 24, y: 225, width: 882, height: 630 }, game: { x: 936, y: 270, width: 960, height: 540 } },
+  phone: { editor: { x: 330, y: 130, width: 400, height: 820 }, game: { x: 880, y: 270, width: 960, height: 540 } },
 };
 
 const font = (file: string): string => `file://${join(root, 'web/dist/fonts', file)}`;
@@ -54,7 +61,9 @@ function picture(name: string, body: string, clear = false): string {
     .notch { position: absolute; width: 110px; height: 8px; border-radius: 4px; background: #3c3836; }
     .card { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; text-align: center; gap: 34px; }
     .card h1 { margin: 0; font-size: 84px; line-height: 1.1; font-weight: 800; letter-spacing: -.02em; max-width: 1500px; text-wrap: balance; }
-    .card h1 em { font-style: normal; color: #fabd2f; }
+    .card h1 em, .card h1 b { font-style: normal; color: #fabd2f; }
+    .card h1.say { font-size: 76px; font-weight: 700; color: #d5c4a1; max-width: 1400px; }
+    .card h1.say b { font-weight: 800; }
     .card p { margin: 0; font-size: 40px; font-weight: 600; color: #a89984; }
     .card .logo { position: static; height: 190px; }
     .card .where { font-size: 32px; font-weight: 700; color: #d5c4a1; letter-spacing: .01em; }
@@ -77,33 +86,50 @@ function run(args: string[]): void {
 }
 
 const ENCODE = ['-r', '30', '-c:v', 'libx264', '-preset', 'medium', '-crf', '16', '-pix_fmt', 'yuv420p'];
+const fade = (seconds: number): string => `fade=t=in:st=0:d=0.3,fade=t=out:st=${(seconds - 0.3).toFixed(2)}:d=0.3`;
+const still = (file: string, seconds: number, to: string): void => run(['-loop', '1', '-t', String(seconds), '-i', file, '-vf', fade(seconds), ...ENCODE, to]);
+const length = (file: string): number => Number(spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file]).stdout.toString());
+const corner = logo.replace('class="logo"', 'class="logo" style="left:auto;right:48px"');
+
 const parts: string[] = [];
+let total = 0;
 for (const beat of BEATS) {
   const file = join(work, `${beat.name}.mp4`);
-  const fade = `fade=t=in:st=0:d=0.35,fade=t=out:st=${beat.seconds - 0.35}:d=0.35`;
   if ('card' in beat) {
     const card = beat.card === 'open'
-      ? picture(beat.name, `<div class="card"><h1>Changing one line of a game<br>shouldn’t take <em>three people.</em></h1><p>The writer asks. The programmer edits. Everyone waits for a build.</p></div>`)
-      : picture(beat.name, `<div class="card">${logo}<p>The shared editor your game reads from.</p><div class="where">Open source · github.com/Amelia-Mowers/beeduck</div></div>`);
-    run(['-loop', '1', '-t', String(beat.seconds), '-i', card, '-vf', fade, ...ENCODE, file]);
+      ? picture(beat.name, `<div class="card"><h1>Changing one line of a game<br>shouldn’t take <em>three people.</em></h1></div>`)
+      : picture(beat.name, `<div class="card">${logo}<div class="where">Open source · github.com/Amelia-Mowers/beeduck</div></div>`);
+    still(card, beat.seconds, file);
+    total += beat.seconds;
   } else {
+    // First the card that says what to watch for...
+    const said = join(work, `${beat.name}-caption.mp4`);
+    still(picture(`${beat.name}-caption`, `<div class="card"><h1 class="say">${beat.caption}</h1></div>${corner}`), CAPTION_SECONDS, said);
+    parts.push(said);
+    // ...then the demo, with nothing to read but the screen itself.
     const place = beat.phone ? PLACE.phone : PLACE.desktop;
     const source = beat.phone ? PHONE : DESKTOP;
+    const take = join(out, `${beat.take}.mkv`);
+    const seconds = Math.floor((length(take) - beat.from - 0.2) * 10) / 10;
     const bezel = beat.phone ? `<div class="bezel" style="${at(place.editor, 16)}"></div>` : '';
-    const tags = beat.phone ? '' : `<div class="tag" style="left:${place.editor.x}px;top:${place.editor.y + place.editor.height + 16}px">The editor</div><div class="tag" style="left:${place.game.x}px;top:${place.game.y + place.game.height + 16}px">The game, running</div>`;
-    const under = picture(`${beat.name}-under`, `<div class="caption"><span>${beat.caption}</span></div>${bezel}${tags}${logo.replace('class="logo"', `class="logo" style="left:auto;right:48px"`)}`);
+    const tags = `<div class="tag" style="left:${place.editor.x + (beat.phone ? -16 : 0)}px;top:${place.editor.y + place.editor.height + (beat.phone ? 34 : 16)}px">The editor</div><div class="tag" style="left:${place.game.x}px;top:${place.game.y + place.game.height + 16}px">The game, running</div>`;
+    const under = picture(`${beat.name}-under`, `${bezel}${tags}${corner}`);
     const over = picture(`${beat.name}-over`, `${hole(place.editor, beat.phone ? 40 : 14)}${hole(place.game, 14)}`, true);
     const cut = (from: Box, to: Box, label: string, pixel = false): string =>
-      `crop=${from.width}:${from.height}:${from.x}:${from.y},scale=${to.width}:${to.height}:flags=${pixel ? 'bicubic' : 'lanczos'}[${label}]`;
-    run(['-loop', '1', '-t', String(beat.seconds), '-i', under, '-ss', String(beat.from), '-t', String(beat.seconds), '-i', join(out, `${beat.take}.mkv`), '-loop', '1', '-t', String(beat.seconds), '-i', over,
+      `crop=${from.width}:${from.height}:${from.x}:${from.y},scale=${to.width}:${to.height}:flags=${pixel ? 'neighbor' : 'lanczos'}[${label}]`;
+    run(['-loop', '1', '-t', String(seconds), '-i', under, '-ss', String(beat.from), '-t', String(seconds), '-i', take, '-loop', '1', '-t', String(seconds), '-i', over,
       '-filter_complex', [
         `[1:v]split[a][b]`, `[a]${cut(source.editor, place.editor, 'editor')}`, `[b]${cut(source.game, place.game, 'game', true)}`,
-        `[0:v][editor]overlay=${place.editor.x}:${place.editor.y}[one]`, `[one][game]overlay=${place.game.x}:${place.game.y}[two]`, `[two][2:v]overlay=0:0,${fade}[film]`,
-      ].join(';'), '-map', '[film]', '-t', String(beat.seconds), ...ENCODE, file]);
+        `[0:v][editor]overlay=${place.editor.x}:${place.editor.y}[one]`, `[one][game]overlay=${place.game.x}:${place.game.y}[two]`, `[two][2:v]overlay=0:0,${fade(seconds)}[film]`,
+      ].join(';'), '-map', '[film]', '-t', String(seconds), ...ENCODE, file]);
+    total += CAPTION_SECONDS + seconds;
   }
   parts.push(file);
   console.log(`cut ${beat.name}`);
 }
 writeFileSync(join(work, 'parts.txt'), parts.map((part) => `file '${part}'`).join('\n'));
-run(['-f', 'concat', '-safe', '0', '-i', join(work, 'parts.txt'), '-c', 'copy', '-movflags', '+faststart', join(out, 'trailer.mp4')]);
-console.log(`wrote ${join(out, 'trailer.mp4')} (${BEATS.reduce((sum, beat) => sum + beat.seconds, 0)} seconds)`);
+run(['-f', 'concat', '-safe', '0', '-i', join(work, 'parts.txt'), '-c', 'copy', join(work, 'silent.mp4')]);
+run(['-i', join(work, 'silent.mp4'), '-stream_loop', '-1', '-i', MUSIC,
+  '-filter_complex', `[1:a]volume=0.55,afade=t=in:st=0:d=1,afade=t=out:st=${(total - 3).toFixed(1)}:d=3[a]`,
+  '-map', '0:v', '-map', '[a]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-t', total.toFixed(1), '-movflags', '+faststart', join(out, 'trailer.mp4')]);
+console.log(`wrote ${join(out, 'trailer.mp4')} (${Math.round(total)} seconds)`);

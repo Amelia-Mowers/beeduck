@@ -1,8 +1,15 @@
 {
-  "start": "greet",
+  "start": "welcome",
   "lines": {
-    "greet": { "speaker": "Sir Quill", "text": "So you are the Warlord. I expected someone taller.", "next": "taunt" },
-    "taunt": { "speaker": "The Warlord", "text": "And I expected a knight, not a snack.", "next": "resolve" },
-    "resolve": { "speaker": "Sir Quill", "text": "Then let us see who is still standing at supper.", "next": "greet" }
+    "welcome": {
+      "speaker": "Old Marlow",
+      "text": "Welcome, traveller. The road north is closed.",
+      "next": "warning"
+    },
+    "warning": {
+      "speaker": "Old Marlow",
+      "text": "The Warlord holds the bridge. Nobody has crossed in a month.",
+      "next": "welcome"
+    }
   }
 }

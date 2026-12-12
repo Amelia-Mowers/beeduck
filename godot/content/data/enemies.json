@@ -1,4 +1,7 @@
 {
-  "slime": { "health": 30, "speed": 1.5 },
-  "warlord": { "name": "The Warlord", "health": 120, "damage": 6, "attack_seconds": 1.6 }
+  "warlord": {
+    "name": "The Warlord",
+    "health": 120
+  },
+  "slime": { "health": 30, "speed": 1.5 }
 }

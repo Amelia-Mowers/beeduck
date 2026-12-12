@@ -121,7 +121,7 @@ input::placeholder { color: var(--muted); opacity: .8; }
 
 .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .filebar { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 4px 14px; border-bottom: 1px solid var(--line); font-size: 13px; }
-.crumb { display: flex; gap: 5px; color: var(--muted); min-width: 0; overflow: hidden; white-space: nowrap; }
+.crumb { display: flex; gap: 5px; color: var(--muted); flex: none; max-width: 60%; overflow: hidden; white-space: nowrap; }
 .crumb .leaf { color: var(--ink); font-weight: 600; }
 .saved { color: var(--muted); font-size: 12px; white-space: nowrap; }
 .notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 7px 14px; background: var(--tint); border-bottom: 1px solid var(--line); font-size: 13px; }
@@ -165,7 +165,7 @@ button.item { display: grid; gap: 0; justify-content: stretch; }
 .ts-type { color: var(--name); }
 .ts-property, .ts-parameter { color: var(--variable); }
 .ts-operator, .ts-punctuation { color: var(--muted); }
-.type-pick { max-width: 11rem; font-size: 12px; padding: 2px 6px; }
+.type-pick { max-width: 11rem; min-width: 4rem; flex: 0 1 auto; font-size: 12px; padding: 2px 6px; }
 .type-card { border: 1px solid var(--accent); border-radius: 8px; }
 .type-card > .item { border-color: transparent; }
 .type-form { display: grid; gap: 6px; padding: 4px 10px 12px; }

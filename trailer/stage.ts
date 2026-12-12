@@ -50,8 +50,9 @@ export async function openStage(options: { out: string; editor: { x: number; y: 
 
   // ---- the game ----
   spawnSync('godot', ['--headless', '--path', join(root, 'godot'), '--import'], { timeout: 120_000 });
-  const startGame = (env: Record<string, string> = {}): ChildProcess => {
-    const game = spawn('godot', ['--path', join(root, 'godot'), '--rendering-driver', 'opengl3', '--position', `${options.game.x},${options.game.y}`, '--resolution', `${options.game.width}x${options.game.height}`], {
+  /** Start the demo game on one of its scenes: talk, health or damage. */
+  const startGame = (scene: string, env: Record<string, string> = {}): ChildProcess => {
+    const game = spawn('godot', ['--path', join(root, 'godot'), '--rendering-driver', 'opengl3', '--position', `${options.game.x},${options.game.y}`, '--resolution', `${options.game.width}x${options.game.height}`, '--', `--scene=${scene}`], {
       env: { ...screenOnly, BEEDUCK_SERVER: base, BEEDUCK_PROJECT: projectId, BEEDUCK_TOKEN: token, BEEDUCK_SOURCE: 'cloud', BEEDUCK_CACHE_DIR: join(work, 'cache'), BEEDUCK_POLL_SECONDS: '0.2', ...env },
       stdio: 'ignore',
     });
@@ -156,6 +157,14 @@ export async function openStage(options: { out: string; editor: { x: number; y: 
     writeFileSync(join(options.out, 'page-errors.json'), JSON.stringify(errors, null, 1));
   };
 
+  /** Rest the mouse on the first element matching `selector`, as someone does to read what a mark says. */
+  const hover = async (selector: string): Promise<void> => {
+    const at = await js(`(()=>{ const e=document.querySelector(${JSON.stringify(selector)}); if(!e) return null; const b=e.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()`);
+    if (!at) throw new Error(`nothing to point at: ${selector}`);
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x - 30, y: at.y + 20 });
+    await sleep(60);
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y });
+  };
   /** Press a key that is not a letter, such as Enter. */
   const press = async (key: string, code: number): Promise<void> => {
     for (const kind of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type: kind, key, code: key, windowsVirtualKeyCode: code, text: key === 'Enter' && kind === 'keyDown' ? '\r' : undefined });
@@ -216,5 +225,5 @@ export async function openStage(options: { out: string; editor: { x: number; y: 
 
   const phone = phoneHands({ send, js });
 
-  return { phone, peer, press, click, base, projectId, token, cookie, seed, startGame, show, caretAfter, type, erase, js, send, startRecording, stopRecording, close, errors };
+  return { phone, peer, press, click, hover, base, projectId, token, cookie, seed, startGame, show, caretAfter, type, erase, js, send, startRecording, stopRecording, close, errors };
 }

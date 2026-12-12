@@ -8,6 +8,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import * as helpers from '../test/helpers.ts';
 import { DESKTOP, PHONE } from './layout.ts';
 import { openStage, type Stage } from './stage.ts';
 
@@ -17,109 +18,105 @@ const wanted = process.argv.slice(3);
 const content = (path: string): string => readFileSync(join(import.meta.dirname, '../godot/content', path), 'utf8');
 
 const TAKES: Record<string, { phone?: boolean; film: (stage: Stage) => Promise<void> }> = {
-  // The writer changes a line and the knight says the new one.
-  hook: { film: async (stage) => {
-    stage.startGame();
+  // Dialogue: the writer rewrites the end of a line, and the character takes back the old words and says the new ones.
+  dialogue: { film: async (stage) => {
+    stage.startGame('talk');
     await stage.show('dialogue/intro.json');
-    await sleep(3000);
-    stage.startRecording('hook');
-    await sleep(2500);
-    await stage.caretAfter('I expected someone taller.');
+    await sleep(4000);
+    stage.startRecording('dialogue');
+    await sleep(2200);
+    await stage.caretAfter('The road north is closed.');
+    await sleep(600);
+    await stage.erase('closed.'.length, 110);
     await sleep(500);
-    await stage.erase('I expected someone taller.'.length, 45);
-    await stage.type('Your reign ends tonight.', 95);
-    await sleep(15_000);
+    await stage.type('crawling with slimes.', 105);
+    await sleep(4000);
   } },
 
-  // Two people in one file: the designer makes the boss tougher while a teammate makes it hit harder.
+  // Together: two people in one file. A teammate renames the boss while the designer raises its health.
   together: { film: async (stage) => {
-    stage.startGame();
+    stage.startGame('health');
     const dana = await stage.peer('dana');
     await stage.show('data/enemies.json');
-    dana.goTo('data/enemies.json', '"damage": 6');
-    await sleep(3000);
+    dana.goTo('data/enemies.json', '"name": "The Warlord');
+    await sleep(4000);
     stage.startRecording('together');
-    await sleep(2500);
-    await stage.caretAfter('"health": 120');
+    await sleep(1800);
+    await stage.caretAfter('"health": 120', 3);
     await sleep(500);
     await Promise.all([
-      (async () => { await stage.erase(3, 160); await stage.type('260', 260); })(),
-      (async () => { await sleep(900); await dana.retype('data/enemies.json', '"damage": 6', 1, '11', 320); })(),
+      (async () => { await sleep(1300); await stage.type('260', 330); })(),
+      dana.retype('data/enemies.json', '"name": "The Warlord', 'The Warlord'.length, 'Grumbold the Loud', 150),
     ]);
-    await sleep(9000);
+    await sleep(4500);
     await dana.leave();
   } },
 
-  // Tuning numbers in a table while the fight runs.
-  tuning: { film: async (stage) => {
-    stage.startGame();
+  // Balance: the sword does almost nothing; its damage is raised in the table and the fight turns.
+  balance: { film: async (stage) => {
+    stage.seed.write('data/items.csv', content('data/items.csv').replace('sword,Sword,7', 'sword,Sword,1'));
+    await sleep(300);
+    stage.startGame('damage');
     await stage.show('data/items.csv');
-    await sleep(3000);
-    stage.startRecording('tuning');
-    await sleep(2500);
-    await stage.click('input[data-row="1"][data-column="2"]');
-    await sleep(500);
-    await stage.type('18', 300);
-    await sleep(8000);
-  } },
-
-  // A line is pointed at a line that does not exist. The game says so in the
-  // editor and carries on with the last good script; then it is put right.
-  mistake: { film: async (stage) => {
-    stage.startGame();
-    await stage.show('dialogue/intro.json');
     await sleep(4000);
-    stage.startRecording('mistake');
-    await sleep(2000);
-    await stage.caretAfter('"next": "taunt', 5);
+    stage.startRecording('balance');
+    await sleep(4200);
+    await stage.click('input[data-row="1"][data-column="2"]');
     await sleep(700);
-    await stage.type('tuant', 160);
-    await sleep(9000);
-    await stage.caretAfter('"next": "tuant', 5);
-    await sleep(700);
-    await stage.type('taunt', 160);
-    await sleep(7000);
+    await stage.type('30', 350);
+    await sleep(8500);
   } },
 
-  // A typo fixed from a phone.
+  // Mistake: a value the game cannot use. The game says why in the editor and keeps the last version that worked.
+  mistake: { film: async (stage) => {
+    stage.startGame('health');
+    await stage.show('data/enemies.json');
+    await sleep(4500);
+    stage.startRecording('mistake');
+    await sleep(1800);
+    await stage.caretAfter('"health": 120', 3);
+    await sleep(600);
+    await stage.type('0', 200);
+    for (let waited = 0; waited < 8000 && !(await stage.js(`!!document.querySelector('.cm-lintRange-error')`)); waited += 200) await sleep(200);
+    await sleep(600);
+    await stage.hover('.cm-lintRange-error');
+    await sleep(5500);
+  } },
+
+  // Phone: a typo in a line of dialogue, fixed from a phone.
   phone: { phone: true, film: async (stage) => {
-    stage.seed.write('dialogue/intro.json', content('dialogue/intro.json').replace('someone taller', 'someone tallre'));
-    stage.startGame();
+    stage.seed.write('dialogue/intro.json', content('dialogue/intro.json').replace('traveller', 'travellre'));
+    await sleep(300);
+    stage.startGame('talk');
     await stage.show('');
-    await sleep(3000);
+    await sleep(4000);
     stage.startRecording('phone');
     await sleep(1500);
     await stage.phone.tap('button', 'Show files');
     await stage.phone.tap('.tree a.row-main', 'intro.json');
     await sleep(1200);
-    await stage.phone.tapAfter('tallre');
+    await stage.phone.tapAfter('travellre');
     await sleep(500);
     await stage.phone.thumbs('⌫⌫er');
-    await sleep(1200);
-    await stage.phone.closeKeyboard();
-    await sleep(12_000);
+    await sleep(5000);
   } },
 
-  // The state is tagged for a playtest. A build set to that tag keeps playing
-  // it while the team carries on editing.
+  // Playtest: the state is tagged, and a build set to that tag stays on it while the team keeps editing.
   playtest: { film: async (stage) => {
+    await helpers.call(stage.base, 'POST', `/api/projects/${stage.projectId}/snapshots`, { cookie: stage.cookie, body: { name: 'playtest-1' } });
+    stage.startGame('health', { BEEDUCK_SOURCE: 'snapshot:playtest-1' });
     await stage.show('data/enemies.json');
-    await sleep(2000);
+    await sleep(4500);
     stage.startRecording('playtest');
     await sleep(1500);
     await stage.click('button', 'Snapshots');
-    await sleep(800);
-    await stage.click('.panel input');
-    await stage.type('playtest-1', 110);
-    await stage.press('Enter', 13);
-    await sleep(1500);
-    stage.startGame({ BEEDUCK_SOURCE: 'snapshot:playtest-1' });
-    await sleep(4500);
+    await sleep(2800);
     await stage.click('button', 'Snapshots');
-    await stage.caretAfter('"health": 120');
-    await stage.erase(3, 160);
-    await stage.type('999', 260);
-    await sleep(8000);
+    await sleep(700);
+    await stage.caretAfter('"health": 120', 3);
+    await sleep(500);
+    await stage.type('999', 300);
+    await sleep(4500);
   } },
 };
 
