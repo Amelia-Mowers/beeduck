@@ -1,0 +1,495 @@
+extends Node
+## The BeeDuck autoload: one place the game asks for content.
+##
+## Content comes from one of three sources:
+##   local     the committed copy in res://<dir>/ (what "beeduck pull" wrote)
+##   cloud     the project's current version, polled for changes
+##   snapshot  a named snapshot, fetched once
+##
+## Exported builds always use local. In cloud and snapshot mode the last
+## version fetched is cached on disk; if the server cannot be reached the game
+## keeps that version and marks it stale. It never falls back to the local copy
+## once a remote version has been fetched, so content does not flip as the
+## connection comes and goes.
+##
+## Settings live in res://beeduck.json (shared with the command-line tool) and
+## the token in res://.beeduck-token or the BEEDUCK_TOKEN environment variable.
+## The source is picked by, in order: --beeduck-source=<value> after "--" on
+## the command line, the BEEDUCK_SOURCE environment variable, the
+## beeduck/source project setting, and otherwise cloud when a token is present.
+
+## A file's content changed (or the file appeared or went away).
+signal file_changed(path: String)
+## Source, version, staleness or errors changed.
+signal status_changed
+
+const CONFIG_PATH := "res://beeduck.json"
+const TOKEN_PATH := "res://.beeduck-token"
+## File types that may update live. Override with "live" in beeduck.json.
+## Engine scripts are deliberately not in the list.
+const DEFAULT_LIVE: Array = ["json", "csv", "txt", "md", "dialogue"]
+## File types whose contents can be read as properties through [BeeDuckData].
+const DATA_TYPES: Array = ["json", "csv"]
+
+## "local", "cloud" or "snapshot".
+var source: String = "local"
+## The snapshot name when source is "snapshot".
+var snapshot: String = ""
+## The project version in use. 0 while the local copy is in use.
+var version: int = 0
+## True when the remote content in use has not been confirmed with the server.
+var stale: bool = false
+## Why the last sync failed, or "".
+var last_error: String = ""
+## Files whose newest content did not validate: path -> message. The game keeps
+## the last good version of each.
+var errors: Dictionary = {}
+
+var _server: String = ""
+var _project: String = ""
+var _dir: String = "content"
+var _token: String = ""
+var _live: Array = DEFAULT_LIVE
+var _cache_dir: String = ""
+var _files: Dictionary = {}      # path -> text of the remote version in use
+var _hashes: Dictionary = {}     # path -> sha256 of that text
+var _remote_ready: bool = false  # a remote version is in use
+var _data: Dictionary = {}       # path -> last good parsed value, updated in place
+var _relays: Dictionary = {}     # path -> BeeDuckData
+var _http: HTTPRequest
+var _timer: Timer
+var _busy: bool = false
+
+
+## Settings and the disk cache are read here, not in _ready(): scenes are
+## instantiated before any _ready() runs, and their member initializers may
+## already ask for content.
+func _init() -> void:
+	_load_config()
+	_choose_source()
+	if source != "local":
+		_load_cache()
+
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	if source == "local":
+		status_changed.emit()
+		return
+	_http = HTTPRequest.new()
+	_http.timeout = 10.0
+	add_child(_http)
+	_timer = Timer.new()
+	_timer.wait_time = maxf(0.2, float(_setting("BEEDUCK_POLL_SECONDS", "beeduck/poll_seconds", 3.0)))
+	_timer.timeout.connect(_poll)
+	add_child(_timer)
+	_timer.start()
+	status_changed.emit()
+	_poll()
+
+
+# ---- reading content -------------------------------------------------------
+
+## True if the file exists in the content in use.
+func has_file(path: String) -> bool:
+	if _uses_remote(path):
+		return _files.has(path)
+	return FileAccess.file_exists(_local_path(path))
+
+
+## A file's text, or "" (with an error in debug builds) if it does not exist.
+func get_text(path: String) -> String:
+	if _uses_remote(path):
+		if _files.has(path):
+			return _files[path]
+	elif FileAccess.file_exists(_local_path(path)):
+		return FileAccess.get_file_as_string(_local_path(path))
+	if OS.is_debug_build():
+		push_error("BeeDuck: no such file: %s (source: %s)" % [path, source])
+	return ""
+
+
+## A data file (JSON or CSV) as an object whose contents read as properties:
+## [code]BeeDuck.open("data/enemies.json").slime.health[/code]. The same object
+## is returned for the same path, and it emits [signal Resource.changed] when
+## the file changes. See [BeeDuckData].
+func open(path: String) -> BeeDuckData:
+	if not _relays.has(path):
+		var relay := BeeDuckData.new()
+		relay.path = path
+		_relays[path] = relay
+	return _relays[path]
+
+
+## The parsed contents of a data file: a Dictionary or an Array. JSON objects
+## and arrays map directly. A CSV file becomes a Dictionary of rows keyed by the
+## first column, each row a Dictionary of column name -> value.
+##
+## The containers are updated in place when the file changes, so a reference
+## taken once keeps showing current values. If the newest text does not parse,
+## the last good value stays and the problem is recorded in [member errors].
+func get_data(path: String) -> Variant:
+	if not _data.has(path):
+		_refresh_data(path)
+	return _data.get(path)
+
+
+## One line for a status display, for example "cloud · version 12".
+func describe() -> String:
+	var text: String = "local copy"
+	if source != "local":
+		var what: String = "snapshot %s" % snapshot if source == "snapshot" else "cloud"
+		if not _remote_ready:
+			text = "%s · not reached yet, using local copy" % what
+		elif stale:
+			text = "%s · offline, using cached version %d" % [what, version]
+		else:
+			text = "%s · version %d" % [what, version]
+	if not errors.is_empty():
+		text += " · %d file(s) held at last good" % errors.size()
+	return text
+
+
+# ---- setup -----------------------------------------------------------------
+
+func _setting(env: String, project_setting: String, fallback: Variant) -> Variant:
+	if OS.has_environment(env) and OS.get_environment(env) != "":
+		return OS.get_environment(env)
+	return ProjectSettings.get_setting(project_setting, fallback)
+
+
+func _load_config() -> void:
+	var config: Variant = null
+	if FileAccess.file_exists(CONFIG_PATH):
+		config = JSON.parse_string(FileAccess.get_file_as_string(CONFIG_PATH))
+		if not config is Dictionary:
+			push_error("BeeDuck: %s is not valid JSON." % CONFIG_PATH)
+	if config is Dictionary:
+		_server = str(config.get("server", ""))
+		_project = str(config.get("project", ""))
+		_dir = str(config.get("dir", "content"))
+		if config.get("live") is Array:
+			_live = config["live"]
+	if OS.get_environment("BEEDUCK_SERVER") != "":
+		_server = OS.get_environment("BEEDUCK_SERVER")
+	if OS.get_environment("BEEDUCK_PROJECT") != "":
+		_project = OS.get_environment("BEEDUCK_PROJECT")
+	_server = _server.trim_suffix("/")
+	_token = OS.get_environment("BEEDUCK_TOKEN").strip_edges()
+	if _token == "" and FileAccess.file_exists(TOKEN_PATH):
+		_token = FileAccess.get_file_as_string(TOKEN_PATH).strip_edges()
+
+
+func _choose_source() -> void:
+	var wanted: String = ""
+	for arg: String in OS.get_cmdline_user_args() + OS.get_cmdline_args():
+		if arg.begins_with("--beeduck-source="):
+			wanted = arg.trim_prefix("--beeduck-source=")
+			break
+	if wanted == "":
+		wanted = str(_setting("BEEDUCK_SOURCE", "beeduck/source", ""))
+	if wanted == "":
+		wanted = "cloud" if _token != "" else "local"
+
+	if wanted.begins_with("snapshot:") and wanted.length() > 9:
+		source = "snapshot"
+		snapshot = wanted.trim_prefix("snapshot:")
+	elif wanted == "cloud":
+		source = "cloud"
+	elif wanted == "local":
+		source = "local"
+	else:
+		push_error("BeeDuck: unknown source \"%s\". Use local, cloud or snapshot:<name>. Using local." % wanted)
+		source = "local"
+
+	if source == "local":
+		return
+	# A release must never depend on the network.
+	if not OS.has_feature("editor"):
+		source = "local"
+	elif _server == "" or _project == "" or _token == "":
+		push_warning("BeeDuck: source is %s but the server, project or token is missing. Using the local copy." % wanted)
+		source = "local"
+	if source != "local":
+		var base: String = OS.get_environment("BEEDUCK_CACHE_DIR")
+		if base == "":
+			base = "user://beeduck"
+		var slot: String = "current" if source == "cloud" else "snapshot-" + snapshot.validate_filename()
+		_cache_dir = "%s/%s/%s" % [base, _project.validate_filename(), slot]
+
+
+func _is_live(path: String) -> bool:
+	return _live.has(path.get_extension())
+
+
+func _uses_remote(path: String) -> bool:
+	return _remote_ready and _is_live(path)
+
+
+func _local_path(path: String) -> String:
+	return "res://%s/%s" % [_dir, path]
+
+
+## The server is not trusted to name files.
+func _safe_path(path: Variant) -> bool:
+	if not path is String or path == "" or path.length() > 200 or path.contains("\\") or path.contains(":"):
+		return false
+	for part: String in path.split("/"):
+		if part == "" or part == "." or part == ".." or part.strip_edges() != part:
+			return false
+	return true
+
+
+static func _sha256(bytes: PackedByteArray) -> String:
+	var context := HashingContext.new()
+	context.start(HashingContext.HASH_SHA256)
+	if bytes.size() > 0:
+		context.update(bytes)
+	return context.finish().hex_encode()
+
+
+# ---- cache -----------------------------------------------------------------
+
+func _load_cache() -> void:
+	var manifest_path: String = _cache_dir + "/manifest.json"
+	if not FileAccess.file_exists(manifest_path):
+		return
+	var manifest: Variant = JSON.parse_string(FileAccess.get_file_as_string(manifest_path))
+	if not manifest is Dictionary or not manifest.get("files") is Dictionary:
+		return
+	var files: Dictionary = {}
+	for path: String in manifest["files"]:
+		var bytes: PackedByteArray = FileAccess.get_file_as_bytes(_cache_dir + "/files/" + path)
+		if not _safe_path(path) or _sha256(bytes) != manifest["files"][path]:
+			return  # damaged cache: ignore it rather than serve half of it
+		files[path] = bytes.get_string_from_utf8()
+	_files = files
+	_hashes = manifest["files"]
+	version = int(manifest.get("version", 0))
+	_remote_ready = true
+	stale = true  # until the server confirms it
+
+
+func _save_cache(written: Array, removed: Array) -> void:
+	for path: String in written:
+		var target: String = _cache_dir + "/files/" + path
+		DirAccess.make_dir_recursive_absolute(target.get_base_dir())
+		var file := FileAccess.open(target, FileAccess.WRITE)
+		if file == null:
+			push_warning("BeeDuck: could not write the cache at %s." % target)
+			return
+		file.store_buffer((_files[path] as String).to_utf8_buffer())
+		file.close()
+	for path: String in removed:
+		DirAccess.remove_absolute(_cache_dir + "/files/" + path)
+	DirAccess.make_dir_recursive_absolute(_cache_dir)
+	var manifest := FileAccess.open(_cache_dir + "/manifest.json", FileAccess.WRITE)
+	if manifest != null:
+		manifest.store_string(JSON.stringify({ "version": version, "files": _hashes }))
+		manifest.close()
+
+
+# ---- syncing ---------------------------------------------------------------
+
+func _poll() -> void:
+	if _busy:
+		return
+	_busy = true
+	var problem: String = await _sync()
+	_busy = false
+	if problem == "" and source == "snapshot":
+		_timer.stop()  # a snapshot never changes
+	if problem != last_error or (problem != "") != stale:
+		last_error = problem
+		stale = problem != "" and _remote_ready
+		status_changed.emit()
+
+
+func _fetch(path_and_query: String) -> Dictionary:
+	var url: String = "%s/raw/%s%s" % [_server, _project.uri_encode(), path_and_query]
+	if _http.request(url, ["Authorization: Bearer " + _token]) != OK:
+		return { "error": "could not start a request to %s" % _server }
+	var result: Array = await _http.request_completed
+	if result[0] != HTTPRequest.RESULT_SUCCESS:
+		return { "error": "could not reach %s" % _server }
+	if result[1] == 401:
+		return { "error": "the server refused the token" }
+	if result[1] != 200:
+		return { "error": "the server answered %d for %s" % [result[1], path_and_query] }
+	return { "body": result[3] }
+
+
+## Fetch the manifest and anything that changed, then apply it in one step.
+## Returns "" on success or a message. On failure nothing is applied.
+func _sync() -> String:
+	var query: String = "?snapshot=" + snapshot.uri_encode() if source == "snapshot" else ""
+	var response: Dictionary = await _fetch("/manifest" + query)
+	if response.has("error"):
+		return response["error"]
+	var manifest: Variant = JSON.parse_string((response["body"] as PackedByteArray).get_string_from_utf8())
+	if not manifest is Dictionary or not manifest.get("files") is Array:
+		return "the server sent a manifest this plugin does not understand"
+	var remote_version: int = int(manifest.get("version", 0))
+
+	var hashes: Dictionary = {}
+	for entry: Variant in manifest["files"]:
+		if not entry is Dictionary or not _safe_path(entry.get("path")) or not entry.get("sha256") is String:
+			return "the server sent an unsafe file path"
+		if _is_live(entry["path"]):
+			hashes[entry["path"]] = entry["sha256"]
+
+	var fetched: Dictionary = {}
+	for path: String in hashes:
+		if _remote_ready and _hashes.get(path) == hashes[path]:
+			continue
+		var encoded: PackedStringArray = []
+		for part: String in path.split("/"):
+			encoded.append(part.uri_encode())
+		var file: Dictionary = await _fetch("/files/%s?version=%d" % ["/".join(encoded), remote_version])
+		if file.has("error"):
+			return file["error"]
+		if _sha256(file["body"]) != hashes[path]:
+			return "%s did not match its checksum" % path
+		fetched[path] = (file["body"] as PackedByteArray).get_string_from_utf8()
+
+	var removed: Array = []
+	if _remote_ready:
+		for path: String in _files:
+			if not hashes.has(path):
+				removed.append(path)
+	var first: bool = not _remote_ready
+	var new_files: Dictionary = {}
+	for path: String in hashes:
+		new_files[path] = fetched[path] if fetched.has(path) else _files[path]
+	_files = new_files
+	_hashes = hashes
+	_remote_ready = true
+	var changed_version: bool = version != remote_version
+	version = remote_version
+	if not fetched.is_empty() or not removed.is_empty() or changed_version or first:
+		_save_cache(fetched.keys(), removed)
+
+	for path: String in fetched.keys() + removed:
+		if _data.has(path):
+			_refresh_data(path)
+		file_changed.emit(path)
+	if changed_version or first:
+		status_changed.emit()
+	return ""
+
+
+# ---- validation: only content that parses reaches the game -----------------
+
+func _set_error(path: String, message: String) -> void:
+	if errors.get(path, "") == message:
+		return
+	if message == "":
+		errors.erase(path)
+	else:
+		errors[path] = message
+		push_warning("BeeDuck: %s: %s. Keeping the last good version." % [path, message])
+	status_changed.emit()
+
+
+func _refresh_data(path: String) -> void:
+	if not DATA_TYPES.has(path.get_extension()):
+		push_error("BeeDuck: %s is not a data file. Properties work on %s files; use get_text() for the rest." % [path, ", ".join(DATA_TYPES)])
+		return
+	if not has_file(path):
+		_data.erase(path)
+		_set_error(path, "")
+		return
+	var parsed: Variant
+	if path.get_extension() == "csv":
+		parsed = _parse_csv(get_text(path))
+	else:
+		var parser := JSON.new()
+		if parser.parse(get_text(path)) != OK:
+			_set_error(path, "line %d: %s" % [parser.get_error_line() + 1, parser.get_error_message()])
+			return
+		parsed = parser.data
+		if not parsed is Dictionary and not parsed is Array:
+			_set_error(path, "the top level must be an object or an array")
+			return
+	_data[path] = _merge(_data.get(path), parsed)
+	_set_error(path, "")
+
+
+## Copy `new` into `old` without replacing containers, so references held by
+## the game see the new values.
+static func _merge(old: Variant, new: Variant) -> Variant:
+	if old is Dictionary and new is Dictionary:
+		for key: Variant in old.keys():
+			if not new.has(key):
+				old.erase(key)
+		for key: Variant in new:
+			old[key] = _merge(old.get(key), new[key])
+		return old
+	if old is Array and new is Array:
+		old.resize(new.size())
+		for i: int in new.size():
+			old[i] = _merge(old[i], new[i])
+		return old
+	return new
+
+
+## Rows keyed by the first column. Cells that look like numbers or booleans
+## become numbers or booleans.
+static func _parse_csv(text: String) -> Dictionary:
+	var rows: Array = []
+	var row: Array = []
+	var cell: String = ""
+	var quoted: bool = false
+	var i: int = 0
+	text = text.replace("\r\n", "\n")
+	while i < text.length():
+		var c: String = text[i]
+		if quoted:
+			if c == '"' and i + 1 < text.length() and text[i + 1] == '"':
+				cell += '"'
+				i += 1
+			elif c == '"':
+				quoted = false
+			else:
+				cell += c
+		elif c == '"' and cell == "":
+			quoted = true
+		elif c == ",":
+			row.append(cell)
+			cell = ""
+		elif c == "\n":
+			row.append(cell)
+			rows.append(row)
+			row = []
+			cell = ""
+		else:
+			cell += c
+		i += 1
+	if cell != "" or not row.is_empty():
+		row.append(cell)
+		rows.append(row)
+
+	var table: Dictionary = {}
+	if rows.is_empty():
+		return table
+	var header: Array = rows[0]
+	for r: int in range(1, rows.size()):
+		var cells: Array = rows[r]
+		if cells.size() == 1 and cells[0] == "":
+			continue  # blank line
+		var record: Dictionary = {}
+		for column: int in header.size():
+			record[str(header[column]).strip_edges()] = _csv_value(cells[column] if column < cells.size() else "")
+		table[str(cells[0])] = record
+	return table
+
+
+static func _csv_value(cell: String) -> Variant:
+	var trimmed: String = cell.strip_edges()
+	if trimmed.is_valid_int():
+		return trimmed.to_int()
+	if trimmed.is_valid_float():
+		return trimmed.to_float()
+	if trimmed == "true" or trimmed == "false":
+		return trimmed == "true"
+	return cell

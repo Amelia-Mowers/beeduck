@@ -1,0 +1,43 @@
+{
+  "name": "beeduck",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "node web/build.mjs",
+    "start": "node server/main.ts",
+    "dev": "BEEDUCK_DEV_LOGIN=1 node server/main.ts",
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "lib0": "^0.2.121",
+    "ws": "^8.23.2",
+    "y-protocols": "^1.0.7",
+    "yjs": "^13.6.33"
+  },
+  "devDependencies": {
+    "@codemirror/lang-json": "^6.0.2",
+    "@codemirror/lint": "^6.9.8",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.3",
+    "@lezer/highlight": "^1.2.5",
+    "@types/node": "^26.6.12",
+    "@types/ws": "^8.18.2",
+    "codemirror": "^6.0.2",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2",
+    "vscode-oniguruma": "^2.0.1",
+    "vscode-textmate": "^9.4.1",
+    "y-codemirror.next": "^0.3.6",
+    "y-websocket": "^3.1.0"
+  },
+  "bin": {
+    "beeduck": "cli/beeduck.ts"
+  }
+}

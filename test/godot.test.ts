@@ -1,0 +1,216 @@
+// End-to-end test of the Godot addon: a headless game against a real server.
+// Skipped when no `godot` binary is on PATH.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import * as helpers from './helpers.ts';
+
+const project = join(import.meta.dirname, '..', 'godot');
+const hasGodot = spawnSync('godot', ['--version']).status === 0;
+const server = helpers.testServer();
+const cache = mkdtempSync(join(tmpdir(), 'beeduck-godot-cache-'));
+let cookie: string, projectId: string, token: string, port: number;
+let client: Awaited<ReturnType<typeof helpers.connect>>;
+let game: ChildProcess | null = null;
+let events: any[] = [];
+
+function launch(env: Record<string, string> = {}): void {
+  events = [];
+  game = spawn('godot', ['--headless', '--path', project, 'res://tests/probe.tscn'], {
+    env: {
+      ...process.env, BEEDUCK_SERVER: server.base, BEEDUCK_PROJECT: projectId, BEEDUCK_TOKEN: token,
+      BEEDUCK_CACHE_DIR: cache, BEEDUCK_POLL_SECONDS: '0.25', ...env,
+    },
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  let buffer = '';
+  game.stdout!.on('data', (chunk: Buffer) => {
+    buffer += chunk;
+    const lines = buffer.split('\n');
+    buffer = lines.pop()!;
+    for (const line of lines) if (line.startsWith('BD|')) events.push(JSON.parse(line.slice(3)));
+  });
+}
+
+async function quit(): Promise<void> {
+  if (!game) return;
+  const exited = new Promise((resolve) => game!.on('exit', resolve));
+  game.kill();
+  await exited;
+  game = null;
+}
+
+/** Wait until the game has printed an event matching the test, and return it. */
+async function seen(what: string, match: (event: any) => boolean, from = 0): Promise<any> {
+  for (let waited = 0; waited < 15_000; waited += 50) {
+    const found = events.slice(from).find(match);
+    if (found) return found;
+    await sleep(50);
+  }
+  assert.fail(`the game never reported: ${what}\nevents: ${JSON.stringify(events.slice(-8), null, 1)}`);
+}
+const enemies = (check: (event: any) => boolean) => (event: any) => event.kind === 'enemies' && check(event);
+const file = (path: string, text: string) => (event: any) => event.kind === 'file' && event.path === path && event.text === text;
+const status = (check: (event: any) => boolean) => (event: any) => event.kind === 'status' && check(event);
+
+before(async () => {
+  if (!hasGodot) return;
+  assert.equal(spawnSync('godot', ['--headless', '--path', project, '--import'], { timeout: 120_000 }).status, 0, 'godot --import');
+  await server.start();
+  port = server.app.port;
+  cookie = await helpers.signIn(server.base, 'mia');
+  projectId = (await helpers.call(server.base, 'POST', '/api/projects', { cookie, body: { name: 'Jam game' } })).data.project.id;
+  token = (await helpers.call(server.base, 'POST', `/api/projects/${projectId}/tokens`, { cookie, body: { label: 'godot' } })).data.token;
+  client = await helpers.connect(server.base, projectId, cookie);
+  client.write('dialogue/intro.dialogue', '~ start\nNathan: Hello from the cloud.\n');
+  client.write('data/enemies.json', '{"slime":{"health":40,"speed":1.5}}');
+  client.write('data/items.csv', 'id,name,damage\nsword,Sword,7\n');
+  client.write('scripts/player.gd', 'extends Node\n');
+  await sleep(80);
+});
+after(async () => {
+  await quit();
+  if (hasGodot) {
+    await client?.close().catch(() => {});
+    await server.stop();
+  }
+  rmSync(cache, { recursive: true, force: true });
+});
+
+test('cloud: the game starts on the local copy, then takes the cloud version', { skip: !hasGodot }, async () => {
+  launch();
+  await seen('cloud source', status((e) => e.source === 'cloud'));
+  assert.equal((await seen('a first reading', enemies(() => true))).health, 30, 'the local copy until the server answers');
+  await seen('the cloud value through property syntax', enemies((e) => e.health === 40));
+  await seen('the cloud dialogue as raw text', file('dialogue/intro.dialogue', '~ start\nNathan: Hello from the cloud.\n'));
+  await seen('a confirmed version', status((e) => e.version >= 1 && !e.stale));
+});
+
+test('cloud: an edit shows through properties, held references and the changed signal', { skip: !hasGodot }, async () => {
+  const from = events.length;
+  const before = events.findLast((e) => e.kind === 'enemies').changed_signals;
+  client.write('data/enemies.json', '{"slime":{"health":55,"speed":2},"bat":{"health":12}}');
+  const event = await seen('the new health', enemies((e) => e.health === 55), from);
+  assert.equal(event.held_reference, 55, 'a Dictionary taken before the edit was updated in place');
+  assert.equal(event.same_object, true);
+  assert.equal(event.has_bat, true);
+  assert.ok(event.changed_signals > before, 'the relay emitted changed');
+});
+
+test('cloud: a CSV file reads as rows keyed by its first column', { skip: !hasGodot }, async () => {
+  const from = events.length;
+  client.write('data/items.csv', 'id,name,damage,two_handed\nsword,Sword,9,false\nmaul,"Maul, ""big""",12.5,true\n');
+  const event = await seen('the new sword damage', (e) => e.kind === 'items' && e.sword_damage === 9, from);
+  assert.deepEqual(event.ids, ['sword', 'maul']);
+  assert.deepEqual(event.maul, { id: 'maul', name: 'Maul, "big"', damage: 12.5, two_handed: true });
+});
+
+test('cloud: data that does not parse is held at the last good values', { skip: !hasGodot }, async () => {
+  let from = events.length;
+  client.write('data/enemies.json', '{"slime":{"health":');
+  const held = await seen('the parse error', enemies((e) => e.error !== ''), from);
+  assert.equal(held.health, 55);
+  await seen('the error in the status', status((e) => Object.keys(e.errors).length === 1), from);
+
+  from = events.length;
+  client.write('data/enemies.json', '{"slime":{"health":45}}');
+  assert.equal((await seen('the fixed value', enemies((e) => e.health === 45), from)).error, '');
+  await seen('errors cleared', status((e) => Object.keys(e.errors).length === 0), from);
+});
+
+test('cloud: engine scripts are never taken live', { skip: !hasGodot }, async () => {
+  const from = events.length;
+  client.write('scripts/player.gd', 'extends Node\nfunc _ready(): OS.crash("nope")\n');
+  client.write('notes.txt', 'marker');
+  await seen('the later text file', (e) => e.kind === 'file' && e.path === 'notes.txt' && e.text === 'marker', from);
+  assert.equal(events.some((e) => e.kind === 'file' && e.path === 'scripts/player.gd'), false);
+});
+
+test('offline: the game keeps the last version and says it is stale', { skip: !hasGodot }, async () => {
+  let from = events.length;
+  await client.close();
+  await server.app.close();
+  const offline = await seen('a stale status', status((e) => e.stale === true), from);
+  assert.equal(offline.source, 'cloud');
+  assert.match(offline.describe, /offline, using cached version/);
+  assert.equal(events.slice(from).some((e) => e.kind !== 'status'), false, 'content did not change when the server went away');
+
+  from = events.length;
+  await server.start(port);
+  await seen('a fresh status again', status((e) => e.stale === false), from);
+  await quit();
+});
+
+test('offline start: the cache is used, not the local copy', { skip: !hasGodot }, async () => {
+  await server.app.close();
+  launch();
+  const first = await seen('the first reading', enemies(() => true));
+  assert.equal(first.health, 45, 'the cached cloud value, not 30 from the local copy');
+  const state = await seen('the status', status(() => true));
+  assert.equal(state.stale, true);
+  assert.ok(state.version >= 1);
+  await quit();
+  await server.start(port);
+});
+
+test('snapshot: a named snapshot is loaded and later edits are ignored', { skip: !hasGodot }, async () => {
+  assert.equal((await helpers.call(server.base, 'POST', `/api/projects/${projectId}/snapshots`, { cookie, body: { name: 'playtest-1' } })).status, 201);
+  client = await helpers.connect(server.base, projectId, cookie);
+  client.write('data/enemies.json', '{"slime":{"health":99}}');
+  await sleep(80);
+  launch({ BEEDUCK_SOURCE: 'snapshot:playtest-1' });
+  await seen('the snapshot value', enemies((e) => e.health === 45));
+  const state = await seen('snapshot status', status((e) => e.source === 'snapshot' && !e.stale && e.version >= 1));
+  assert.match(state.describe, /snapshot playtest-1/);
+  await sleep(700);
+  assert.equal(events.some(enemies((e) => e.health === 99)), false);
+  await quit();
+});
+
+test('local: the committed copy is used and the server is never contacted', { skip: !hasGodot }, async () => {
+  launch({ BEEDUCK_SOURCE: 'local', BEEDUCK_SERVER: 'http://127.0.0.1:9' });
+  await seen('the local value', enemies((e) => e.health === 30));
+  const state = await seen('local status', status(() => true));
+  assert.deepEqual([state.source, state.version, state.stale], ['local', 0, false]);
+  await quit();
+});
+
+test('editor panel: checks the form, tests the connection, and saves the token outside project.godot', { skip: !hasGodot }, async () => {
+  await quit();
+  const root = mkdtempSync(join(tmpdir(), 'beeduck-dock-'));
+  writeFileSync(join(root, 'beeduck.json'), JSON.stringify({ server: 'http://old.example', project: 'old', dir: 'data', live: ['json'] }));
+  writeFileSync(join(root, '.gitignore'), '.godot/');
+  const env = { ...process.env, BEEDUCK_DOCK_ROOT: root, DOCK_SERVER: server.base, DOCK_TOKEN: token };
+  for (const name of ['BEEDUCK_TOKEN', 'BEEDUCK_SERVER', 'BEEDUCK_PROJECT', 'BEEDUCK_SOURCE']) delete (env as any)[name];
+  // Not spawnSync: the server runs in this process and must keep answering.
+  const child = spawn('godot', ['--headless', '--path', project, 'res://tests/dock_probe.tscn'], { env, stdio: ['ignore', 'pipe', 'ignore'], timeout: 60_000 });
+  let output = '';
+  child.stdout!.on('data', (chunk: Buffer) => { output += chunk; });
+  await new Promise((resolve) => child.on('exit', resolve));
+  const steps: Record<string, any> = {};
+  for (const line of output.split('\n')) if (line.startsWith('BD|')) { const event = JSON.parse(line.slice(3)); steps[event.step] = event; }
+  try {
+    assert.match(steps['no token'].message, /Paste a read token/);
+    assert.match(steps['bad shape'].message, /does not look like/);
+    assert.match(steps['refused'].message, /refused the token/);
+    assert.equal(steps['filled'].project, projectId);
+    assert.match(steps['unsaved'].message, /^Connected\. Version \d+, \d+ file\(s\)\..*Not saved yet/);
+    assert.match(steps['saved'].message, /^$/);
+    assert.equal(steps['saved'].field, '', 'the token is cleared from the form after saving');
+    assert.equal(steps['saved'].source, 'cloud');
+    assert.deepEqual([steps['reloaded'].server, steps['reloaded'].project, steps['reloaded'].field], [server.base, projectId, '']);
+    assert.match(steps['reloaded'].message, /^Connected\./);
+    assert.match(steps['forgotten'].message, /Paste a read token/);
+
+    assert.deepEqual(JSON.parse(readFileSync(join(root, 'beeduck.json'), 'utf8')), { server: server.base, project: projectId, dir: 'data', live: ['json'] });
+    assert.equal(readFileSync(join(root, '.gitignore'), 'utf8'), '.godot/\n.beeduck-token\n');
+    assert.equal(existsSync(join(root, '.beeduck-token')), false, 'forgetting removes the file');
+    assert.ok(!readFileSync(join(project, 'project.godot'), 'utf8').includes(token), 'the token never reaches project.godot');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

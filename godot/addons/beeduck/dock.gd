@@ -1,0 +1,337 @@
+@tool
+extends VBoxContainer
+## The BeeDuck panel in the Godot editor: where content comes from, which
+## project, and the read token. It writes the same files the game and the
+## command-line tool read:
+##   beeduck.json     server and project (committed)
+##   .beeduck-token   the read token (never committed; added to .gitignore)
+## The saved token is never shown again; paste a new one to replace it.
+
+const CONFIG_FILE := "beeduck.json"
+const TOKEN_FILE := ".beeduck-token"
+const SOURCES := [
+	["Automatic (cloud when a token is saved)", ""],
+	["Local copy", "local"],
+	["Cloud, live", "cloud"],
+	["Snapshot", "snapshot"],
+]
+
+## Folder the files are written to. Tests point this somewhere else.
+var root: String = "res://"
+
+var server_edit := LineEdit.new()
+var project_edit := LineEdit.new()
+var token_edit := LineEdit.new()
+var source_option := OptionButton.new()
+var snapshot_edit := LineEdit.new()
+var status_label := Label.new()
+
+var _token_note := Label.new()
+var _snapshot_row: Control
+var _forget := Button.new()
+var _forget_armed: bool = false
+var _http := HTTPRequest.new()
+var _testing: bool = false
+
+
+func _init() -> void:
+	name = "BeeDuck"
+	add_theme_constant_override("separation", 6)
+
+	server_edit.placeholder_text = "https://beeduck.example"
+	_row("Server", server_edit)
+	project_edit.placeholder_text = "filled in from the token"
+	_row("Project ID", project_edit)
+
+	token_edit.secret = true
+	token_edit.text_changed.connect(_token_typed)
+	_row("Read token", token_edit)
+	_token_note.add_theme_font_size_override("font_size", 12)
+	_token_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_token_note.modulate.a = 0.7
+	add_child(_token_note)
+
+	for entry: Array in SOURCES:
+		source_option.add_item(entry[0])
+	source_option.item_selected.connect(func(_index: int) -> void: _show_snapshot_row())
+	_row("Content source", source_option)
+	snapshot_edit.placeholder_text = "snapshot name"
+	_snapshot_row = _row("Snapshot", snapshot_edit)
+
+	var buttons := HBoxContainer.new()
+	var save_button := Button.new()
+	save_button.text = "Save"
+	save_button.pressed.connect(save)
+	buttons.add_child(save_button)
+	var test_button := Button.new()
+	test_button.text = "Test connection"
+	test_button.pressed.connect(test_connection)
+	buttons.add_child(test_button)
+	_forget.text = "Forget token"
+	_forget.pressed.connect(_forget_pressed)
+	buttons.add_child(_forget)
+	add_child(buttons)
+
+	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	add_child(status_label)
+
+	_http.timeout = 8.0
+	add_child(_http)
+
+
+func _ready() -> void:
+	load_form()
+
+
+func _row(title: String, control: Control) -> Control:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 2)
+	var label := Label.new()
+	label.text = title
+	label.add_theme_font_size_override("font_size", 12)
+	box.add_child(label)
+	control.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.add_child(control)
+	add_child(box)
+	return box
+
+
+# ---- reading and writing ---------------------------------------------------
+
+func _path(file: String) -> String:
+	return root.path_join(file)
+
+
+func _config() -> Dictionary:
+	if FileAccess.file_exists(_path(CONFIG_FILE)):
+		var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(_path(CONFIG_FILE)))
+		if parsed is Dictionary:
+			return parsed
+	return {}
+
+
+func _saved_token() -> String:
+	if FileAccess.file_exists(_path(TOKEN_FILE)):
+		return FileAccess.get_file_as_string(_path(TOKEN_FILE)).strip_edges()
+	return ""
+
+
+## The project a token belongs to, or "" when it is not a BeeDuck read token.
+static func token_project(token: String) -> String:
+	var parts: PackedStringArray = token.split("_")
+	if parts.size() != 3 or parts[0] != "bd" or parts[1] == "" or parts[2] == "":
+		return ""
+	for part: String in [parts[1], parts[2]]:
+		for character: String in part:
+			if not ((character >= "0" and character <= "9") or (character >= "a" and character <= "z") or (character >= "A" and character <= "Z")):
+				return ""
+	return parts[1]
+
+
+## Fill the form from the files on disk.
+func load_form() -> void:
+	var config: Dictionary = _config()
+	server_edit.text = str(config.get("server", ""))
+	project_edit.text = str(config.get("project", ""))
+	token_edit.text = ""
+	var wanted: String = str(ProjectSettings.get_setting("beeduck/source", ""))
+	var index: int = 0
+	snapshot_edit.text = ""
+	if wanted.begins_with("snapshot:"):
+		index = 3
+		snapshot_edit.text = wanted.trim_prefix("snapshot:")
+	elif wanted == "local":
+		index = 1
+	elif wanted == "cloud":
+		index = 2
+	source_option.select(index)
+	_show_snapshot_row()
+	_show_token_state()
+	_say("")
+
+
+func _show_snapshot_row() -> void:
+	_snapshot_row.visible = source_option.selected == 3
+
+
+func _show_token_state() -> void:
+	var saved: bool = _saved_token() != ""
+	token_edit.placeholder_text = "saved; paste a new one to replace it" if saved else "paste a read token from the Access panel"
+	_forget.visible = saved
+	_forget.text = "Forget token"
+	_forget_armed = false
+	var note: String = "Kept in %s, which is listed in .gitignore. Not stored in project.godot." % TOKEN_FILE
+	if OS.get_environment("BEEDUCK_TOKEN") != "":
+		note = "BEEDUCK_TOKEN is set in the environment and is used instead of the saved token."
+	_token_note.text = note
+
+
+func _token_typed(text: String) -> void:
+	var project: String = token_project(text.strip_edges())
+	if project != "" and project_edit.text.strip_edges() == "":
+		project_edit.text = project
+
+
+func _say(message: String, problem: bool = false) -> void:
+	status_label.text = message
+	status_label.modulate = Color(1.0, 0.55, 0.45) if problem else Color.WHITE
+
+
+## Checks the form. Returns "" when it can be used, or what is wrong.
+func _problem(need_token: bool) -> String:
+	var server: String = server_edit.text.strip_edges()
+	var project: String = project_edit.text.strip_edges()
+	var typed: String = token_edit.text.strip_edges()
+	if server != "" and not (server.begins_with("http://") or server.begins_with("https://")):
+		return "The server address must start with https:// or http://."
+	if typed != "":
+		var owner_project: String = token_project(typed)
+		if owner_project == "":
+			return "That does not look like a BeeDuck read token (bd_…)."
+		if project != "" and project != owner_project:
+			return "That token belongs to project %s, not %s." % [owner_project, project]
+	if source_option.selected == 3 and snapshot_edit.text.strip_edges() == "":
+		return "Give the snapshot a name, or pick another content source."
+	if need_token:
+		if server == "":
+			return "Enter the server address."
+		if project == "":
+			return "Enter the project ID, or paste a token to fill it in."
+		if _token_to_use() == "":
+			return "Paste a read token first."
+	return ""
+
+
+func _token_to_use() -> String:
+	var typed: String = token_edit.text.strip_edges()
+	if typed != "":
+		return typed
+	if OS.get_environment("BEEDUCK_TOKEN") != "":
+		return OS.get_environment("BEEDUCK_TOKEN").strip_edges()
+	return _saved_token()
+
+
+func _source_value() -> String:
+	if source_option.selected == 3:
+		return "snapshot:" + snapshot_edit.text.strip_edges()
+	return SOURCES[source_option.selected][1]
+
+
+func _plain_http_warning() -> String:
+	var server: String = server_edit.text.strip_edges()
+	if server.begins_with("http://") and not (server.begins_with("http://127.0.0.1") or server.begins_with("http://localhost") or server.begins_with("http://[::1]")):
+		return " Warning: this address is not https, so the token is sent unencrypted."
+	return ""
+
+
+## Write the form to disk. Returns "" on success or what went wrong.
+func save() -> String:
+	var problem: String = _problem(false)
+	if problem == "":
+		problem = _write()
+	if problem != "":
+		_say(problem, true)
+		return problem
+	token_edit.text = ""
+	_show_token_state()
+	_say("Saved. The game uses these settings the next time it starts." + _plain_http_warning())
+	return ""
+
+
+func _write() -> String:
+	var config: Dictionary = _config()
+	config["server"] = server_edit.text.strip_edges().trim_suffix("/")
+	config["project"] = project_edit.text.strip_edges()
+	if not config.has("dir"):
+		config["dir"] = "content"
+	if not _write_file(CONFIG_FILE, JSON.stringify(config, "  ", false) + "\n"):
+		return "Could not write %s." % _path(CONFIG_FILE)
+
+	var typed: String = token_edit.text.strip_edges()
+	if typed != "":
+		# The ignore entry goes in first, so the token never sits unignored.
+		var ignore: String = FileAccess.get_file_as_string(_path(".gitignore")) if FileAccess.file_exists(_path(".gitignore")) else ""
+		if not Array(ignore.split("\n")).has(TOKEN_FILE):
+			if ignore != "" and not ignore.ends_with("\n"):
+				ignore += "\n"
+			if not _write_file(".gitignore", ignore + TOKEN_FILE + "\n"):
+				return "Could not add %s to .gitignore, so the token was not saved." % TOKEN_FILE
+		if not _write_file(TOKEN_FILE, typed + "\n"):
+			return "Could not write %s." % _path(TOKEN_FILE)
+		FileAccess.set_unix_permissions(_path(TOKEN_FILE), FileAccess.UNIX_READ_OWNER | FileAccess.UNIX_WRITE_OWNER)
+
+	ProjectSettings.set_setting("beeduck/source", _source_value())
+	if Engine.is_editor_hint() and ProjectSettings.save() != OK:
+		return "Could not save the content source to project.godot."
+	return ""
+
+
+func _write_file(file: String, text: String) -> bool:
+	var handle: FileAccess = FileAccess.open(_path(file), FileAccess.WRITE)
+	if handle == null:
+		return false
+	handle.store_string(text)
+	handle.close()
+	return true
+
+
+func _forget_pressed() -> void:
+	if not _forget_armed:
+		_forget_armed = true
+		_forget.text = "Click again to forget"
+		return
+	forget_token()
+
+
+## Delete the saved token from this machine. The token itself stays valid on
+## the server until it is revoked in the Access panel.
+func forget_token() -> void:
+	if FileAccess.file_exists(_path(TOKEN_FILE)):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(_path(TOKEN_FILE)))
+	_show_token_state()
+	_say("Token removed from this machine. Revoke it in the Access panel if it should stop working.")
+
+
+## Ask the server for the project's file list with the values in the form,
+## saved or not. Returns the message shown.
+func test_connection() -> String:
+	if _testing:
+		return ""
+	var problem: String = _problem(true)
+	if problem != "":
+		_say(problem, true)
+		return problem
+	var query: String = ""
+	if source_option.selected == 3:
+		query = "?snapshot=" + snapshot_edit.text.strip_edges().uri_encode()
+	var server: String = server_edit.text.strip_edges().trim_suffix("/")
+	var url: String = "%s/raw/%s/manifest%s" % [server, project_edit.text.strip_edges().uri_encode(), query]
+	_testing = true
+	_say("Connecting…")
+	var message: String = ""
+	var failed: bool = true
+	if _http.request(url, ["Authorization: Bearer " + _token_to_use()]) != OK:
+		message = "Could not start a request to %s." % server
+	else:
+		var result: Array = await _http.request_completed
+		var body: Variant = JSON.parse_string((result[3] as PackedByteArray).get_string_from_utf8())
+		if result[0] != HTTPRequest.RESULT_SUCCESS:
+			message = "Could not reach %s." % server
+		elif result[1] == 200 and body is Dictionary and body.get("files") is Array:
+			failed = false
+			message = "Connected. Version %d, %d file(s)." % [int(body.get("version", 0)), (body["files"] as Array).size()]
+			if source_option.selected == 3:
+				message = "Connected. Snapshot \"%s\" has %d file(s)." % [snapshot_edit.text.strip_edges(), (body["files"] as Array).size()]
+		elif result[1] == 401 or result[1] == 403:
+			message = "The server refused the token. It may be revoked or for another project."
+		elif body is Dictionary and body.has("error"):
+			message = "The server answered %d: %s" % [result[1], str(body["error"])]
+		else:
+			message = "The server answered %d. Check the address." % result[1]
+	_testing = false
+	if not failed:
+		message += _plain_http_warning()
+		if token_edit.text.strip_edges() != "":
+			message += " Not saved yet."
+	_say(message, failed)
+	return message

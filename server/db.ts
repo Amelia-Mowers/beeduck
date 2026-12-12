@@ -1,0 +1,128 @@
+// The embedded database: accounts, projects, the Yjs update log, and the
+// version history that raw URLs and exports are served from.
+import { DatabaseSync } from 'node:sqlite';
+
+export type Db = DatabaseSync;
+
+const SCHEMA = `
+PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY,
+  provider TEXT NOT NULL,
+  provider_id TEXT NOT NULL,
+  login TEXT NOT NULL UNIQUE,
+  created_at INTEGER NOT NULL,
+  UNIQUE (provider, provider_id)
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS projects (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  owner_id INTEGER NOT NULL REFERENCES users(id),
+  version INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS members (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  PRIMARY KEY (project_id, user_id)
+);
+
+-- Read tokens for machines (engine plugin, command-line tool). Only the hash is stored.
+CREATE TABLE IF NOT EXISTS tokens (
+  id INTEGER PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL UNIQUE,
+  label TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  last_used_at INTEGER
+);
+
+-- Yjs updates for the project's shared document, compacted now and then.
+CREATE TABLE IF NOT EXISTS doc_updates (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  data BLOB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS doc_updates_project ON doc_updates (project_id, seq);
+
+-- One row per project version, with the logins that edited since the previous one.
+CREATE TABLE IF NOT EXISTS versions (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL,
+  authors TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (project_id, version)
+);
+
+-- A row for each file that changed in a version. NULL content means deleted.
+CREATE TABLE IF NOT EXISTS file_versions (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL,
+  path TEXT NOT NULL,
+  content TEXT,
+  PRIMARY KEY (project_id, path, version)
+);
+
+CREATE TABLE IF NOT EXISTS snapshots (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (project_id, name)
+);
+`;
+
+export function openDb(path: string): Db {
+  const db = new DatabaseSync(path);
+  db.exec(SCHEMA);
+  return db;
+}
+
+export function transaction<T>(db: Db, fn: () => T): T {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = fn();
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+/** Every file as it stood at `version`: path -> content. */
+export function filesAt(db: Db, projectId: string, version: number): Map<string, string> {
+  const rows = db.prepare(`
+    SELECT path, content FROM file_versions fv
+    WHERE project_id = ? AND content IS NOT NULL AND version = (
+      SELECT MAX(version) FROM file_versions
+      WHERE project_id = fv.project_id AND path = fv.path AND version <= ?)
+    ORDER BY path`).all(projectId, version) as { path: string; content: string }[];
+  return new Map(rows.map((row) => [row.path, row.content]));
+}
+
+/** One file as it stood at `version`, or null if it did not exist then. */
+export function fileAt(db: Db, projectId: string, path: string, version: number): string | null {
+  const row = db.prepare(`
+    SELECT content FROM file_versions
+    WHERE project_id = ? AND path = ? AND version <= ?
+    ORDER BY version DESC LIMIT 1`).get(projectId, path, version) as { content: string | null } | undefined;
+  return row?.content ?? null;
+}
+
+/** Paths are stored and served as given, so keep them boring. */
+export function validPath(path: unknown): path is string {
+  if (typeof path !== 'string' || path.length === 0 || path.length > 200) return false;
+  if (/[\u0000-\u001f\\]/.test(path)) return false;
+  return path.split('/').every((part) => part !== '' && part !== '.' && part !== '..' && part.trim() === part);
+}

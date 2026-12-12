@@ -1,0 +1,16 @@
+{
+  "name": "Dialogue Manager (spike)",
+  "scopeName": "source.dialogue",
+  "patterns": [
+    { "name": "comment.line.number-sign.dialogue", "match": "^\\s*#.*$" },
+    { "match": "^(~)\\s*(\\w+)", "captures": { "1": { "name": "punctuation.definition.cue.dialogue" }, "2": { "name": "entity.name.section.dialogue" } } },
+    { "match": "^\\s*(if|elif|else|while|match|when|do|set|import|using)\\b", "captures": { "1": { "name": "keyword.control.dialogue" } } },
+    { "match": "^\\s*(-)\\s", "captures": { "1": { "name": "punctuation.definition.response.dialogue" } } },
+    { "match": "^\\s*([^:\\[\\]=\\-#~][^:\\[\\]=]*)(:)\\s", "captures": { "1": { "name": "entity.name.character.dialogue" }, "2": { "name": "punctuation.separator.dialogue" } } },
+    { "match": "(=>|=><)\\s*(END!?|\\w+)", "captures": { "1": { "name": "keyword.operator.jump.dialogue" }, "2": { "name": "entity.name.section.dialogue" } } },
+    { "name": "meta.interpolation.dialogue", "begin": "\\{\\{", "end": "\\}\\}", "beginCaptures": { "0": { "name": "punctuation.section.embedded.dialogue" } }, "endCaptures": { "0": { "name": "punctuation.section.embedded.dialogue" } }, "patterns": [ { "name": "variable.other.dialogue", "match": "\\w+" } ] },
+    { "match": "\\[(ID:)([^\\]]+)\\]", "captures": { "1": { "name": "keyword.other.id.dialogue" }, "2": { "name": "constant.other.id.dialogue" } } },
+    { "name": "entity.name.tag.dialogue", "match": "\\[/?[a-z_]+[^\\]]*\\]" },
+    { "name": "constant.numeric.dialogue", "match": "\\b\\d+(\\.\\d+)?\\b" }
+  ]
+}

@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>BeeDuck browser spike</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 2rem; max-width: 60rem; }
+  .cm-editor { border: 1px solid #ccc; margin-bottom: 1rem; }
+  pre { background: #f4f4f4; padding: .75rem; white-space: pre-wrap; }
+</style>
+<h1>BeeDuck browser spike</h1>
+<p>Top: Dialogue Manager text highlighted by a TextMate grammar. Bottom: GDScript parsed by Tree-sitter on each edit.</p>
+<div id="dialogue"></div>
+<div id="gdscript"></div>
+<pre id="report">loading…</pre>
+<script type="module" src="dist/page.js"></script>

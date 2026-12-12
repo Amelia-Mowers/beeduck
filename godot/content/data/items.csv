@@ -1,0 +1,3 @@
+id,name,damage,two_handed
+sword,Sword,7,false
+maul,"Maul, ""the big one""",12.5,true

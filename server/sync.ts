@@ -1,0 +1,216 @@
+// Live sync. Each project is one Yjs document holding a map of path -> text,
+// spoken over the standard y-websocket protocol (y-protocols sync + awareness).
+// The server adds persistence, authorship, and debounced version snapshots.
+import * as Y from 'yjs';
+import * as syncProtocol from 'y-protocols/sync';
+import * as awarenessProtocol from 'y-protocols/awareness';
+import * as encoding from 'lib0/encoding';
+import * as decoding from 'lib0/decoding';
+import type { WebSocket } from 'ws';
+import { type Db, filesAt, transaction, validPath } from './db.ts';
+
+const MESSAGE_SYNC = 0;
+const MESSAGE_AWARENESS = 1;
+const COMPACT_AFTER = 500;
+
+/** Total text a project may hold. Larger states are synced but not versioned. */
+export const MAX_PROJECT_BYTES = 5 * 1024 * 1024;
+
+type Conn = { login: string; clientIds: Set<number> };
+
+export class Room {
+  readonly doc = new Y.Doc();
+  readonly awareness = new awarenessProtocol.Awareness(this.doc);
+  readonly conns = new Map<WebSocket, Conn>();
+  private saved: Map<string, string>;
+  private authors = new Set<string>();
+  private timer: NodeJS.Timeout | null = null;
+  private pendingUpdates = 0;
+  private readonly db: Db;
+  private readonly projectId: string;
+  private readonly flushMs: number;
+
+  constructor(db: Db, projectId: string, flushMs: number) {
+    this.db = db;
+    this.projectId = projectId;
+    this.flushMs = flushMs;
+    this.awareness.setLocalState(null);
+
+    const rows = db.prepare('SELECT data FROM doc_updates WHERE project_id = ? ORDER BY seq').all(projectId) as { data: Uint8Array }[];
+    for (const row of rows) Y.applyUpdate(this.doc, row.data);
+    this.pendingUpdates = rows.length;
+    if (rows.length > 1) this.compact();
+
+    const { version } = db.prepare('SELECT version FROM projects WHERE id = ?').get(projectId) as { version: number };
+    this.saved = filesAt(db, projectId, version);
+
+    this.doc.on('update', (update: Uint8Array, origin: unknown) => {
+      db.prepare('INSERT INTO doc_updates (project_id, data) VALUES (?, ?)').run(projectId, update);
+      if (++this.pendingUpdates > COMPACT_AFTER) this.compact();
+      const from = this.conns.get(origin as WebSocket);
+      if (from) this.authors.add(from.login);
+      const encoder = encoding.createEncoder();
+      encoding.writeVarUint(encoder, MESSAGE_SYNC);
+      syncProtocol.writeUpdate(encoder, update);
+      this.broadcast(encoding.toUint8Array(encoder), origin);
+      this.scheduleFlush();
+    });
+
+    this.awareness.on('update', ({ added, updated, removed }: { added: number[]; updated: number[]; removed: number[] }, origin: unknown) => {
+      const conn = this.conns.get(origin as WebSocket);
+      if (conn) {
+        for (const id of added) conn.clientIds.add(id);
+        for (const id of removed) conn.clientIds.delete(id);
+      }
+      const encoder = encoding.createEncoder();
+      encoding.writeVarUint(encoder, MESSAGE_AWARENESS);
+      encoding.writeVarUint8Array(encoder, awarenessProtocol.encodeAwarenessUpdate(this.awareness, [...added, ...updated, ...removed]));
+      this.broadcast(encoding.toUint8Array(encoder), null);
+    });
+  }
+
+  private broadcast(message: Uint8Array, except: unknown): void {
+    for (const ws of this.conns.keys()) {
+      if (ws !== except && ws.readyState === ws.OPEN) ws.send(message);
+    }
+  }
+
+  private compact(): void {
+    const state = Y.encodeStateAsUpdate(this.doc);
+    transaction(this.db, () => {
+      this.db.prepare('DELETE FROM doc_updates WHERE project_id = ?').run(this.projectId);
+      this.db.prepare('INSERT INTO doc_updates (project_id, data) VALUES (?, ?)').run(this.projectId, state);
+    });
+    this.pendingUpdates = 1;
+  }
+
+  private scheduleFlush(): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.flush(), this.flushMs);
+  }
+
+  /** The files as they stand in the live document. */
+  currentFiles(): Map<string, string> {
+    const files = new Map<string, string>();
+    for (const [path, value] of this.doc.getMap('files')) {
+      if (validPath(path) && value instanceof Y.Text) files.set(path, value.toString());
+    }
+    return files;
+  }
+
+  /** Record a new project version if any file differs from the last one. Returns the current version. */
+  flush(): number {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    const current = this.currentFiles();
+    const changed: [string, string | null][] = [];
+    let bytes = 0;
+    for (const [path, content] of current) {
+      bytes += Buffer.byteLength(content);
+      if (this.saved.get(path) !== content) changed.push([path, content]);
+    }
+    for (const path of this.saved.keys()) {
+      if (!current.has(path)) changed.push([path, null]);
+    }
+    const project = this.db.prepare('SELECT version FROM projects WHERE id = ?').get(this.projectId) as { version: number };
+    if (changed.length === 0 || bytes > MAX_PROJECT_BYTES) return project.version;
+
+    const version = project.version + 1;
+    transaction(this.db, () => {
+      this.db.prepare('UPDATE projects SET version = ? WHERE id = ?').run(version, this.projectId);
+      this.db.prepare('INSERT INTO versions (project_id, version, authors, created_at) VALUES (?, ?, ?, ?)')
+        .run(this.projectId, version, JSON.stringify([...this.authors].sort()), Date.now());
+      const insert = this.db.prepare('INSERT INTO file_versions (project_id, version, path, content) VALUES (?, ?, ?, ?)');
+      for (const [path, content] of changed) insert.run(this.projectId, version, path, content);
+    });
+    this.saved = current;
+    this.authors.clear();
+    return version;
+  }
+
+  connect(ws: WebSocket, login: string): void {
+    this.conns.set(ws, { login, clientIds: new Set() });
+    ws.binaryType = 'arraybuffer';
+
+    ws.on('message', (data: ArrayBuffer) => {
+      try {
+        const decoder = decoding.createDecoder(new Uint8Array(data));
+        const encoder = encoding.createEncoder();
+        const type = decoding.readVarUint(decoder);
+        if (type === MESSAGE_SYNC) {
+          encoding.writeVarUint(encoder, MESSAGE_SYNC);
+          syncProtocol.readSyncMessage(decoder, encoder, this.doc, ws);
+          if (encoding.length(encoder) > 1) ws.send(encoding.toUint8Array(encoder));
+        } else if (type === MESSAGE_AWARENESS) {
+          awarenessProtocol.applyAwarenessUpdate(this.awareness, decoding.readVarUint8Array(decoder), ws);
+        }
+      } catch {
+        ws.close(1003, 'bad message');
+      }
+    });
+
+    const hello = encoding.createEncoder();
+    encoding.writeVarUint(hello, MESSAGE_SYNC);
+    syncProtocol.writeSyncStep1(hello, this.doc);
+    ws.send(encoding.toUint8Array(hello));
+    const states = this.awareness.getStates();
+    if (states.size > 0) {
+      const encoder = encoding.createEncoder();
+      encoding.writeVarUint(encoder, MESSAGE_AWARENESS);
+      encoding.writeVarUint8Array(encoder, awarenessProtocol.encodeAwarenessUpdate(this.awareness, [...states.keys()]));
+      ws.send(encoding.toUint8Array(encoder));
+    }
+  }
+
+  disconnect(ws: WebSocket): void {
+    const conn = this.conns.get(ws);
+    if (!conn) return;
+    awarenessProtocol.removeAwarenessStates(this.awareness, [...conn.clientIds], null);
+    this.conns.delete(ws);
+  }
+
+  close(): void {
+    this.flush();
+    this.compact();
+    for (const ws of this.conns.keys()) ws.close(1001, 'server closing');
+    this.awareness.destroy();
+    this.doc.destroy();
+  }
+}
+
+export class Rooms {
+  private readonly rooms = new Map<string, Room>();
+  private readonly db: Db;
+  private readonly flushMs: number;
+
+  constructor(db: Db, flushMs: number) {
+    this.db = db;
+    this.flushMs = flushMs;
+  }
+
+  open(projectId: string): Room {
+    let room = this.rooms.get(projectId);
+    if (!room) this.rooms.set(projectId, room = new Room(this.db, projectId, this.flushMs));
+    return room;
+  }
+
+  get(projectId: string): Room | undefined {
+    return this.rooms.get(projectId);
+  }
+
+  /** Drop a connection, and the room with it once nobody is left. */
+  leave(projectId: string, ws: WebSocket): void {
+    const room = this.rooms.get(projectId);
+    if (!room) return;
+    room.disconnect(ws);
+    if (room.conns.size === 0) {
+      room.close();
+      this.rooms.delete(projectId);
+    }
+  }
+
+  closeAll(): void {
+    for (const room of this.rooms.values()) room.close();
+    this.rooms.clear();
+  }
+}

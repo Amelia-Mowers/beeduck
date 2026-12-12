@@ -1,0 +1,51 @@
+extends Node
+## Used by test/godot.test.ts: prints one JSON line per event so the test can
+## follow what the game sees.
+
+var enemies: BeeDuckData = BeeDuck.open("data/enemies.json")
+var items: BeeDuckData = BeeDuck.open("data/items.csv")
+## Taken once and never re-read: must keep showing current values.
+var slime: Dictionary = enemies.slime
+var enemies_changed: int = 0
+
+
+func _ready() -> void:
+	BeeDuck.file_changed.connect(_report)
+	BeeDuck.status_changed.connect(_status)
+	enemies.changed.connect(func() -> void: enemies_changed += 1)
+	_status()
+	for path: String in ["data/enemies.json", "data/items.csv", "dialogue/intro.dialogue"]:
+		_report(path)
+
+
+func _say(kind: String, data: Dictionary) -> void:
+	data["kind"] = kind
+	print("BD|", JSON.stringify(data))
+
+
+func _status() -> void:
+	_say("status", {
+		"source": BeeDuck.source, "version": BeeDuck.version, "stale": BeeDuck.stale,
+		"errors": BeeDuck.errors, "describe": BeeDuck.describe(),
+	})
+
+
+func _report(path: String) -> void:
+	if path == "data/enemies.json":
+		var typed: BeeDuckData = enemies
+		_say("enemies", {
+			"health": typed.slime.health,            # property syntax through the relay
+			"held_reference": slime.health,          # a Dictionary taken before the change
+			"same_object": BeeDuck.open(path) == enemies,
+			"has_bat": enemies.has("bat"),
+			"changed_signals": enemies_changed,
+			"error": BeeDuck.errors.get(path, ""),
+		})
+	elif path == "data/items.csv":
+		_say("items", {
+			"ids": items.data.keys(),
+			"sword_damage": items.sword.damage if items.has("sword") else null,
+			"maul": items.maul if items.has("maul") else null,
+		})
+	else:
+		_say("file", { "path": path, "exists": BeeDuck.has_file(path), "text": BeeDuck.get_text(path) if BeeDuck.has_file(path) else "" })

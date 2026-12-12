@@ -1,0 +1,16 @@
+; BeeDuck quick tests 1-3 (see ../README.md)
+config_version=5
+
+[application]
+
+config/name="BeeDuck spikes"
+run/main_scene="res://tests/main.tscn"
+config/features=PackedStringArray("4.6")
+
+[autoload]
+
+DialogueManager="*res://addons/dialogue_manager/dialogue_manager.gd"
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/dialogue_manager/plugin.cfg")

@@ -1,0 +1,168 @@
+// Small UI kit: element builder, icons, toasts, menus, inline forms.
+// Everything renders in the page itself; nothing uses browser-native dialogs.
+type Child = Node | string | null | undefined | false;
+type Props = Record<string, string | boolean | ((event: any) => void) | undefined>;
+
+export function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Props = {}, ...children: Child[]): HTMLElementTagNameMap[K] {
+  const el = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (value === undefined || value === false) continue;
+    if (typeof value === 'function') el.addEventListener(key.replace(/^on/, ''), value);
+    else if (key === 'class') el.className = String(value);
+    else el.setAttribute(key, value === true ? '' : value);
+  }
+  put(el, ...children);
+  return el;
+}
+
+/** Replace an element's children, skipping empty values. */
+export function put(el: Element, ...children: Child[]): void {
+  el.replaceChildren(...children.filter((child): child is Node | string => Boolean(child)));
+}
+
+const ICONS = {
+  menu: '<path d="M3 5h14M3 10h14M3 15h14"/>',
+  file: '<path d="M5 2.5h6.5L15 6v11.5H5z"/><path d="M11.5 2.5V6H15"/>',
+  chevron: '<path d="M7.5 5l5 5-5 5"/>',
+  plus: '<path d="M10 4v12M4 10h12"/>',
+  pencil: '<path d="M13.5 3.5l3 3L7 16l-4 1 1-4z"/>',
+  trash: '<path d="M4 6h12M8 6V4h4v2M6 6l.7 10.5h6.6L14 6"/>',
+  clock: '<circle cx="10" cy="10" r="7"/><path d="M10 6v4l2.5 2"/>',
+  tag: '<path d="M3 3h6l8 8-6 6-8-8z"/><circle cx="6.5" cy="6.5" r="1"/>',
+  people: '<circle cx="7.5" cy="7" r="3"/><path d="M2 17c0-3 2.5-5 5.5-5s5.5 2 5.5 5"/><path d="M13 4.5a3 3 0 010 5.5M15 12.5c1.8.6 3 2.2 3 4.5"/>',
+  close: '<path d="M5 5l10 10M15 5L5 15"/>',
+  download: '<path d="M10 3v10M6 9.5l4 4 4-4M4 17h12"/>',
+  copy: '<rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M13 7V4.5A1.5 1.5 0 0011.5 3h-7A1.5 1.5 0 003 4.5v7A1.5 1.5 0 004.5 13H7"/>',
+  check: '<path d="M4 10.5l4 4 8-9"/>',
+} as const;
+
+export function icon(name: keyof typeof ICONS): HTMLElement {
+  const span = h('span', { class: 'icon', 'aria-hidden': 'true' });
+  span.innerHTML = `<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
+  return span;
+}
+
+/** A button that shows only an icon; the label is its accessible name and tooltip. */
+export function iconButton(name: keyof typeof ICONS, label: string, onclick: (event: MouseEvent) => void, cls = ''): HTMLButtonElement {
+  return h('button', { class: `icon-button ${cls}`, type: 'button', title: label, 'aria-label': label, onclick }, icon(name));
+}
+
+// ---- toasts ---------------------------------------------------------------
+
+let toasts: HTMLElement | null = null;
+
+/** A short message at the bottom of the page, optionally with one action such as Undo. */
+export function toast(message: string, options: { action?: { label: string; run: () => void }; error?: boolean } = {}): void {
+  if (!toasts?.isConnected) document.body.append(toasts = h('div', { class: 'toasts', role: 'status', 'aria-live': 'polite' }));
+  const dismiss = (): void => el.remove();
+  const el = h('div', { class: `toast${options.error ? ' error' : ''}` },
+    h('span', {}, message),
+    options.action && h('button', { type: 'button', class: 'toast-action', onclick: () => { options.action!.run(); dismiss(); } }, options.action.label),
+    iconButton('close', 'Dismiss', dismiss));
+  toasts.append(el);
+  setTimeout(dismiss, options.action ? 10_000 : options.error ? 8_000 : 4_000);
+}
+
+export const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+// ---- menus ----------------------------------------------------------------
+
+/** A button that opens a small panel beneath it. Closes on Escape, outside click, or leaving focus. */
+export function menuButton(trigger: HTMLButtonElement, build: (close: () => void) => Child[]): HTMLElement {
+  const panel = h('div', { class: 'menu', hidden: true });
+  const wrap = h('span', { class: 'menu-wrap' }, trigger, panel);
+  const close = (): void => {
+    panel.hidden = true;
+    trigger.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('pointerdown', outside, true);
+    document.removeEventListener('keydown', escape, true);
+  };
+  const escape = (event: KeyboardEvent): void => {
+    if (event.key !== 'Escape') return;
+    close();
+    trigger.focus();
+  };
+  const outside = (event: Event): void => { if (!wrap.contains(event.target as Node)) close(); };
+  trigger.setAttribute('aria-haspopup', 'true');
+  trigger.setAttribute('aria-expanded', 'false');
+  trigger.addEventListener('click', () => {
+    if (!panel.hidden) return close();
+    put(panel, ...build(close));
+    panel.hidden = false;
+    trigger.setAttribute('aria-expanded', 'true');
+    document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('keydown', escape, true);
+  });
+  return wrap;
+}
+
+// ---- inline forms ---------------------------------------------------------
+
+let nextId = 0;
+
+/**
+ * One text field and a submit button, with the error shown underneath.
+ * `submit` throws to report a problem; on success the field clears.
+ */
+export function inlineForm(options: {
+  label: string; placeholder?: string; action: string; submit: (value: string) => Promise<void> | void; hint?: string;
+}): HTMLFormElement {
+  const id = `field-${++nextId}`;
+  const input = h('input', { id, placeholder: options.placeholder, autocomplete: 'off', spellcheck: 'false' });
+  const error = h('p', { class: 'field-error', role: 'alert', hidden: true });
+  const button = h('button', { class: 'primary', type: 'submit' }, options.action);
+  return h('form', { class: 'inline-form', onsubmit: async (event: Event) => {
+    event.preventDefault();
+    const value = input.value.trim();
+    if (!value) return input.focus();
+    button.disabled = true;
+    try {
+      await options.submit(value);
+      input.value = '';
+      error.hidden = true;
+    } catch (e) {
+      error.textContent = errorMessage(e);
+      error.hidden = false;
+      input.focus();
+    } finally {
+      button.disabled = false;
+    }
+  } },
+    h('label', { for: id }, options.label),
+    h('div', { class: 'field-row' }, input, button),
+    options.hint && h('p', { class: 'field-hint' }, options.hint),
+    error);
+}
+
+/** A destructive button that asks once more in place before acting. */
+export function confirmButton(label: string, confirmLabel: string, run: () => void | Promise<void>): HTMLElement {
+  const wrap = h('span', { class: 'confirm' });
+  const idle = (): void => put(wrap, h('button', { type: 'button', class: 'quiet danger', onclick: armed }, label));
+  const armed = (): void => {
+    const yes = h('button', { type: 'button', class: 'danger-fill', onclick: () => void run() }, confirmLabel);
+    put(wrap, yes, h('button', { type: 'button', class: 'quiet', onclick: idle }, 'Cancel'));
+    yes.focus();
+  };
+  idle();
+  return wrap;
+}
+
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** "3 minutes ago", "yesterday", or a date for anything older than a week. */
+export function timeAgo(timestamp: number): string {
+  const seconds = Math.round((Date.now() - timestamp) / 1000);
+  if (seconds < 45) return 'just now';
+  const format = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+  if (seconds < 3600) return format.format(-Math.round(seconds / 60), 'minute');
+  if (seconds < 86_400) return format.format(-Math.round(seconds / 3600), 'hour');
+  if (seconds < 7 * 86_400) return format.format(-Math.round(seconds / 86_400), 'day');
+  return new Date(timestamp).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+}
