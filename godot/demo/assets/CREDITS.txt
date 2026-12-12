@@ -1,4 +1,8 @@
-The art in this folder is by Kenney (www.kenney.nl), released under
-Creative Commons Zero (CC0): http://creativecommons.org/publicdomain/zero/1.0/
+tiny_dungeon.png
+  From "Tiny Dungeon" (1.0) by Kenney (www.kenney.nl): the packed tile sheet,
+  unchanged. Creative Commons Zero (CC0):
+  http://creativecommons.org/publicdomain/zero/1.0/
 
-  tiny_dungeon.png    from "Tiny Dungeon" (1.0), the packed tile sheet, unchanged
+nunito.ttf
+  Nunito, by The Nunito Project Authors (https://github.com/googlefonts/nunito),
+  unchanged. SIL Open Font License 1.1; see NUNITO-OFL.txt.

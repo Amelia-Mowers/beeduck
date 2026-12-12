@@ -14,6 +14,7 @@ extends Node2D
 
 const SHEET: Texture2D = preload("res://demo/assets/tiny_dungeon.png")
 const STATUS := preload("res://addons/beeduck/status_overlay.gd")
+const TYPEFACE: Font = preload("res://demo/assets/nunito.ttf")
 const TILE: int = 16
 const COLUMNS: int = 12
 const PIXELS_PER_HEALTH: float = 3.0
@@ -39,10 +40,13 @@ var line_id: String = ""
 var line_shown: float = 0.0
 var line_text: String = ""
 var line_held: float = 0.0
+var _bold := FontVariation.new()
 
 
 func _ready() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_bold.base_font = TYPEFACE
+	_bold.variation_opentype = { TextServerManager.get_primary_interface().name_to_tag("wght"): 700 }
 	_build_room()
 	knight = _build_fighter(KNIGHT_TILE, Vector2(390, 400), 11.0, Color(0.45, 0.78, 0.42))
 	boss = _build_fighter(BOSS_TILE, Vector2(890, 380), 15.0, Color(0.86, 0.3, 0.26))
@@ -234,6 +238,7 @@ func _tile(index: int) -> AtlasTexture:
 
 func _label(size: int, color: Color) -> Label:
 	var label := Label.new()
+	label.add_theme_font_override("font", _bold)
 	label.add_theme_font_size_override("font_size", size)
 	label.add_theme_color_override("font_color", color)
 	label.add_theme_color_override("font_outline_color", Color(0.1, 0.07, 0.06))
