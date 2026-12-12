@@ -203,8 +203,13 @@ the `beeduck/source` project setting.
 - `addons/beeduck/status_overlay.gd` is a corner label showing the source,
   version and any held files in debug builds.
 
-`godot/` is a demo project: open it, run it, and change a number in
-`data/enemies.json` in the web editor.
+`godot/` is a demo project: a small fight that never ends, with a knight and
+a boss who talk while they trade blows. Run it and change the boss's health in
+`data/enemies.json`, or a line in `dialogue/intro.json`, in the web editor. The
+dialogue is plain data: lines keyed by name, each saying who speaks and which
+line comes next, with a game rule that every "next" names a line that exists.
+The art is Kenney's Tiny Dungeon pack (CC0); see `godot/demo/assets/CREDITS.txt`.
+The logo is in `assets/`.
 
 ## Layout
 

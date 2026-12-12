@@ -1,0 +1,3 @@
+{
+  "knight": { "name": "Sir Quill", "health": 80, "weapon": "sword", "attack_seconds": 1.1 }
+}

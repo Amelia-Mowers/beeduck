@@ -1,0 +1,4 @@
+The art in this folder is by Kenney (www.kenney.nl), released under
+Creative Commons Zero (CC0): http://creativecommons.org/publicdomain/zero/1.0/
+
+  tiny_dungeon.png    from "Tiny Dungeon" (1.0), the packed tile sheet, unchanged

@@ -1,0 +1,8 @@
+{
+  "start": "greet",
+  "lines": {
+    "greet": { "speaker": "Sir Quill", "text": "So you are the Warlord. I expected someone taller.", "next": "taunt" },
+    "taunt": { "speaker": "The Warlord", "text": "And I expected a knight, not a snack.", "next": "resolve" },
+    "resolve": { "speaker": "Sir Quill", "text": "Then let us see who is still standing at supper.", "next": "greet" }
+  }
+}
