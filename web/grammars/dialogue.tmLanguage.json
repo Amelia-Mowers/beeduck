@@ -1,5 +1,5 @@
 {
-  "name": "Dialogue Manager (spike)",
+  "name": "Dialogue (rough highlighting)",
   "scopeName": "source.dialogue",
   "patterns": [
     { "name": "comment.line.number-sign.dialogue", "match": "^\\s*#.*$" },
