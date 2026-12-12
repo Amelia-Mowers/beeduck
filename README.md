@@ -40,6 +40,9 @@ file, default `beeduck.db`), `BEEDUCK_DEV_LOGIN=1`, `BEEDUCK_SECURE_COOKIES=1`
   See [File types and grammars](#file-types-and-grammars).
 - Highlighting and syntax error marks come from Tree-sitter, for every language
   the same way. JSON and CSV files also get the strict check a game applies.
+- CSV files open as a table, with a switch to the plain text. The table types
+  into the same shared text, changing only the characters of the cell that was
+  edited, so two people in different cells never collide.
 - The game reports back. A running game checks each version of the data files
   it takes and tells the server how it went; the editor shows "Game: passed" or
   the engine's own error on the line it named. The server works out the last
@@ -232,5 +235,5 @@ GitHub Action that reports from CI, the
 trust prompt for live engine scripts, custom grammars and a dialogue format (a separate project; until then
 nothing here is specific to dialogue),
 uploading a grammar from the editor (grammars are added at build time for
-now), running the parser off the main thread, the CSV grid view, and a
-self-hosting package.
+now), running the parser off the main thread, other people's cursors in the
+CSV table (they show in the text view), and a self-hosting package.

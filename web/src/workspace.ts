@@ -9,6 +9,7 @@ import { keymap } from '@codemirror/view';
 import { forceLinting, linter, lintGutter, type Diagnostic } from '@codemirror/lint';
 import { cleanType, cleanTypes, DEFAULT_TYPES, typeFor, validPattern, type FileType, type Settings } from '../../shared/filetypes.ts';
 import { dataProblems } from './checks.ts';
+import { mountGrid, type Grid } from './grid.ts';
 import { loadGrammar, syntax, syntaxErrorsIn, type Reader } from './syntax.ts';
 import { accountMenu, api, colorFor, fileHash, PATH_RULES, validPath, type User } from './shared.ts';
 import { confirmButton, copyText, errorMessage, h, icon, iconButton, inlineForm, put, timeAgo, toast } from './ui.ts';
@@ -119,6 +120,9 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   let wantedPath = initialPath;
   let openPath: string | null = null;
   let view: EditorView | null = null;
+  /** The table view of a CSV file, when that is what is showing instead of `view`. */
+  let grid: Grid | null = null;
+  let csvAsText = false;
   let previewing: HistoryEntry | null = null;
   let tab: Tab | null = null;
   let edit: Edit | null = null;
@@ -164,7 +168,12 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     else fileTypes.set(openPath, typePick.value);
   } });
   const gamePill = h('span', { class: 'pill', hidden: true });
-  const filebar = h('div', { class: 'filebar', hidden: true }, crumb, h('span', { class: 'spacer' }), gamePill, saved, typePick);
+  const viewPick = h('div', { class: 'seg', role: 'group', 'aria-label': 'View', hidden: true },
+    ...(['Table', 'Text'] as const).map((name) => h('button', { type: 'button', 'data-view': name, onclick: () => {
+      csvAsText = name === 'Text';
+      if (openPath) void open(openPath);
+    } }, name)));
+  const filebar = h('div', { class: 'filebar', hidden: true }, crumb, h('span', { class: 'spacer' }), gamePill, saved, viewPick, typePick);
   const banner = h('div', { class: 'notice', hidden: true });
   const stage = h('div', { class: 'stage' });
   const panel = h('aside', { class: 'panel', hidden: true });
@@ -212,6 +221,8 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     opening++;
     view?.destroy();
     view = null;
+    grid?.destroy();
+    grid = null;
     openPath = null;
     previewing = null;
     filebar.hidden = banner.hidden = true;
@@ -236,6 +247,8 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
 
   function mount(text: string, extensions: Extension[]): void {
     view?.destroy();
+    grid?.destroy();
+    grid = null;
     put(stage);
     view = new EditorView({ parent: stage, state: EditorState.create({ doc: text, extensions: [basicSetup, editorTheme, EditorView.lineWrapping, ...extensions] }) });
   }
@@ -261,7 +274,18 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     filebar.hidden = false;
     put(crumb, ...path.split('/').flatMap((part, i, all) => [h('span', { class: i === all.length - 1 ? 'leaf' : '' }, part), i < all.length - 1 && h('span', { class: 'sep' }, '/')]));
     showSaved();
-    mount(text.toString(), [keymap.of(yUndoManagerKeymap), language.of(extensions), yCollab(text, provider.awareness, { undoManager: new Y.UndoManager(text) })]);
+    viewPick.hidden = type.format !== 'csv';
+    const asTable = type.format === 'csv' && !csvAsText;
+    for (const button of viewPick.querySelectorAll('button')) button.setAttribute('aria-pressed', String((button.dataset.view === 'Table') === asTable));
+    if (asTable) {
+      view?.destroy();
+      view = null;
+      grid?.destroy();
+      put(stage);
+      grid = mountGrid(stage, text);
+    } else {
+      mount(text.toString(), [keymap.of(yUndoManagerKeymap), language.of(extensions), yCollab(text, provider.awareness, { undoManager: new Y.UndoManager(text) })]);
+    }
     shell.classList.remove('files-open');
     renderTree();
     void checkReports();
@@ -289,6 +313,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     engineMarks = [];
     checkedText = null;
     gamePill.hidden = true;
+    viewPick.hidden = true;
     mount(content, [extensions, EditorState.readOnly.of(true), EditorView.editable.of(false)]);
     banner.hidden = false;
     put(banner,
@@ -313,13 +338,13 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
    */
   async function checkReports(): Promise<void> {
     const path = openPath;
-    if (!path || previewing || !view) return;
+    if (!path || previewing || !(view || grid)) return;
     let found: FileStatus;
     try {
       found = await api<FileStatus>('GET', `/projects/${projectId}/reports?path=${encodeURIComponent(path)}`);
     } catch { return; }
-    if (path !== openPath || previewing || !view) return;
-    const text = view.state.doc.toString();
+    if (path !== openPath || previewing || !(view || grid)) return;
+    const text = files.get(path)?.toString() ?? '';
     const report = found.report;
     let marks: Diagnostic[] = [];
     gamePill.hidden = !report;
@@ -330,7 +355,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       gamePill.textContent = report.ok ? 'Game: passed' : `Game: ${problems === 1 ? '1 problem' : `${problems || 'has'} problems`}`;
       gamePill.title = `${engine} checked version ${report.version} ${timeAgo(report.created_at)}.`
         + (report.ok ? '' : found.lastGood ? ` Games set to "last good" are using version ${found.lastGood}.` : ' No version of this file has passed yet.');
-      const doc = view.state.doc;
+      const doc = (view?.state ?? EditorState.create({ doc: text })).doc;
       marks = report.diagnostics.map((diagnostic): Diagnostic => {
         const line = doc.line(Math.min(diagnostic.range.start.line, doc.lines - 1) + 1);
         const from = Math.min(line.from + diagnostic.range.start.character, line.to);
@@ -343,17 +368,17 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     const changed = JSON.stringify(marks) !== JSON.stringify(engineMarks);
     engineMarks = marks;
     checkedText = text;
-    if (changed) relint(view);
+    if (changed && view) relint(view);
   }
 
   /** The text moved on from what was checked: the game's marks no longer describe it. */
   function dropStaleReport(): void {
-    if (checkedText === null || !view || view.state.doc.toString() === checkedText) return;
+    if (checkedText === null || !openPath || (files.get(openPath)?.toString() ?? '') === checkedText) return;
     checkedText = null;
     gamePill.hidden = true;
     if (engineMarks.length) {
       engineMarks = [];
-      relint(view);
+      if (view) relint(view);
     }
   }
 
