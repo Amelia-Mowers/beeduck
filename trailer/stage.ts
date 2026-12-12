@@ -10,6 +10,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import WebSocket from 'ws';
+import * as Y from 'yjs';
+import * as encoding from 'lib0/encoding';
+import * as awarenessProtocol from 'y-protocols/awareness';
 import { startApp } from '../server/app.ts';
 import * as helpers from '../test/helpers.ts';
 import { phoneHands } from './phone.ts';
@@ -25,7 +28,10 @@ const CONTENT = ['data/enemies.json', 'data/party.json', 'data/items.csv', 'dial
 
 export async function openStage(options: { out: string; editor: { x: number; y: number; width: number; height: number }; game: { x: number; y: number; width: number; height: number }; theme?: string;
   /** Film the editor as a phone: the window is drawn at twice the detail and answers to touch. */
-  phone?: boolean }) {
+  phone?: boolean;
+  /** How many screen dots one unit of the page takes: above 1 makes everything in the editor larger. */
+  scale?: number }) {
+  const scale = options.scale ?? (options.phone ? 2 : 1);
   const work = mkdtempSync(join(tmpdir(), 'beeduck-trailer-'));
   mkdirSync(options.out, { recursive: true });
   const children: ChildProcess[] = [];
@@ -44,9 +50,9 @@ export async function openStage(options: { out: string; editor: { x: number; y: 
 
   // ---- the game ----
   spawnSync('godot', ['--headless', '--path', join(root, 'godot'), '--import'], { timeout: 120_000 });
-  const startGame = (): ChildProcess => {
+  const startGame = (env: Record<string, string> = {}): ChildProcess => {
     const game = spawn('godot', ['--path', join(root, 'godot'), '--rendering-driver', 'opengl3', '--position', `${options.game.x},${options.game.y}`, '--resolution', `${options.game.width}x${options.game.height}`], {
-      env: { ...screenOnly, BEEDUCK_SERVER: base, BEEDUCK_PROJECT: projectId, BEEDUCK_TOKEN: token, BEEDUCK_SOURCE: 'cloud', BEEDUCK_CACHE_DIR: join(work, 'cache'), BEEDUCK_POLL_SECONDS: '0.2' },
+      env: { ...screenOnly, BEEDUCK_SERVER: base, BEEDUCK_PROJECT: projectId, BEEDUCK_TOKEN: token, BEEDUCK_SOURCE: 'cloud', BEEDUCK_CACHE_DIR: join(work, 'cache'), BEEDUCK_POLL_SECONDS: '0.2', ...env },
       stdio: 'ignore',
     });
     children.push(game);
@@ -56,10 +62,10 @@ export async function openStage(options: { out: string; editor: { x: number; y: 
   // ---- the editor ----
   const debugPort = 9300 + Math.floor(Math.random() * 500);
   const chrome = spawn('chromium', [
-    '--no-sandbox', '--test-type', '--disable-gpu', '--ozone-platform=x11', '--no-first-run', '--no-default-browser-check', '--disable-infobars', '--hide-scrollbars', `--force-device-scale-factor=${options.phone ? 2 : 1}`,
+    '--no-sandbox', '--test-type', '--disable-gpu', '--ozone-platform=x11', '--no-first-run', '--no-default-browser-check', '--disable-infobars', '--hide-scrollbars', `--force-device-scale-factor=${scale}`,
     `--remote-debugging-port=${debugPort}`, `--user-data-dir=${join(work, 'chrome')}`,
     `--window-position=${options.editor.x},${options.editor.y}`, // Window sizes are given in the page's own units, which on the phone are half a screen dot.
-    `--window-size=${options.editor.width / (options.phone ? 2 : 1)},${options.editor.height / (options.phone ? 2 : 1)}`, `--app=${base}/blank`,
+    `--window-size=${Math.round(options.editor.width / scale)},${Math.round(options.editor.height / scale)}`, `--app=${base}/blank`,
   ], { stdio: 'ignore', env: screenOnly });
   children.push(chrome);
   let target: any;
@@ -90,6 +96,9 @@ export async function openStage(options: { out: string; editor: { x: number; y: 
     await send('Emulation.setDeviceMetricsOverride', { width: 0, height: 0, deviceScaleFactor: 0, mobile: true });
     await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
   }
+  // The window may still be on its opening page: go to the server and wait until it has answered.
+  await send('Page.navigate', { url: `${base}/blank` });
+  for (let i = 0; i < 40 && !(await js(`location.origin === ${JSON.stringify(base)} && document.readyState !== 'loading'`).catch(() => false)); i++) await sleep(150);
   await js(`fetch('/api/dev-login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({login:'mia'})}).then(()=>{ ${options.theme ? `localStorage.setItem('beeduck-theme', ${JSON.stringify(options.theme)});` : ''} })`);
 
   /** Open a file of the project in the editor. */
@@ -146,7 +155,65 @@ export async function openStage(options: { out: string; editor: { x: number; y: 
     writeFileSync(join(options.out, 'page-errors.json'), JSON.stringify(errors, null, 1));
   };
 
+  /** Press a key that is not a letter, such as Enter. */
+  const press = async (key: string, code: number): Promise<void> => {
+    for (const kind of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type: kind, key, code: key, windowsVirtualKeyCode: code, text: key === 'Enter' && kind === 'keyDown' ? '\r' : undefined });
+    await sleep(200);
+  };
+  /** Click the first visible element matching `selector` whose text or label includes `text`. */
+  const click = async (selector: string, text = ''): Promise<void> => {
+    const found = await js(`(()=>{ const e=[...document.querySelectorAll(${JSON.stringify(selector)})].find((e)=>e.getClientRects().length && (e.textContent.includes(${JSON.stringify(text)}) || (e.getAttribute('aria-label')??'').includes(${JSON.stringify(text)}))); if(!e) return false; e.click(); if (e.matches('input')) { e.focus(); e.select(); } return true; })()`);
+    if (!found) throw new Error(`nothing to click: ${selector} "${text}"`);
+    await sleep(400);
+  };
+
+  /**
+   * Someone else on the team, working from their own machine: their name and
+   * caret show in the editor being filmed, and what they type arrives live.
+   */
+  const peer = async (login: string) => {
+    const theirCookie = await helpers.signIn(base, login);
+    await helpers.call(base, 'POST', `/api/projects/${projectId}/members`, { cookie, body: { login } });
+    const link = await helpers.connect(base, projectId, theirCookie);
+    const awareness = new awarenessProtocol.Awareness(link.doc);
+    let hash = 0;
+    for (const char of login) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+    const color = `hsl(${hash % 360} 60% 40%)`;
+    awareness.on('update', ({ added, updated, removed }: { added: number[]; updated: number[]; removed: number[] }) => {
+      const encoder = encoding.createEncoder();
+      encoding.writeVarUint(encoder, 1);
+      encoding.writeVarUint8Array(encoder, awarenessProtocol.encodeAwarenessUpdate(awareness, [...added, ...updated, ...removed]));
+      if (link.ws.readyState === 1) link.ws.send(encoding.toUint8Array(encoder));
+    });
+    awareness.setLocalStateField('user', { name: login, color, colorLight: color.replace('40%)', '40% / .25)') });
+    const caret = (text: Y.Text, at: number): void => {
+      const place = Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(text, at));
+      awareness.setLocalStateField('cursor', { anchor: place, head: place });
+    };
+    /** Put their caret after the first place `after` appears in a file. */
+    const goTo = (path: string, after: string): void => {
+      const text = link.files.get(path)!;
+      caret(text, text.toString().indexOf(after) + after.length);
+    };
+    /** Delete `remove` characters before the place after `after`, then type `insert` at a person's pace. */
+    const retype = async (path: string, after: string, remove: number, insert: string, pace = 200): Promise<void> => {
+      const text = link.files.get(path)!;
+      const start = text.toString().indexOf(after) + after.length;
+      if (start < after.length) throw new Error(`"${after}" is not in ${path}`);
+      // The place is held relative to the text around it, because other people are typing in the same file.
+      const place = Y.createRelativePositionFromTypeIndex(text, start - remove, -1);
+      const here = (): number => Y.createAbsolutePositionFromRelativePosition(place, link.doc)!.index;
+      caret(text, here() + remove);
+      await sleep(500);
+      for (let left = remove; left > 0; left--) { text.delete(here() + left - 1, 1); caret(text, here() + left - 1); await sleep(90); }
+      let typed = 0;
+      for (const letter of insert) { text.insert(here() + typed, letter); typed++; caret(text, here() + typed); await sleep(pace * (0.6 + Math.random() * 0.8)); }
+    };
+    const leave = async (): Promise<void> => { awareness.setLocalState(null); await sleep(100); await link.close().catch(() => {}); };
+    return { goTo, retype, leave };
+  };
+
   const phone = phoneHands({ send, js });
 
-  return { phone, base, projectId, token, cookie, seed, startGame, show, caretAfter, type, erase, js, send, startRecording, stopRecording, close, errors };
+  return { phone, peer, press, click, base, projectId, token, cookie, seed, startGame, show, caretAfter, type, erase, js, send, startRecording, stopRecording, close, errors };
 }
