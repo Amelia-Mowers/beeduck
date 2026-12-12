@@ -12,6 +12,11 @@
   <circle cx="111" cy="10" r="5" fill="#f2b632"/>
   <!-- tail -->
   <path d="M20 76 L6 54 L32 64 Z" fill="#f2b632"/>
+  <!-- wings: two teardrops rising from the back, tucked behind the body -->
+  <g fill="#ffffff" fill-opacity=".9" stroke="#2b2118" stroke-width="3" stroke-linejoin="round">
+    <path d="M52 62 C36 62 14 52 11 36 C9 23 25 20 36 30 C45 38 50 50 52 62 Z"/>
+    <path d="M55 62 C45 52 37 35 42 23 C46 13 58 17 60 30 C61 42 58 53 55 62 Z"/>
+  </g>
   <!-- body with bee stripes -->
   <ellipse cx="56" cy="84" rx="42" ry="28" fill="#f2b632"/>
   <g clip-path="url(#body)" fill="#2b2118">
@@ -23,9 +28,4 @@
   <!-- beak -->
   <path d="M105 42 C116 42 124 46 125 51 C119 57 111 58 104 55 Z" fill="#e8742a"/>
   <circle cx="93" cy="40" r="4" fill="#2b2118"/>
-  <!-- wings -->
-  <g fill="#ffffff" fill-opacity=".82" stroke="#2b2118" stroke-width="3">
-    <ellipse cx="40" cy="50" rx="19" ry="10" transform="rotate(-28 40 50)"/>
-    <ellipse cx="54" cy="46" rx="14" ry="7.5" transform="rotate(-52 54 46)"/>
-  </g>
 </svg>
