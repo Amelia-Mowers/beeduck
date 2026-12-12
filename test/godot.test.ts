@@ -157,6 +157,47 @@ test('cloud: a custom file type reads as properties once the project says it is 
   assert.equal(events.some((e) => e.kind === 'file' && e.path === 'scripts/player.gd'), false);
 });
 
+test('cloud: the game reports how each version went, and a last-good game skips the broken one', { skip: !hasGodot }, async () => {
+  const reported = async (want: (status: any) => boolean): Promise<any> => {
+    for (let waited = 0; waited < 10_000; waited += 100) {
+      const found = (await helpers.call(server.base, 'GET', `/api/projects/${projectId}/reports?path=data/enemies.json`, { cookie })).data;
+      if (want(found)) return found;
+      await sleep(100);
+    }
+    assert.fail('the server never had the expected report');
+  };
+  client.write('data/enemies.json', '{"slime":{"health":47}}');
+  const passed = await reported((s) => s.report?.ok === true && s.current === s.lastGood);
+  assert.match(passed.report.labels.engine, /^Godot 4/);
+
+  client.write('data/enemies.json', '{"slime":{"health":47},\n  "bat": {');
+  const failed = await reported((s) => s.report?.ok === false);
+  assert.equal(failed.lastGood, passed.current);
+  assert.equal(failed.report.diagnostics[0].source, 'godot');
+  assert.equal(failed.report.diagnostics[0].range.start.line, 1, 'the engine says which line');
+
+  client.write('data/enemies.json', '{"slime":{"health":45}}');
+  const fixed = await reported((s) => s.report?.ok === true && s.current === s.lastGood);
+
+  // A game that only takes checked content starts on the version that passed.
+  // The newest text is broken, as reported by another machine (a CI run, say).
+  await quit();
+  client.write('data/enemies.json', '{"slime":{"health":');
+  await sleep(100);
+  const version = (await helpers.call(server.base, 'GET', `/api/projects/${projectId}`, { cookie })).data.project.version;
+  await helpers.call(server.base, 'POST', `/raw/${projectId}/reports`, { headers: { authorization: `Bearer ${token}` }, body: { version, files: [{ path: 'data/enemies.json', ok: false }] } });
+  assert.equal((await reported((s) => s.report?.ok === false)).lastGood, fixed.current);
+  launch({ BEEDUCK_SOURCE: 'good' });
+  assert.equal((await seen('the last good health', enemies((e) => e.health === 45))).error, '');
+  assert.match((await seen('a status', status((e) => e.version > 0))).describe, /cloud, last good/);
+
+  await quit();
+  client.write('data/enemies.json', '{"slime":{"health":45}}');
+  await sleep(100);
+  launch();
+  await seen('the current value', enemies((e) => e.health === 45));
+});
+
 test('offline: the game keeps the last version and says it is stale', { skip: !hasGodot }, async () => {
   let from = events.length;
   await client.close();

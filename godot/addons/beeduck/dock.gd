@@ -14,6 +14,8 @@ const SOURCES := [
 	["Local copy", "local"],
 	["Cloud, live", "cloud"],
 	["Snapshot", "snapshot"],
+	["Cloud, each file at its last version that passed", "good"],
+	["Cloud, last project version that passed", "good-project"],
 ]
 
 ## Folder the files are written to. Tests point this somewhere else.
@@ -144,6 +146,10 @@ func load_form() -> void:
 		index = 1
 	elif wanted == "cloud":
 		index = 2
+	elif wanted == "good":
+		index = 4
+	elif wanted == "good-project":
+		index = 5
 	source_option.select(index)
 	_show_snapshot_row()
 	_show_token_state()

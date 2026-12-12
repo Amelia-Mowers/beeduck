@@ -11,7 +11,7 @@
     "build": "node web/build.mjs",
     "start": "node server/main.ts",
     "dev": "BEEDUCK_DEV_LOGIN=1 node server/main.ts",
-    "test": "node --test test/*.test.ts",
+    "test": "node --test --test-timeout=120000 test/*.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

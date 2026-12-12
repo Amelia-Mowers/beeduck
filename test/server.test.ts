@@ -170,6 +170,58 @@ test('patterns match names or whole paths', async () => {
   assert.equal(typeFor('x.unknown', { types: DEFAULT_TYPES, overrides: { 'x.unknown': 'csv' } }).format, 'csv');
 });
 
+test('compile reports mark a file and decide the last good version', async () => {
+  const auth = { authorization: `Bearer ${token}` };
+  const client = await connect(projectId, mia);
+  const versionNow = async (): Promise<number> => (await call('GET', `/api/projects/${projectId}`, { cookie: mia })).data.project.version;
+  const entry = async (query: string): Promise<any> => {
+    const manifest = (await call('GET', `/raw/${projectId}/manifest${query}`, { headers: auth })).data;
+    return { ...manifest.files.find((f: any) => f.path === 'data/stats.json'), manifestVersion: manifest.version };
+  };
+  const report = (version: number, ok: boolean, diagnostics: unknown[] = []) =>
+    call('POST', `/raw/${projectId}/reports`, { headers: auth, body: { version, labels: { engine: 'Godot 4.6', dirty: false, nonsense: 'dropped' }, files: [{ path: 'data/stats.json', ok, diagnostics }, { path: 'not/there.json', ok: false }] } });
+  const status = async (): Promise<any> => (await call('GET', `/api/projects/${projectId}/reports?path=data/stats.json`, { cookie: mia })).data;
+
+  client.write('data/stats.json', '{"a": 1}');
+  await sleep(80);
+  const good = await versionNow();
+  assert.deepEqual(await status(), { current: good, report: null, lastGood: null }, 'nothing reported yet');
+  assert.equal((await entry('?good=file')).version, good, 'a file nobody reported on is served as it is');
+
+  assert.equal((await call('POST', `/raw/${projectId}/reports`, { cookie: mia, body: { version: good, files: [] } })).status, 401, 'reports need a token');
+  assert.equal((await report(good + 50, true)).status, 400);
+  const posted = await report(good, true);
+  assert.deepEqual([posted.status, posted.data.recorded], [200, 1], 'a file that is not in the version is skipped');
+  let now = await status();
+  assert.deepEqual([now.report.ok, now.report.labels, now.lastGood], [true, { engine: 'Godot 4.6', dirty: false }, good]);
+
+  client.write('data/stats.json', '{"a": ');
+  await sleep(80);
+  const bad = await versionNow();
+  assert.equal((await status()).report, null, 'the new text has no report yet');
+  assert.equal((await entry('?good=file')).version, good, 'unreported text is not served while a passed version exists');
+  await report(bad, false, [{ range: { start: { line: 0, character: 6 }, end: { line: 0, character: 6 } }, severity: 1, message: 'Unexpected end of file', source: 'godot' }, { message: '' }]);
+  now = await status();
+  assert.deepEqual([now.current, now.report.ok, now.lastGood], [bad, false, good]);
+  assert.deepEqual(now.report.diagnostics, [{ range: { start: { line: 0, character: 6 }, end: { line: 0, character: 6 } }, severity: 1, message: 'Unexpected end of file', source: 'godot' }]);
+
+  const latest = await entry('');
+  const perFile = await entry('?good=file');
+  const whole = await entry('?good=project');
+  assert.deepEqual([latest.version, perFile.version, whole.manifestVersion], [bad, good, good]);
+  assert.equal(perFile.manifestVersion, bad, 'per file, the rest of the project stays current');
+  assert.notEqual(perFile.sha256, latest.sha256);
+  assert.deepEqual((await call('GET', `/raw/${projectId}/files/data/stats.json?version=${perFile.version}`, { headers: auth })).data, { a: 1 });
+  assert.equal((await call('GET', `/raw/${projectId}/manifest?good=maybe`, { headers: auth })).status, 400);
+
+  // The same reporter changing its mind replaces its report.
+  await report(bad, true);
+  assert.equal((await entry('?good=file')).version, bad);
+  client.files.delete('data/stats.json');
+  await sleep(80);
+  await client.close();
+});
+
 test('export is a zip of the current files', async () => {
   const res = await fetch(`${base}/api/projects/${projectId}/export.zip`, { headers: { cookie: mia } });
   assert.equal(res.status, 200);

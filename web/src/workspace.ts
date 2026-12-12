@@ -4,9 +4,9 @@ import * as Y from 'yjs';
 import { WebsocketProvider } from 'y-websocket';
 import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next';
 import { basicSetup, EditorView } from 'codemirror';
-import { Compartment, EditorState, type Extension } from '@codemirror/state';
+import { Compartment, EditorState, StateEffect, type Extension } from '@codemirror/state';
 import { keymap } from '@codemirror/view';
-import { linter, lintGutter, type Diagnostic } from '@codemirror/lint';
+import { forceLinting, linter, lintGutter, type Diagnostic } from '@codemirror/lint';
 import { cleanType, cleanTypes, DEFAULT_TYPES, typeFor, validPattern, type FileType, type Settings } from '../../shared/filetypes.ts';
 import { dataProblems } from './checks.ts';
 import { loadGrammar, syntax, syntaxErrorsIn, type Reader } from './syntax.ts';
@@ -26,6 +26,13 @@ type HistoryEntry = { version: number; authors: string[]; created_at: number; de
 type Token = { id: number; label: string; created_at: number; last_used_at: number | null };
 type Tab = 'history' | 'snapshots' | 'types' | 'access';
 type GrammarInfo = { id: string; name: string };
+/** What a game engine said about a file, from the server's compile reports. */
+type EngineDiagnostic = { range: { start: { line: number; character: number }; end: { line: number; character: number } }; severity: number; message: string };
+type FileStatus = {
+  current: number | null;
+  report: { version: number; ok: boolean; diagnostics: EngineDiagnostic[]; labels: Record<string, string | boolean>; created_at: number } | null;
+  lastGood: number | null;
+};
 type Folder = { path: string; folders: Map<string, Folder>; files: string[] };
 type Edit = { kind: 'new' } | { kind: 'rename'; path: string };
 
@@ -47,13 +54,19 @@ function grammars(): Promise<GrammarInfo[]> {
 }
 
 const failedGrammars = new Set<string>();
+/** The game's report on this file changed: run the checks again now. */
+const recheck = StateEffect.define<null>();
+function relint(view: EditorView): void {
+  view.dispatch({ effects: recheck.of(null) });
+  forceLinting(view);
+}
 
 /**
  * Everything the editor does for a file comes from its type: the grammar
  * highlights it and marks syntax errors, and a data format adds the strict
  * check a game would apply.
  */
-async function languageFor(type: FileType): Promise<Extension> {
+async function languageFor(type: FileType, engine: () => Diagnostic[] = () => []): Promise<Extension> {
   const extensions: Extension[] = [];
   if (type.grammar) {
     try {
@@ -64,19 +77,21 @@ async function languageFor(type: FileType): Promise<Extension> {
       failedGrammars.add(type.grammar);
     }
   }
-  if (type.grammar || type.format) {
+  {
     extensions.push(lintGutter(), linter((view): Diagnostic[] => {
       const length = view.state.doc.length;
-      // The strict check is exact about where data breaks, so it goes first.
+      // What the game engine itself said about this text comes first: it is the judge.
+      const reported = engine().filter((mark) => mark.to <= length);
+      // The strict check is exact about where data breaks, so it goes before the grammar's.
       const strict = dataProblems(type.format, view.state.doc.toString());
-      if (strict.length) return strict;
-      return syntaxErrorsIn(view).map((mark) => {
+      if (strict.length) return [...reported, ...strict];
+      return [...reported, ...syntaxErrorsIn(view).map((mark): Diagnostic => {
         // An error can swallow many lines; mark where it starts.
         const from = Math.min(mark.from, length);
         const to = Math.min(Math.max(mark.to, from + 1), view.state.doc.lineAt(from).to, length);
         return { from: Math.min(from, to), to, severity: 'error', message: mark.message };
-      });
-    }, { delay: 300 }));
+      })];
+    }, { delay: 300, needsRefresh: (update) => update.transactions.some((tr) => tr.effects.some((effect) => effect.is(recheck))) }));
   }
   return extensions;
 }
@@ -119,6 +134,9 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   let openType = '';
   let expandedType: string | null = null;
   let cachedSettings: Settings | null = null;
+  let engineMarks: Diagnostic[] = [];
+  let checkedText: string | null = null;
+  let reportTimer: ReturnType<typeof setInterval> | undefined;
 
   function settings(): Settings {
     if (cachedSettings) return cachedSettings;
@@ -145,7 +163,8 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     if (typePick.value === '') fileTypes.delete(openPath);
     else fileTypes.set(openPath, typePick.value);
   } });
-  const filebar = h('div', { class: 'filebar', hidden: true }, crumb, h('span', { class: 'spacer' }), saved, typePick);
+  const gamePill = h('span', { class: 'pill', hidden: true });
+  const filebar = h('div', { class: 'filebar', hidden: true }, crumb, h('span', { class: 'spacer' }), gamePill, saved, typePick);
   const banner = h('div', { class: 'notice', hidden: true });
   const stage = h('div', { class: 'stage' });
   const panel = h('aside', { class: 'panel', hidden: true });
@@ -173,6 +192,8 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   }
 
   doc.on('update', () => {
+    // Not now: this can fire in the middle of an editor update, which may not be re-entered.
+    setTimeout(dropStaleReport, 0);
     showSaved('Saving…');
     clearTimeout(saveTimer);
     saveTimer = setTimeout(async () => {
@@ -180,6 +201,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
         ({ project: { version } } = await api<ProjectInfo>('GET', `/projects/${projectId}`));
         showSaved();
         if (tab === 'history') void renderPanel();
+        void checkReports();
       } catch { showSaved('Not saved yet. Will retry on the next edit.'); }
     }, 2600);
   });
@@ -226,10 +248,13 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     }
     const turn = ++opening;
     const type = typeFor(path, settings());
-    const extensions = await languageFor(type);
+    const extensions = await languageFor(type, () => engineMarks);
     if (turn !== opening) return;
     openPath = path;
     openType = JSON.stringify(type);
+    engineMarks = [];
+    checkedText = null;
+    gamePill.hidden = true;
     renderTypePick();
     previewing = null;
     banner.hidden = true;
@@ -239,6 +264,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     mount(text.toString(), [keymap.of(yUndoManagerKeymap), language.of(extensions), yCollab(text, provider.awareness, { undoManager: new Y.UndoManager(text) })]);
     shell.classList.remove('files-open');
     renderTree();
+    void checkReports();
     if (tab === 'history') void renderPanel();
     if (matchMedia('(pointer: fine)').matches) view?.focus();
   }
@@ -260,6 +286,9 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     const extensions = await languageFor(typeFor(path, settings()));
     if (openPath !== path) return;
     previewing = entry;
+    engineMarks = [];
+    checkedText = null;
+    gamePill.hidden = true;
     mount(content, [extensions, EditorState.readOnly.of(true), EditorView.editable.of(false)]);
     banner.hidden = false;
     put(banner,
@@ -273,6 +302,59 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       } }, 'Restore this version'),
       h('button', { type: 'button', onclick: () => void open(path) }, 'Back to current'));
     void renderPanel();
+  }
+
+  // ---- what the game said -------------------------------------------------
+
+  /**
+   * Ask the server what a game engine reported about the open file. A report
+   * is about one saved version of the text, so its marks are shown only while
+   * the editor still holds exactly that text.
+   */
+  async function checkReports(): Promise<void> {
+    const path = openPath;
+    if (!path || previewing || !view) return;
+    let found: FileStatus;
+    try {
+      found = await api<FileStatus>('GET', `/projects/${projectId}/reports?path=${encodeURIComponent(path)}`);
+    } catch { return; }
+    if (path !== openPath || previewing || !view) return;
+    const text = view.state.doc.toString();
+    const report = found.report;
+    let marks: Diagnostic[] = [];
+    gamePill.hidden = !report;
+    if (report) {
+      const engine = typeof report.labels.engine === 'string' ? report.labels.engine : 'The game';
+      const problems = report.diagnostics.length;
+      gamePill.className = `pill ${report.ok ? 'ok' : 'bad'}`;
+      gamePill.textContent = report.ok ? 'Game: passed' : `Game: ${problems === 1 ? '1 problem' : `${problems || 'has'} problems`}`;
+      gamePill.title = `${engine} checked version ${report.version} ${timeAgo(report.created_at)}.`
+        + (report.ok ? '' : found.lastGood ? ` Games set to "last good" are using version ${found.lastGood}.` : ' No version of this file has passed yet.');
+      const doc = view.state.doc;
+      marks = report.diagnostics.map((diagnostic): Diagnostic => {
+        const line = doc.line(Math.min(diagnostic.range.start.line, doc.lines - 1) + 1);
+        const from = Math.min(line.from + diagnostic.range.start.character, line.to);
+        const endLine = doc.line(Math.min(Math.max(diagnostic.range.end.line, diagnostic.range.start.line), doc.lines - 1) + 1);
+        let to = Math.min(endLine.from + diagnostic.range.end.character, endLine.to);
+        if (to <= from) to = line.to > from ? line.to : Math.min(from + 1, doc.length);
+        return { from: Math.min(from, to), to, severity: diagnostic.severity === 1 ? 'error' : 'warning', message: diagnostic.message, source: engine };
+      });
+    }
+    const changed = JSON.stringify(marks) !== JSON.stringify(engineMarks);
+    engineMarks = marks;
+    checkedText = text;
+    if (changed) relint(view);
+  }
+
+  /** The text moved on from what was checked: the game's marks no longer describe it. */
+  function dropStaleReport(): void {
+    if (checkedText === null || !view || view.state.doc.toString() === checkedText) return;
+    checkedText = null;
+    gamePill.hidden = true;
+    if (engineMarks.length) {
+      engineMarks = [];
+      relint(view);
+    }
   }
 
   // ---- file types ---------------------------------------------------------
@@ -299,7 +381,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     if (JSON.stringify(type) === openType) return;
     openType = JSON.stringify(type);
     const turn = opening;
-    const extensions = await languageFor(type);
+    const extensions = await languageFor(type, () => engineMarks);
     if (turn !== opening || openPath !== path || JSON.stringify(type) !== openType) return;
     if (previewing) return;
     view?.dispatch({ effects: language.reconfigure(extensions) });
@@ -712,12 +794,15 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
 
   put(root, shell);
   restingState();
+  // A game may report at any time after a save; look again every few seconds while a file is open.
+  reportTimer = setInterval(() => { if (!document.hidden) void checkReports(); }, 3000);
 
   return {
     projectId,
     navigate,
     destroy: () => {
       clearTimeout(saveTimer);
+      clearInterval(reportTimer);
       document.removeEventListener('keydown', onKey);
       view?.destroy();
       provider.destroy();

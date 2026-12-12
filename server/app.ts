@@ -6,6 +6,7 @@ import { extname, join, normalize, sep } from 'node:path';
 import { WebSocketServer } from 'ws';
 import { type Db, fileAt, filesAt, openDb, settingsAt, transaction, validPath } from './db.ts';
 import { typeFor } from '../shared/filetypes.ts';
+import { contentVersion, fileStatus, goodFileVersion, goodProjectVersion, recordReport, ReportError } from './reports.ts';
 import { Rooms } from './sync.ts';
 import { zip } from './zip.ts';
 
@@ -109,7 +110,7 @@ export async function startApp(options: Options): Promise<{ server: Server; port
     return project;
   }
 
-  function tokenProject(req: IncomingMessage, projectId: string): Project {
+  function tokenProject(req: IncomingMessage, projectId: string): Project & { tokenId: number } {
     const match = /^Bearer (bd_[A-Za-z0-9_]+)$/.exec(req.headers.authorization ?? '');
     if (!match) throw new HttpError(401, 'Send a project token as "Authorization: Bearer ..."');
     const token = db.prepare('SELECT id FROM tokens WHERE token_hash = ? AND project_id = ?')
@@ -120,7 +121,7 @@ export async function startApp(options: Options): Promise<{ server: Server; port
     if (!hits || now - hits.windowStart > 60_000) rawHits.set(token.id, { windowStart: now, count: 1 });
     else if (++hits.count > rateLimit) throw new HttpError(429, 'Rate limit reached, retry in a minute');
     db.prepare('UPDATE tokens SET last_used_at = ? WHERE id = ?').run(now, token.id);
-    return db.prepare('SELECT id, name, owner_id, version FROM projects WHERE id = ?').get(projectId) as Project;
+    return { ...db.prepare('SELECT id, name, owner_id, version FROM projects WHERE id = ?').get(projectId) as Project, tokenId: token.id };
   }
 
   /** Current version, after recording any edits still waiting on the debounce. */
@@ -277,6 +278,13 @@ export async function startApp(options: Options): Promise<{ server: Server; port
         return json(res, 200, { history: (history as { authors: string }[]).map((row) => ({ ...row, authors: JSON.parse(row.authors) })) });
       }
 
+      case 'GET projects/:id/reports': {
+        // What the engine said about the file as it stands, and the last version that passed.
+        const path = url.searchParams.get('path');
+        if (!validPath(path)) throw new HttpError(400, 'Bad path');
+        return json(res, 200, fileStatus(db, project.id, path, currentVersion(project)));
+      }
+
       case 'GET projects/:id/file': {
         const path = url.searchParams.get('path');
         if (!validPath(path)) throw new HttpError(400, 'Bad path');
@@ -300,20 +308,42 @@ export async function startApp(options: Options): Promise<{ server: Server; port
     throw new HttpError(404, 'Not found');
   }
 
-  /** Token-protected reads for machines: /raw/:project/manifest and /raw/:project/files/<path>. */
-  function raw(req: IncomingMessage, res: ServerResponse, url: URL): void {
-    if (req.method !== 'GET') throw new HttpError(405, 'Read only');
+  /**
+   * Token-protected access for machines: GET /raw/:project/manifest and
+   * /raw/:project/files/<path> to read, POST /raw/:project/reports to say how
+   * a version compiled. A token cannot change content.
+   */
+  async function raw(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     const [, , projectId, kind, ...rest] = url.pathname.split('/');
+    if (req.method === 'POST' && kind === 'reports' && rest.length === 0) {
+      const project = tokenProject(req, decodeURIComponent(projectId ?? ''));
+      try {
+        return json(res, 200, { recorded: recordReport(db, project.id, currentVersion(project), project.tokenId, await readBody(req)) });
+      } catch (error) {
+        if (error instanceof ReportError) throw new HttpError(400, error.message);
+        throw error;
+      }
+    }
+    if (req.method !== 'GET') throw new HttpError(405, 'Read only');
     const project = tokenProject(req, decodeURIComponent(projectId ?? ''));
-    const version = requestedVersion(project, url.searchParams);
+    let version = requestedVersion(project, url.searchParams);
 
     if (kind === 'manifest' && rest.length === 0) {
       // Each file says what it is, so a game or tool never has to guess from the name.
+      // ?good=project serves the newest version whose report passed as a whole;
+      // ?good=file serves each file at the newest text of it that passed.
+      const good = url.searchParams.get('good');
+      if (good !== null && good !== 'file' && good !== 'project') throw new HttpError(400, '"good" is "file" or "project"');
+      if (good === 'project') version = goodProjectVersion(db, project.id, version) ?? version;
       const settings = settingsAt(db, project.id, version);
-      const files = [...filesAt(db, project.id, version)].map(([path, content]) => {
+      const files = [];
+      for (const [path, newest] of filesAt(db, project.id, version)) {
+        // `version` on a file is the version its text was written in: what to ask /files for.
+        const fileVersion = (good === 'file' ? goodFileVersion(db, project.id, path, version) : contentVersion(db, project.id, path, version)) ?? version;
+        const content = good === 'file' ? fileAt(db, project.id, path, fileVersion) ?? newest : newest;
         const type = typeFor(path, settings);
-        return { path, size: Buffer.byteLength(content), sha256: sha256(content), type: type.id, format: type.format, live: type.live };
-      });
+        files.push({ path, size: Buffer.byteLength(content), sha256: sha256(content), version: fileVersion, type: type.id, format: type.format, live: type.live });
+      }
       return json(res, 200, { project: project.id, version, files });
     }
     if (kind === 'files') {
@@ -352,7 +382,7 @@ export async function startApp(options: Options): Promise<{ server: Server; port
     try {
       const url = new URL(req.url ?? '/', 'http://localhost');
       if (url.pathname.startsWith('/api/')) await api(req, res, url);
-      else if (url.pathname.startsWith('/raw/')) raw(req, res, url);
+      else if (url.pathname.startsWith('/raw/')) await raw(req, res, url);
       else if (req.method === 'GET') await serveStatic(res, url.pathname);
       else throw new HttpError(405, 'Method not allowed');
     } catch (error) {

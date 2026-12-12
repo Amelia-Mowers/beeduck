@@ -40,6 +40,10 @@ file, default `beeduck.db`), `BEEDUCK_DEV_LOGIN=1`, `BEEDUCK_SECURE_COOKIES=1`
   See [File types and grammars](#file-types-and-grammars).
 - Highlighting and syntax error marks come from Tree-sitter, for every language
   the same way. JSON and CSV files also get the strict check a game applies.
+- The game reports back. A running game checks each version of the data files
+  it takes and tells the server how it went; the editor shows "Game: passed" or
+  the engine's own error on the line it named. The server works out the last
+  version that passed, and a game can ask for only that.
 - A new version is recorded two seconds after edits stop, with the logins that
   edited. The History panel shows a file's versions and can restore one.
 - Named snapshots tag the project at its current version.
@@ -88,6 +92,27 @@ no grammar at all) are plain text until the custom grammar work is done.
 
 Tree-sitter grammars are forgiving, so some text a compiler rejects shows no
 error mark. That is why data files also get the strict check.
+
+## Compile reports
+
+```sh
+# what a version did when a game engine loaded it (lines and characters count from 0)
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  http://127.0.0.1:4477/raw/$PROJECT/reports -d '{
+    "version": 12,
+    "labels": { "engine": "Godot 4.6", "commit": "abc123", "dirty": false },
+    "files": [{ "path": "data/enemies.json", "ok": false, "diagnostics": [{
+      "range": { "start": { "line": 3, "character": 0 }, "end": { "line": 3, "character": 0 } },
+      "severity": 1, "message": "Expected a value" }] }]
+  }'
+# read the last good state instead of the newest
+curl -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:4477/raw/$PROJECT/manifest?good=file"     # or good=project
+```
+
+Diagnostics use the Language Server Protocol's shape. A report is attached to
+the version of the file's text it was made against. When reports disagree, the
+latest one about that text stands. Each file in a manifest carries the
+`version` its text is from, which is the version to ask `/files/` for.
 
 ## Pulling content into a game repo
 
@@ -141,6 +166,8 @@ Content comes from one of three sources:
 | Source | What the game loads | How to pick it |
 | --- | --- | --- |
 | `cloud` | The project's current version, checked every 3 seconds | The default when a token is present |
+| `good` | The current project, with each file at the last version of it that passed a check | `-- --beeduck-source=good` |
+| `good-project` | The last project version that passed as a whole | `-- --beeduck-source=good-project` |
 | `snapshot:<name>` | A named snapshot, fetched once | `-- --beeduck-source=snapshot:playtest-1` |
 | `local` | The committed copy that `beeduck pull` wrote | The default without a token; always in exported builds |
 
@@ -151,6 +178,11 @@ the `beeduck/source` project setting.
   current and a Dictionary taken once (`var slime = enemies.slime`) keeps up.
 - JSON that does not parse is not applied: the game keeps the last good values
   and `BeeDuck.errors` says why.
+- A game on the `cloud` source posts a compile report for the data files in
+  each version it takes (turn it off with the `beeduck/report` project
+  setting). Reports only describe: the server never changes content because of
+  one. `good` and `good-project` games read the result and never run text that
+  failed, or text nobody has checked while a passed version exists.
 - Properties have no autocomplete or type checking. Reading a key that does not
   exist is an error in debug builds.
 - If the server cannot be reached, the game keeps the last version it fetched
@@ -184,7 +216,9 @@ the `beeduck/source` project setting.
 ## Not built yet
 
 Google and GitHub sign-in (also for the command-line tool, which takes a
-token for now), the compile-report API and server-side last-known-good, the
+token for now), reports from more than data files (the engine compiling
+scripts or dialogue), git commit labels on reports and filtering by label, a
+GitHub Action that reports from CI, the
 trust prompt for live engine scripts, custom grammars and a dialogue format (a separate project; until then
 nothing here is specific to dialogue),
 uploading a grammar from the editor (grammars are added at build time for

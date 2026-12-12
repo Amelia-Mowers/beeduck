@@ -4,6 +4,7 @@ extends EditorPlugin
 const SETTINGS := {
 	"beeduck/source": "",
 	"beeduck/show_status": true,
+	"beeduck/report": true,
 	"beeduck/poll_seconds": 3.0,
 }
 
@@ -28,7 +29,7 @@ func _enter_tree() -> void:
 		"name": "beeduck/source",
 		"type": TYPE_STRING,
 		"hint": PROPERTY_HINT_PLACEHOLDER_TEXT,
-		"hint_string": "empty = cloud when a token is present; or local, cloud, snapshot:<name>",
+		"hint_string": "empty = cloud when a token is present; or local, cloud, good, good-project, snapshot:<name>",
 	})
 	_dock = preload("res://addons/beeduck/dock.gd").new()
 	add_control_to_dock(DOCK_SLOT_RIGHT_BL, _dock)

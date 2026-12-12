@@ -82,6 +82,29 @@ CREATE TABLE IF NOT EXISTS settings_versions (
   PRIMARY KEY (project_id, version)
 );
 
+-- What an engine said about one version of a file's text. See reports.ts.
+CREATE TABLE IF NOT EXISTS reports (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  path TEXT NOT NULL,
+  file_version INTEGER NOT NULL,
+  reporter INTEGER NOT NULL,
+  ok INTEGER NOT NULL,
+  diagnostics TEXT NOT NULL,
+  labels TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (project_id, path, file_version, reporter)
+);
+
+-- Whether a whole report about a project version passed.
+CREATE TABLE IF NOT EXISTS report_runs (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL,
+  reporter INTEGER NOT NULL,
+  ok INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (project_id, version, reporter)
+);
+
 CREATE TABLE IF NOT EXISTS snapshots (
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   name TEXT NOT NULL,

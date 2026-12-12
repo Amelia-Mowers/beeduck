@@ -4,6 +4,9 @@ extends Node
 ## Content comes from one of three sources:
 ##   local     the committed copy in res://<dir>/ (what "beeduck pull" wrote)
 ##   cloud     the project's current version, polled for changes
+##   good      the project's current version, but each file at the last
+##             version of it that passed a check (good-project: the last
+##             project version that passed as a whole)
 ##   snapshot  a named snapshot, fetched once
 ##
 ## Exported builds always use local. In cloud and snapshot mode the last
@@ -26,6 +29,7 @@ signal status_changed
 const CONFIG_PATH := "res://beeduck.json"
 const TOKEN_PATH := "res://.beeduck-token"
 const LOCK_PATH := "res://beeduck.lock"
+const PLUGIN_VERSION := "0.0.1"
 ## What a file is comes from the project's file types: the server says, for
 ## each file, how its contents are stored ("json", "csv" or "") and whether it
 ## may update live. These lists are only the fallback for a file nothing has
@@ -39,6 +43,11 @@ const NEVER_LIVE: Array = ["gd", "cs", "gdshader", "gdshaderinc", "tscn", "scn",
 var source: String = "local"
 ## The snapshot name when source is "snapshot".
 var snapshot: String = ""
+## With the cloud source: "" takes the newest version, checks it, and tells
+## the server how it went, so the editor can show it. "file" takes each file at
+## the last version of it that passed a check; "project" takes the last project
+## version that passed as a whole. The last two never run unchecked content.
+var good: String = ""
 ## The project version in use. 0 while the local copy is in use.
 var version: int = 0
 ## True when the remote content in use has not been confirmed with the server.
@@ -145,6 +154,8 @@ func describe() -> String:
 	var text: String = "local copy"
 	if source != "local":
 		var what: String = "snapshot %s" % snapshot if source == "snapshot" else "cloud"
+		if good != "":
+			what += ", last good"
 		if not _remote_ready:
 			text = "%s · not reached yet, using local copy" % what
 		elif stale:
@@ -208,10 +219,13 @@ func _choose_source() -> void:
 		snapshot = wanted.trim_prefix("snapshot:")
 	elif wanted == "cloud":
 		source = "cloud"
+	elif wanted == "good" or wanted == "good-project":
+		source = "cloud"
+		good = "file" if wanted == "good" else "project"
 	elif wanted == "local":
 		source = "local"
 	else:
-		push_error("BeeDuck: unknown source \"%s\". Use local, cloud or snapshot:<name>. Using local." % wanted)
+		push_error("BeeDuck: unknown source \"%s\". Use local, cloud, good, good-project or snapshot:<name>. Using local." % wanted)
 		source = "local"
 
 	if source == "local":
@@ -226,7 +240,7 @@ func _choose_source() -> void:
 		var base: String = OS.get_environment("BEEDUCK_CACHE_DIR")
 		if base == "":
 			base = "user://beeduck"
-		var slot: String = "current" if source == "cloud" else "snapshot-" + snapshot.validate_filename()
+		var slot: String = "snapshot-" + snapshot.validate_filename() if source == "snapshot" else "current" if good == "" else "good-" + good
 		_cache_dir = "%s/%s/%s" % [base, _project.validate_filename(), slot]
 
 
@@ -370,6 +384,8 @@ func _fetch(path_and_query: String) -> Dictionary:
 ## Returns "" on success or a message. On failure nothing is applied.
 func _sync() -> String:
 	var query: String = "?snapshot=" + snapshot.uri_encode() if source == "snapshot" else ""
+	if good != "":
+		query = "?good=" + good
 	var response: Dictionary = await _fetch("/manifest" + query)
 	if response.has("error"):
 		return response["error"]
@@ -380,12 +396,16 @@ func _sync() -> String:
 
 	var hashes: Dictionary = {}
 	var meta: Dictionary = {}
+	var versions: Dictionary = {}
 	for entry: Variant in manifest["files"]:
 		if not entry is Dictionary or not _safe_path(entry.get("path")) or not entry.get("sha256") is String:
 			return "the server sent an unsafe file path"
 		meta[entry["path"]] = _clean_meta(entry["path"], entry)
 		if _live_in(meta, entry["path"]):
 			hashes[entry["path"]] = entry["sha256"]
+			# Each file names the version its text is from; last-good files come from older ones.
+			var file_version: Variant = entry.get("version")
+			versions[entry["path"]] = int(file_version) if file_version is float or file_version is int else remote_version
 
 	var fetched: Dictionary = {}
 	for path: String in hashes:
@@ -394,7 +414,7 @@ func _sync() -> String:
 		var encoded: PackedStringArray = []
 		for part: String in path.split("/"):
 			encoded.append(part.uri_encode())
-		var file: Dictionary = await _fetch("/files/%s?version=%d" % ["/".join(encoded), remote_version])
+		var file: Dictionary = await _fetch("/files/%s?version=%d" % ["/".join(encoded), versions[path]])
 		if file.has("error"):
 			return file["error"]
 		if _sha256(file["body"]) != hashes[path]:
@@ -431,7 +451,56 @@ func _sync() -> String:
 		file_changed.emit(path)
 	if changed_version or first:
 		status_changed.emit()
+	_report(remote_version, fetched.keys() + retyped)
 	return ""
+
+
+# ---- reporting: tell the server how this version went ----------------------
+
+## Check a data file the way the game reads it. Returns {} when it is fine,
+## else { line, message } with the line counted from 0.
+func _check(path: String) -> Dictionary:
+	if _meta[path]["format"] != "json":
+		return {}  # CSV is read leniently; there is nothing to reject
+	var parser := JSON.new()
+	if parser.parse(_files[path]) != OK:
+		return { "line": parser.get_error_line(), "message": parser.get_error_message() }
+	if not parser.data is Dictionary and not parser.data is Array:
+		return { "line": 0, "message": "The top level must be an object or an array" }
+	return {}
+
+
+## Post a compile report for the data files that just changed. Reports only
+## describe; the server never changes content because of one. Sent when this
+## game takes the newest version, so not for snapshots or last-good readers.
+func _report(remote_version: int, paths: Array) -> void:
+	if source != "cloud" or good != "" or not bool(_setting("BEEDUCK_REPORT", "beeduck/report", true)):
+		return
+	var files: Array = []
+	for path: String in paths:
+		if not _files.has(path) or _meta[path]["format"] == "":
+			continue
+		var problem: Dictionary = _check(path)
+		var diagnostics: Array = []
+		if not problem.is_empty():
+			var at: Dictionary = { "line": problem["line"], "character": 0 }
+			diagnostics.append({ "range": { "start": at, "end": at }, "severity": 1, "message": problem["message"], "source": "godot" })
+		files.append({ "path": path, "ok": problem.is_empty(), "diagnostics": diagnostics })
+	if files.is_empty():
+		return
+	var engine: Dictionary = Engine.get_version_info()
+	var body: String = JSON.stringify({
+		"version": remote_version,
+		"labels": { "engine": "Godot %s" % engine.get("string", ""), "plugin": PLUGIN_VERSION, "source": source },
+		"files": files,
+	})
+	var request := HTTPRequest.new()
+	request.timeout = 10.0
+	add_child(request)
+	request.request_completed.connect(func(_result: int, _code: int, _headers: PackedStringArray, _body: PackedByteArray) -> void: request.queue_free())
+	var url: String = "%s/raw/%s/reports" % [_server, _project.uri_encode()]
+	if request.request(url, ["Authorization: Bearer " + _token, "Content-Type: application/json"], HTTPClient.METHOD_POST, body) != OK:
+		request.queue_free()
 
 
 # ---- validation: only content that parses reaches the game -----------------
