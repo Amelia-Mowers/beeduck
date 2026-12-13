@@ -28,11 +28,15 @@ runs:
         GODOT_VERSION: ${{ inputs.godot-version }}
       run: |
         case "$GODOT_VERSION" in *[!A-Za-z0-9.-]*|'') echo "::error::godot-version \"$GODOT_VERSION\" is not a release tag such as 4.7.2-stable"; exit 2;; esac
-        mkdir -p "$RUNNER_TEMP/beeduck-godot"
-        curl -fsSL --retry 3 -o "$RUNNER_TEMP/beeduck-godot.zip" "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip" \
-          || { echo "::error::Could not download Godot ${GODOT_VERSION}. Is that the tag of a release?"; exit 2; }
-        unzip -q "$RUNNER_TEMP/beeduck-godot.zip" -d "$RUNNER_TEMP/beeduck-godot"
-        echo "BEEDUCK_GODOT=$RUNNER_TEMP/beeduck-godot/Godot_v${GODOT_VERSION}_linux.x86_64" >> "$GITHUB_ENV"
+        godot="$RUNNER_TEMP/beeduck-godot/Godot_v${GODOT_VERSION}_linux.x86_64"
+        # A job that checks more than once fetches Godot once.
+        if [ ! -x "$godot" ]; then
+          mkdir -p "$RUNNER_TEMP/beeduck-godot"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/beeduck-godot.zip" "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip" \
+            || { echo "::error::Could not download Godot ${GODOT_VERSION}. Is that the tag of a release?"; exit 2; }
+          unzip -qo "$RUNNER_TEMP/beeduck-godot.zip" -d "$RUNNER_TEMP/beeduck-godot"
+        fi
+        echo "BEEDUCK_GODOT=$godot" >> "$GITHUB_ENV"
     - name: Earlier import
       if: inputs.cache == 'true'
       uses: actions/cache@v4

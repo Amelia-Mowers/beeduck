@@ -56,6 +56,7 @@ jobs:
           BROKEN: ${{ steps.broken.outcome }}
           TOKENLESS: ${{ steps.tokenless.outcome }}
         run: |
+          git status --porcelain --untracked-files=no
           [ "$BROKEN" = failure ] || { echo "::error::broken content passed the check"; exit 1; }
           [ "$TOKENLESS" = failure ] || { echo "::error::a run with no token passed"; exit 1; }
           report() { curl -fsS -H "cookie: $BD_COOKIE" "$BD_SERVER/api/projects/$1/reports?path=data/enemies.json"; }
