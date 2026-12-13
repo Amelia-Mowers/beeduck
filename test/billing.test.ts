@@ -9,7 +9,7 @@ import type { AddressInfo } from 'node:net';
 import * as helpers from './helpers.ts';
 
 const SECRET = 'whsec_test_secret';
-type Sub = { id: string; status: string; customer: string; metadata: Record<string, string>; cancel_at_period_end: boolean; items: { data: { current_period_end: number }[] } };
+type Sub = { id: string; status: string; customer: string; metadata: Record<string, string>; cancel_at_period_end: boolean; items: { data: { current_period_end: number; price: { id: string } }[] } };
 const subs = new Map<string, Sub>();
 const sessions = new Map<string, unknown>();
 const asked: { method: string; path: string; auth: string; body: Record<string, string> }[] = [];
@@ -52,7 +52,7 @@ async function event(type: string, object: unknown, opts: { secret?: string; at?
   return res.status;
 }
 const subscription = (id: string, user: number, status = 'active'): Sub => {
-  const sub: Sub = { id, status, customer: `cus_${id}`, metadata: { user: String(user) }, cancel_at_period_end: false, items: { data: [{ current_period_end: Math.floor(Date.now() / 1000) + 30 * 86400 }] } };
+  const sub: Sub = { id, status, customer: `cus_${id}`, metadata: { user: String(user) }, cancel_at_period_end: false, items: { data: [{ current_period_end: Math.floor(Date.now() / 1000) + 30 * 86400, price: { id: 'price_month' } }] } };
   subs.set(id, sub);
   return sub;
 };
@@ -206,4 +206,26 @@ test('billing: a server with no payment settings sells nothing', async () => {
     assert.equal((await helpers.call(plain.base, 'POST', '/api/billing-checkout', { cookie, body: { period: 'monthly' } })).status, 404);
     assert.equal((await fetch(`${plain.base}/api/stripe-webhook`, { method: 'POST', body: '{}' })).status, 404);
   } finally { await plain.stop(); }
+});
+
+test('billing: a subscription to something else sold from the same Stripe account pays for nothing here', async () => {
+  const hal = await person('hal');
+  const other = subscription('sub_other_product', hal.id);
+  other.items.data[0].price.id = 'price_of_another_product';
+  assert.equal(await event('customer.subscription.created', other), 200);
+  assert.equal(await event('checkout.session.completed', { mode: 'subscription', subscription: other.id, client_reference_id: String(hal.id) }), 200);
+  assert.deepEqual([(await hal.billing()).plan, (await hal.billing()).subscribed], ['free', false]);
+});
+
+test('billing: a subscription Stripe no longer knows, as after moving from the sandbox to live, is forgotten', async () => {
+  const ivy = await person('ivy');
+  subscription('sub_ivy', ivy.id);
+  await event('customer.subscription.created', subs.get('sub_ivy'));
+  assert.equal((await ivy.billing()).subscribed, true);
+  subs.delete('sub_ivy');
+  const now = (await call('GET', '/api/billing?recheck=1', { cookie: ivy.cookie })).data;
+  assert.deepEqual([now.plan, now.subscribed, now.status], ['free', false, null]);
+  assert.equal((await call('POST', '/api/billing-portal', { cookie: ivy.cookie })).status, 409);
+  assert.equal((await call('POST', '/api/billing-checkout', { cookie: ivy.cookie, body: { period: 'monthly' } })).status, 200, 'and can subscribe afresh');
+  assert.equal('customer' in asked.findLast((request) => request.path === '/checkout/sessions')!.body, false, 'without the old customer');
 });

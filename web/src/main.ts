@@ -125,7 +125,8 @@ type Billing = {
 async function planView(user: User, back: boolean): Promise<void> {
   const turn = routing;
   // Back from paying: Stripe's word may not have arrived yet, so ask it directly once, then look a few more times.
-  let billing = await api<Billing>('GET', `/billing${back ? '?recheck=1' : ''}`);
+  // Each visit asks Stripe again, so the page is right even if one of its messages was missed.
+  let billing = await api<Billing>('GET', '/billing?recheck=1');
   if (turn !== routing) return;
   const money = (price: { amount: number; currency: string }): string => new Intl.NumberFormat(undefined, { style: 'currency', currency: price.currency.toUpperCase() }).format(price.amount / 100);
   const day = (time: number): string => new Date(time).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });

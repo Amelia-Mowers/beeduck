@@ -85,9 +85,14 @@ export function createBilling(db: Db, config: StripeConfig) {
     try {
       subscription = await stripe('GET', `/subscriptions/${encodeURIComponent(subscriptionId)}`);
     } catch (error) {
-      if (error instanceof BillingError && error.status === 404) return; // not a subscription this key can see: nothing to do, and asking again would not help
-      throw error;
+      if (!(error instanceof BillingError) || error.status !== 404) throw error;
+      // Stripe has no such subscription under this key (a sandbox one after going live, say): whoever holds it here has none.
+      db.prepare("UPDATE users SET plan = 'free', stripe_customer = NULL, stripe_subscription = NULL, billing_status = NULL, paid_until = NULL, cancels = 0 WHERE stripe_subscription = ?").run(subscriptionId);
+      return;
     }
+    // The Stripe account may sell other things. Only a subscription to one of our two prices is about a BeeDuck account.
+    const ours = (subscription.items?.data ?? []).some((item: any) => [config.priceMonthly, config.priceYearly].includes(item?.price?.id));
+    if (!ours) return;
     const owner = db.prepare('SELECT id FROM users WHERE stripe_subscription = ?').get(subscriptionId) as { id: number } | undefined;
     const named = Number(subscription.metadata?.user);
     const userId = owner?.id ?? (Number.isInteger(named) && named > 0 ? named : hint);
