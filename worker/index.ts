@@ -10,7 +10,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { createCore, HttpError, type Core } from '../server/core.ts';
 import { type Db, setUp } from '../server/db.ts';
-import { oauthFrom } from '../server/env.ts';
+import { oauthFrom, stripeFrom } from '../server/env.ts';
 import { CLIENT_HEADER } from '../server/guard.ts';
 import { ranged } from '../server/range.ts';
 
@@ -53,6 +53,7 @@ export class BeeDuckApp extends DurableObject {
       alertWebhook: typeof env.BEEDUCK_ALERT_WEBHOOK === 'string' && env.BEEDUCK_ALERT_WEBHOOK !== '' ? env.BEEDUCK_ALERT_WEBHOOK : undefined,
       publicUrl: typeof env.BEEDUCK_URL === 'string' && env.BEEDUCK_URL !== '' ? env.BEEDUCK_URL : undefined,
       oauth: oauthFrom(env),
+      stripe: stripeFrom(env),
     });
   }
 

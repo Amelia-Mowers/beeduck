@@ -2,6 +2,7 @@
 import { accountMenu, announceAccountChange, api, ApiError, fileHash, onAccountChange, type User } from './shared.ts';
 import { brandMark, h, inlineForm, put } from './ui.ts';
 import { applyTheme } from './themes.ts';
+import { megabytes, PLANS } from '../../shared/plans.ts';
 import { openWorkspace, type Workspace } from './workspace.ts';
 
 const app = document.querySelector<HTMLDivElement>('#app')!;
@@ -114,6 +115,71 @@ async function adminView(user: User): Promise<void> {
         body))));
 }
 
+type Billing = {
+  available: boolean; test?: boolean; plan: 'free' | 'paid'; subscribed?: boolean; status?: string | null; until?: number | null; cancels?: boolean;
+  prices?: { monthly: { amount: number; currency: string }; yearly: { amount: number; currency: string } } | null;
+  limits?: { projects: number; files: number; bytes: number; editors: number };
+};
+
+/** The account's plan: what it allows, what the paid plan costs, and the way to Stripe to pay or to manage. */
+async function planView(user: User, back: boolean): Promise<void> {
+  const turn = routing;
+  // Back from paying: Stripe's word may not have arrived yet, so ask it directly once, then look a few more times.
+  let billing = await api<Billing>('GET', `/billing${back ? '?recheck=1' : ''}`);
+  if (turn !== routing) return;
+  const money = (price: { amount: number; currency: string }): string => new Intl.NumberFormat(undefined, { style: 'currency', currency: price.currency.toUpperCase() }).format(price.amount / 100);
+  const day = (time: number): string => new Date(time).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+  const error = h('p', { class: 'field-error', role: 'alert', hidden: true });
+  const go = (path: string, body: unknown) => async (event: Event): Promise<void> => {
+    const button = event.currentTarget as HTMLButtonElement;
+    button.disabled = true;
+    try { location.href = (await api<{ url: string }>('POST', path, body)).url; }
+    catch (e) { error.textContent = (e as Error).message; error.hidden = false; button.disabled = false; }
+  };
+  const allows = (limits: NonNullable<Billing['limits']>): HTMLElement => h('ul', { class: 'plan-allows' },
+    h('li', {}, `${limits.projects} projects`), h('li', {}, `${limits.files.toLocaleString()} files and ${megabytes(limits.bytes)} of text in each project`),
+    h('li', {}, `${limits.editors} people who can edit each project, you included`), h('li', {}, 'Any number of people who only view'));
+  const paid = billing.plan === 'paid';
+  const waiting = back && !billing.subscribed && billing.available;
+  const state = paid
+    ? billing.subscribed
+      ? billing.cancels && billing.until ? `Paid until ${day(billing.until)}. The subscription is cancelled and will not renew; after that day the account is free again and keeps everything it has.`
+        : billing.status === 'past_due' ? 'The last payment did not go through. Stripe will try again; update the card under Manage subscription to keep the plan.'
+          : billing.until ? `Renews on ${day(billing.until)}.` : 'Your subscription is active.'
+      : 'Set by the people who run this server. There is nothing to pay.'
+    : 'Free, with no time limit.';
+  page(
+    h('header', { class: 'topbar' }, h('a', { class: 'brand', href: '#/' }, h('img', { src: '/logo.svg', alt: '', width: '22', height: '22' }), 'BeeDuck'), h('span', { class: 'spacer' }), accountMenu(user)),
+    h('main', { class: 'plan-page' },
+      h('p', {}, h('a', { href: '#/' }, 'Projects'), ' / Plan'),
+      h('h1', {}, 'Plan'),
+      h('section', { class: 'card plan-card' },
+        h('h2', {}, paid ? 'Paid' : 'Free', h('span', { class: 'pill ok' }, 'Your plan')),
+        h('p', { role: 'status' }, waiting ? 'Thank you. Waiting for the payment to be confirmed; this takes a few seconds.' : state),
+        billing.limits ? allows(billing.limits) : '',
+        paid && billing.subscribed ? h('div', { class: 'field-row' }, h('button', { type: 'button', onclick: go('/billing-portal', {}) }, 'Manage subscription')) : '',
+        paid && billing.subscribed ? h('p', { class: 'note' }, 'Opens Stripe, where you can change the card, switch between monthly and yearly, or cancel.') : ''),
+      // An admin trying the sandbox sees the way to pay although the account is already paid.
+      !billing.subscribed && billing.available && billing.prices && (!paid || billing.test) ? h('section', { class: 'card plan-card' },
+        h('h2', {}, paid ? 'Try the checkout' : 'Paid'),
+        h('p', {}, 'For a larger game or a larger team. Only the owner of a project pays; the people you invite do not.'),
+        allows(PLANS.paid),
+        h('div', { class: 'field-row' },
+          h('button', { type: 'button', class: 'primary', onclick: go('/billing-checkout', { period: 'monthly' }) }, `${money(billing.prices.monthly)} a month`),
+          h('button', { type: 'button', onclick: go('/billing-checkout', { period: 'yearly' }) }, `${money(billing.prices.yearly)} a year`)),
+        h('p', { class: 'note' }, 'You pay on a page run by Stripe, which sells the subscription and adds any sales tax or VAT for your country. Cancel at any time; the account goes back to free and keeps everything it has.',
+          billing.test ? ' This server is in Stripe’s test mode: no real money moves, and only admins see this.' : '')) : '',
+      !paid && !billing.available ? h('p', { class: 'note' }, 'Paid plans are not on sale yet.') : '',
+      error));
+  if (waiting) {
+    for (let tries = 0; tries < 10 && turn === routing; tries++) {
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      billing = await api<Billing>('GET', '/billing?recheck=1').catch(() => billing);
+      if (billing.subscribed && turn === routing) { history.replaceState(null, '', '#/plan'); return planView(user, false); }
+    }
+  }
+}
+
 /**
  * A command-line tool is asking for a read token, and this is where the
  * project's owner answers. The page says exactly what is asked and shows the
@@ -217,6 +283,7 @@ async function route(): Promise<void> {
     return linkView(me.user, code);
   }
   me.user.admin = Boolean(me.admin);
+  if (location.hash === '#/plan' || location.hash === '#/plan/thanks') return planView(me.user, location.hash.endsWith('thanks'));
   // The admin page exists only for admins; for anyone else the address is just the project list.
   if (location.hash === '#/admin' && me.admin) return adminView(me.user);
   if (!match) return projectsView(me.user, me.limits);

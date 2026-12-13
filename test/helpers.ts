@@ -12,7 +12,7 @@ import * as syncProtocol from 'y-protocols/sync';
 import * as encoding from 'lib0/encoding';
 import * as decoding from 'lib0/decoding';
 import { startApp } from '../server/app.ts';
-import { oauthFrom } from '../server/env.ts';
+import { oauthFrom, stripeFrom } from '../server/env.ts';
 
 const root = join(import.meta.dirname, '..');
 
@@ -56,7 +56,7 @@ export function testServer(rawRateLimit = 150, settings: Record<string, string> 
       state.app = TARGET === 'worker'
         // Every test comes from one address, so the per-address limit is off unless a test sets it.
         ? await startWorker(dir, port, { BEEDUCK_DEV_LOGIN: '1', BEEDUCK_FLUSH_MS: '30', BEEDUCK_RAW_RATE_LIMIT: String(rawRateLimit), BEEDUCK_RATE_LIMIT: '0', ...state.settings })
-        : await startApp({ dbPath: join(dir, 'test.db'), port, devLogin: true, flushMs: 30, rawRateLimit, staticDir: dir, oauth: oauthFrom(state.settings), publicUrl: state.settings.BEEDUCK_URL,
+        : await startApp({ dbPath: join(dir, 'test.db'), port, devLogin: true, flushMs: 30, rawRateLimit, staticDir: dir, oauth: oauthFrom(state.settings), stripe: stripeFrom(state.settings), publicUrl: state.settings.BEEDUCK_URL,
           rateLimit: Number(state.settings.BEEDUCK_RATE_LIMIT ?? 0), alertWebhook: state.settings.BEEDUCK_ALERT_WEBHOOK, plans: state.settings.BEEDUCK_PLANS === '1', waitMs: state.settings.BEEDUCK_WAIT_MS ? Number(state.settings.BEEDUCK_WAIT_MS) : undefined });
       state.base = `http://127.0.0.1:${state.app.port}`;
     },

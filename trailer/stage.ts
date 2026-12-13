@@ -14,6 +14,7 @@ import * as Y from 'yjs';
 import * as encoding from 'lib0/encoding';
 import * as awarenessProtocol from 'y-protocols/awareness';
 import { startApp } from '../server/app.ts';
+import { stripeFrom } from '../server/env.ts';
 import * as helpers from '../test/helpers.ts';
 import { phoneHands } from './phone.ts';
 
@@ -35,7 +36,9 @@ export async function openStage(options: { out: string; editor: { x: number; y: 
   const work = mkdtempSync(join(tmpdir(), 'beeduck-trailer-'));
   mkdirSync(options.out, { recursive: true });
   const children: ChildProcess[] = [];
-  const app = await startApp({ dbPath: join(work, 'trailer.db'), port: 0, devLogin: true, flushMs: 30, rawRateLimit: 100_000, staticDir: join(root, 'web/dist'), plans: process.env.BEEDUCK_PLANS === '1' });
+  const app = await startApp({ dbPath: join(work, 'trailer.db'), port: 0, devLogin: true, flushMs: 30, rawRateLimit: 100_000, staticDir: join(root, 'web/dist'), plans: process.env.BEEDUCK_PLANS === '1',
+    // Real payment settings only when a check asks for them by name.
+    stripe: process.env.STAGE_STRIPE === '1' ? stripeFrom(Object.fromEntries(readFileSync(join(root, '.env'), 'utf8').split('\n').filter((line) => line.includes('=')).map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1).trim()]))) : undefined });
   const base = `http://127.0.0.1:${app.port}`;
   const cookie = await helpers.signIn(base, 'mia');
   const projectId: string = (await helpers.call(base, 'POST', '/api/projects', { cookie, body: { name: 'Warlord demo' } })).data.project.id;

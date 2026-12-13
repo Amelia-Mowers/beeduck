@@ -100,6 +100,27 @@ growth. That is also all that happens when a paid account goes back to free:
 no new projects, files or editors until it is under the limit, and while a
 project is over its size, changes that make it larger are not recorded.
 
+## Paying
+
+With `STRIPE_SECRET_KEY`, `STRIPE_PRICE_MONTHLY`, `STRIPE_PRICE_YEARLY` and
+`STRIPE_WEBHOOK_SECRET` set, an account can pay to get the paid limits. The
+account menu has a Plan page, which sends the buyer to Stripe's hosted
+checkout with Managed Payments: Stripe is the seller and adds any sales tax
+or VAT. This server holds no card details.
+
+- Stripe tells the server of changes at `POST /api/stripe-webhook`
+  (`checkout.session.completed` and `customer.subscription.*`). An event is
+  believed only with a valid signature, and then only as a reason to ask
+  Stripe for the subscription as it stands; the account's plan is set from
+  that answer.
+- While Stripe is still retrying a failed card the account stays paid. When
+  the subscription ends the account is free again and, as with every limit,
+  keeps everything it has.
+- "Manage subscription" opens Stripe's customer portal. Deleting the account
+  cancels the subscription first, and is refused if Stripe cannot be told.
+- With a sandbox key (`_test_` in it) only admins see or reach the checkout,
+  so a server can be tried end to end without selling anything.
+
 ## Admins
 
 An admin is an account that runs the server. Admins get an Accounts page (the
@@ -419,7 +440,7 @@ of git once when the game is run from the Godot editor.
 
 ## Not built yet
 
-Billing, filtering reports by their labels, a check run on demand from
+Filtering reports by their labels, a check run on demand from
 CI, custom grammars and a dialogue format (a separate project; until then
 nothing here is specific to dialogue), uploading a grammar from the editor
 (grammars are added at build time for now), and running the parser off the

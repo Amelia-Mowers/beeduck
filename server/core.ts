@@ -9,6 +9,7 @@ import { typeFor } from '../shared/filetypes.ts';
 import { contentVersion, fileStatus, goodFileVersion, goodProjectVersion, recordReport, ReportError } from './reports.ts';
 import { MAX_CONNECTIONS, Rooms, type Socket, type Who } from './sync.ts';
 import { PLANS, type Limits, type PlanName } from '../shared/plans.ts';
+import { BillingError, createBilling, type StripeConfig } from './billing.ts';
 import { zip } from './zip.ts';
 
 /** What a sign-in provider needs. The addresses default to the real service; tests point them at a stand-in. */
@@ -36,6 +37,8 @@ export type Options = {
   plans?: boolean;
   /** How long a reader waiting for the next version is held before being told nothing changed. */
   waitMs?: number;
+  /** Paid accounts through Stripe. Without it nobody can pay, and plans are set by admins only. */
+  stripe?: StripeConfig;
 };
 
 type User = { id: number; login: string };
@@ -90,6 +93,7 @@ export function createCore(db: Db, options: Options) {
     const plan: PlanName = options.plans && account?.plan !== 'paid' && !account?.admin ? 'free' : 'paid';
     return { ...PLANS[plan], plan };
   };
+  const billing = options.stripe ? createBilling(db, options.stripe) : null;
   const isAdmin = (userId: number): boolean => Boolean((db.prepare('SELECT admin FROM users WHERE id = ?').get(userId) as { admin: number } | undefined)?.admin);
   const ownerLimits = (projectId: string): Limits & { plan: PlanName } =>
     limitsFor((db.prepare('SELECT owner_id FROM projects WHERE id = ?').get(projectId) as { owner_id: number } | undefined)?.owner_id ?? 0);
@@ -116,7 +120,8 @@ export function createCore(db: Db, options: Options) {
   }
 
   /** The request's JSON object. Reading stops at the size limit, however much is sent. */
-  async function readBody(request: Request): Promise<Record<string, unknown>> {
+  /** The request's body as text, refused past the size limit. */
+  async function readText(request: Request): Promise<string> {
     const chunks: Uint8Array[] = [];
     let size = 0;
     const reader = request.body?.getReader();
@@ -128,8 +133,13 @@ export function createCore(db: Db, options: Options) {
       }
       chunks.push(part.value);
     }
+    return Buffer.concat(chunks).toString('utf8');
+  }
+
+  async function readBody(request: Request): Promise<Record<string, unknown>> {
+    const text = await readText(request);
     try {
-      const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+      const body = JSON.parse(text || '{}');
       if (body && typeof body === 'object' && !Array.isArray(body)) return body;
     } catch { /* fall through */ }
     throw new HttpError(400, 'Expected a JSON object');
@@ -359,6 +369,30 @@ export function createCore(db: Db, options: Options) {
       case 'GET me':
         return json(200, { user: sessionUser(request), admin: sessionUser(request) ? isAdmin(sessionUser(request)!.id) : undefined, limits: sessionUser(request) ? limitsFor(sessionUser(request)!.id) : undefined, devLogin: Boolean(options.devLogin), providers: (['github', 'google'] as const).filter((name) => options.oauth?.[name]) });
 
+      // ---- paying ----------------------------------------------------------
+      case 'GET billing': {
+        const user = requireUser(request);
+        if (!billing) return json(200, { available: false, plan: limitsFor(user.id).plan });
+        if (url.searchParams.get('recheck')) await billing.recheck(user.id).catch(() => {});
+        // The plan shown is the one in force: an admin has the paid limits without a subscription.
+        return json(200, { ...await billing.status(user.id, isAdmin(user.id)), plan: limitsFor(user.id).plan, limits: limitsFor(user.id) });
+      }
+
+      case 'POST billing-checkout': case 'POST billing-portal': {
+        const user = requireUser(request);
+        if (!billing) throw new HttpError(404, 'Not found');
+        const origin = options.publicUrl ?? url.origin;
+        const { period } = await readBody(request);
+        return json(200, { url: route === 'POST billing-portal' ? await billing.portal(user.id, origin) : await billing.checkout(user.id, isAdmin(user.id), period, origin) });
+      }
+
+      // From the payment service, not from a browser: believed by its signature alone.
+      case 'POST stripe-webhook': {
+        if (!billing) throw new HttpError(404, 'Not found');
+        await billing.webhook(await readText(request), request.headers.get('stripe-signature'));
+        return json(200, { received: true });
+      }
+
       // ---- signing in a command-line tool ---------------------------------
       // The tool asks for a read token and shows a code. The project's owner, signed in in a browser, sees the
       // same code and says yes. The tool, which alone holds the secret, then collects the token. The token is
@@ -426,6 +460,8 @@ export function createCore(db: Db, options: Options) {
       // Delete the account: every project it owns, its place in other people's projects, its sessions, and the account itself.
       case 'DELETE me': {
         const user = requireUser(request);
+        // The subscription ends with the account. If the payment service cannot be told, the account stays, so nobody pays for nothing.
+        await billing?.cancel(user.id);
         const owned = db.prepare('SELECT id FROM projects WHERE owner_id = ?').all(user.id) as { id: string }[];
         const joined = db.prepare('SELECT project_id AS id FROM members WHERE user_id = ?').all(user.id) as { id: string }[];
         for (const project of owned) rooms.drop(project.id);
@@ -720,7 +756,9 @@ export function createCore(db: Db, options: Options) {
       if (url.pathname.startsWith('/auth/')) return await auth(request, url);
       throw new HttpError(404, 'Not found');
     } catch (error) {
-      const status = error instanceof HttpError ? error.status : error instanceof URIError ? 400 : 500;
+      const status = error instanceof HttpError || error instanceof BillingError ? error.status : error instanceof URIError ? 400 : 500;
+      // What the payment service said stays in the log; the visitor gets the plain sentence.
+      if (error instanceof BillingError && 'detail' in error) console.error(`billing: ${(error as BillingError & { detail: string }).detail}`);
       if (status === 500) {
         console.error(error);
         alerts.report(error, `${request.method} ${routeName(new URL(request.url).pathname)}`);

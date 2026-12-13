@@ -4,6 +4,16 @@
 // the provider.
 import type { Options, ProviderName } from './core.ts';
 
+/** Payment settings: STRIPE_SECRET_KEY, STRIPE_PRICE_MONTHLY, STRIPE_PRICE_YEARLY and, once the webhook exists, STRIPE_WEBHOOK_SECRET. */
+export function stripeFrom(env: Record<string, unknown>): Options['stripe'] {
+  const value = (name: string): string | undefined => (typeof env[name] === 'string' && (env[name] as string).trim() !== '' ? (env[name] as string).trim() : undefined);
+  const key = value('STRIPE_SECRET_KEY');
+  const priceMonthly = value('STRIPE_PRICE_MONTHLY');
+  const priceYearly = value('STRIPE_PRICE_YEARLY');
+  if (!key || !priceMonthly || !priceYearly) return undefined;
+  return { key, priceMonthly, priceYearly, webhookSecret: value('STRIPE_WEBHOOK_SECRET'), apiUrl: value('STRIPE_API_URL') };
+}
+
 export function oauthFrom(env: Record<string, unknown>): NonNullable<Options['oauth']> {
   const oauth: NonNullable<Options['oauth']> = {};
   const value = (name: string): string | undefined => (typeof env[name] === 'string' && env[name] !== '' ? env[name] as string : undefined);

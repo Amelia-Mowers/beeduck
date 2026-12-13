@@ -71,6 +71,7 @@ export function accountMenu(user: User): HTMLElement {
         (family) => setTheme({ ...currentTheme(), family })),
       group<Mode>('Appearance', [['auto', 'Match system'], ['light', 'Light'], ['dark', 'Dark']], theme.mode,
         (mode) => setTheme({ ...currentTheme(), mode })),
+      h('a', { class: 'button menu-item', href: '#/plan', onclick: close }, 'Plan'),
       user.admin ? h('a', { class: 'button menu-item', href: '#/admin', onclick: close }, 'Accounts (admin)') : '',
       h('button', { type: 'button', class: 'menu-item', onclick: async () => {
         close();

@@ -92,6 +92,11 @@ input::placeholder { color: var(--muted); opacity: .8; }
 .welcome, .projects-page { max-width: 36rem; margin: 0 auto; padding: 12vh 20px 40px; display: grid; gap: 16px; align-content: start; }
 .projects-page { padding-top: 40px; }
 .link-page { padding-top: 8vh; }
+.plan-page { max-width: 36rem; margin: 0 auto; padding: 32px 20px 40px; display: grid; gap: 14px; align-content: start; }
+.plan-card { display: grid; gap: 10px; }
+.plan-card h2 { margin: 0; display: flex; align-items: center; gap: 10px; }
+.plan-card p { margin: 0; }
+.plan-allows { margin: 0; padding-left: 1.2em; display: grid; gap: 2px; }
 .link-code { font-family: var(--mono, ui-monospace, monospace); font-size: 2rem; letter-spacing: 0.12em; font-weight: 600; margin: 0; padding: 14px 18px; justify-self: start; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
 .admin-page { max-width: 52rem; margin: 0 auto; padding: 32px 20px 40px; display: grid; gap: 14px; align-content: start; }
 .admin-page input[type=search] { max-width: 20rem; }
