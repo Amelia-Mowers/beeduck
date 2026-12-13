@@ -9,8 +9,9 @@
   "routes": [{ "pattern": "beeduck.app", "custom_domain": true }],
   "assets": {
     "directory": "web/dist",
+    "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/raw/*", "/auth/*", "/sync/*"]
+    "run_worker_first": ["/api/*", "/raw/*", "/auth/*", "/sync/*", "/*.mp4"]
   },
   "durable_objects": { "bindings": [{ "name": "APP", "class_name": "BeeDuckApp" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BeeDuckApp"] }],

@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import * as encoding from 'lib0/encoding';
 import * as awarenessProtocol from 'y-protocols/awareness';
+import { ranged } from '../server/range.ts';
 import * as helpers from './helpers.ts';
 
 const server = helpers.testServer();
@@ -337,6 +338,17 @@ test('only the owner can delete a project, and nothing of it is left', async () 
   assert.equal((await call('GET', `/api/projects/${made}`, { cookie: mia })).status, 404);
   assert.equal((await call('GET', `/raw/${made}/files/notes.txt`, { headers: { authorization: `Bearer ${spare}` } })).status, 401);
   await assert.rejects(connect(made, mia), /refused 404/);
+});
+
+test('part of a file can be asked for, as video players do', () => {
+  const body = new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  const part = (range: string | null) => { const res = ranged(body, range, {}); return [res.status, res.headers.get('content-range')]; };
+  assert.deepEqual(part(null), [200, null]);
+  assert.deepEqual(part('bytes=2-5'), [206, 'bytes 2-5/10']);
+  assert.deepEqual(part('bytes=7-'), [206, 'bytes 7-9/10']);
+  assert.deepEqual(part('bytes=-3'), [206, 'bytes 7-9/10']);
+  assert.deepEqual(part('bytes=4-99'), [206, 'bytes 4-9/10']);
+  assert.deepEqual(part('bytes=12-'), [416, 'bytes */10']);
 });
 
 test('requests larger than the limit are refused', async () => {

@@ -9,6 +9,7 @@ import { WebSocketServer } from 'ws';
 import { createCore, HttpError, type Options as CoreOptions } from './core.ts';
 import type { Db } from './db.ts';
 import { openDb } from './node-db.ts';
+import { ranged } from './range.ts';
 import { HTTPS_ONLY, PAGE_HEADERS } from '../shared/headers.ts';
 
 export type Options = CoreOptions & { dbPath: string; port?: number; host?: string; staticDir?: string };
@@ -35,14 +36,14 @@ export async function startApp(options: Options): Promise<{ server: Server; port
     return new Request(url, { method: req.method, headers, ...(hasBody ? { body: Readable.toWeb(req) as ReadableStream, duplex: 'half' } : {}) } as RequestInit);
   }
 
-  async function staticFile(pathname: string): Promise<Response> {
+  async function staticFile(pathname: string, range: string | null): Promise<Response> {
     const relative = normalize(decodeURIComponent(pathname)).replace(/^[/\\]+/, '');
     // The app is the page at /app; any other address without a file name is the site's front page.
     const file = /^app\/?$/.test(relative) ? 'app.html' : relative === '' || !extname(relative) ? 'index.html' : relative;
     const full = join(staticDir, file);
     if (!full.startsWith(staticDir + sep)) throw new HttpError(404, 'Not found');
     try {
-      return new Response(await readFile(full), { status: 200, headers: { 'content-type': MIME[extname(file)] ?? 'application/octet-stream', ...pageHeaders } });
+      return ranged(await readFile(full), range, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream', ...pageHeaders });
     } catch {
       throw new HttpError(404, file === 'index.html' ? 'The web app is not built yet. Run: npm run build' : 'Not found');
     }
@@ -53,7 +54,7 @@ export async function startApp(options: Options): Promise<{ server: Server; port
     try {
       const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
       if (core.handles(pathname)) response = await core.fetch(asRequest(req));
-      else if (req.method === 'GET') response = await staticFile(pathname);
+      else if (req.method === 'GET') response = await staticFile(pathname, req.headers.range ?? null);
       else throw new HttpError(405, 'Method not allowed');
     } catch (error) {
       const status = error instanceof HttpError ? error.status : error instanceof URIError ? 400 : 500;

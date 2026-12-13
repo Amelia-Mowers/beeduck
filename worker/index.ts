@@ -11,8 +11,9 @@ import { DurableObject } from 'cloudflare:workers';
 import { createCore, HttpError, type Core } from '../server/core.ts';
 import { type Db, SCHEMA } from '../server/db.ts';
 import { oauthFrom } from '../server/env.ts';
+import { ranged } from '../server/range.ts';
 
-type Env = Record<string, unknown> & { APP: { idFromName(name: string): unknown; get(id: unknown): { fetch(request: Request): Promise<Response> } } };
+type Env = Record<string, unknown> & { ASSETS: { fetch(request: Request): Promise<Response> }; APP: { idFromName(name: string): unknown; get(id: unknown): { fetch(request: Request): Promise<Response> } } };
 type SqlStorage = { exec(sql: string, ...bindings: unknown[]): { toArray(): unknown[] } };
 
 /** The database interface of the core, over a Durable Object's SQLite storage. */
@@ -82,7 +83,15 @@ export class BeeDuckApp extends DurableObject {
 }
 
 export default {
-  fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    // Cloudflare's file serving sends whole files only; a video must also be served in parts.
+    if (url.pathname.endsWith('.mp4')) {
+      const file = await env.ASSETS.fetch(new Request(url, { method: 'GET' }));
+      if (!file.ok || !(file.headers.get('content-type') ?? '').startsWith('video/')) return new Response('Not found', { status: 404 });
+      const headers: Record<string, string> = { 'content-type': 'video/mp4', 'cache-control': 'public, max-age=3600' };
+      return ranged(new Uint8Array(await file.arrayBuffer()), request.headers.get('range'), headers);
+    }
     return env.APP.get(env.APP.idFromName('main')).fetch(request);
   },
 };
