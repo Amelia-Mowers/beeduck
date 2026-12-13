@@ -8,6 +8,7 @@ import * as encoding from 'lib0/encoding';
 import * as decoding from 'lib0/decoding';
 import { type Db, filesAt, settingsAt, transaction, validPath } from './db.ts';
 import { cleanTypes, DEFAULT_TYPES, type Settings } from '../shared/filetypes.ts';
+import { validPresence } from '../shared/presence.ts';
 
 const MESSAGE_SYNC = 0;
 const MESSAGE_AWARENESS = 1;
@@ -74,15 +75,6 @@ export class Room {
       if (conn) {
         for (const id of added) conn.clientIds.add(id);
         for (const id of removed) conn.clientIds.delete(id);
-        // A caret carries its owner's name. Nobody may show another member's, or hold a crowd of carets.
-        const named = [...added, ...updated].some((id) => {
-          const user = (this.awareness.getStates().get(id) as { user?: { name?: unknown } } | undefined)?.user;
-          return user !== undefined && user.name !== conn.login;
-        });
-        if (named || conn.clientIds.size > 8) {
-          const socket = origin as Socket;
-          queueMicrotask(() => { this.disconnect(socket); socket.close(1008, 'bad presence'); });
-        }
       }
       const encoder = encoding.createEncoder();
       encoding.writeVarUint(encoder, MESSAGE_AWARENESS);
@@ -207,7 +199,10 @@ export class Room {
           }
         } else if (type === MESSAGE_AWARENESS) {
           if (data.byteLength > 16 * 1024) return ws.close(1009, 'presence too large');
-          awarenessProtocol.applyAwarenessUpdate(this.awareness, decoding.readVarUint8Array(decoder), ws);
+          const update = decoding.readVarUint8Array(decoder);
+          // Checked before anyone else is told: what is refused here never reaches another person.
+          if (!this.presenceAllowed(update, conn)) return this.end(ws, 'bad presence');
+          awarenessProtocol.applyAwarenessUpdate(this.awareness, update, ws);
         }
       } catch {
         ws.close(1003, 'bad message');
@@ -233,6 +228,34 @@ export class Room {
     if (!conn) return;
     awarenessProtocol.removeAwarenessStates(this.awareness, [...conn.clientIds], null);
     this.conns.delete(ws);
+  }
+
+  /**
+   * Whether a presence message may be passed on. A person speaks only for
+   * their own carets: under their own name and colours, a handful at most,
+   * and never under a number another connection is using.
+   *
+   * The usual client also sends back what it was just told about other people.
+   * That is old news here, changes nothing, and is passed over; only what
+   * would change someone's presence is judged.
+   */
+  private presenceAllowed(update: Uint8Array, conn: Conn): boolean {
+    const decoder = decoding.createDecoder(update);
+    const entries = decoding.readVarUint(decoder);
+    if (entries > MAX_CONNECTIONS * 8) return false;
+    const mine = new Set(conn.clientIds);
+    for (let i = 0; i < entries; i++) {
+      const id = decoding.readVarUint(decoder);
+      const clock = decoding.readVarUint(decoder);
+      const state: unknown = JSON.parse(decoding.readVarString(decoder));
+      const known = this.awareness.meta.get(id);
+      const news = !known || clock > known.clock || (clock === known.clock && state === null && this.awareness.getStates().has(id));
+      if (!news) continue;
+      if (!validPresence(state, conn.login)) return false;
+      for (const other of this.conns.values()) if (other !== conn && other.clientIds.has(id)) return false;
+      mine.add(id);
+    }
+    return mine.size <= 8 && !decoding.hasContent(decoder);
   }
 
   private end(ws: Socket, reason: string): void {

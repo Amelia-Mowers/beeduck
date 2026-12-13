@@ -6,6 +6,7 @@ import * as Y from 'yjs';
 import * as encoding from 'lib0/encoding';
 import * as awarenessProtocol from 'y-protocols/awareness';
 import { ranged } from '../server/range.ts';
+import { colorFor, lightFor } from '../shared/presence.ts';
 import * as helpers from './helpers.ts';
 
 const server = helpers.testServer();
@@ -323,6 +324,69 @@ test('a caret cannot carry another member\'s name', async () => {
   a.ws.send(encoding.toUint8Array(encoder));
   assert.equal(await closed, 1008);
   awareness.destroy();
+});
+
+test('presence that is not a person\'s own is refused before anyone else sees it', async () => {
+  const watcher = await connect(projectId, mia);
+  const seen: string[] = [];
+  watcher.ws.on('message', (data: ArrayBuffer) => { if (new Uint8Array(data)[0] === 1) seen.push(Buffer.from(data).toString('latin1')); });
+  const watching = new awarenessProtocol.Awareness(watcher.doc);
+  const say = (ws: { send(data: Uint8Array): void }, awareness: awarenessProtocol.Awareness, ids: number[]): void => {
+    const encoder = encoding.createEncoder();
+    encoding.writeVarUint(encoder, 1);
+    encoding.writeVarUint8Array(encoder, awarenessProtocol.encodeAwarenessUpdate(awareness, ids));
+    ws.send(encoding.toUint8Array(encoder));
+  };
+  watching.setLocalState({ user: { name: 'mia', color: colorFor('mia'), colorLight: lightFor('mia') }, cell: { path: 'data/items.csv', row: 1, column: 2 } });
+  say(watcher.ws, watching, [watcher.doc.clientID]);
+
+  const bad: Record<string, unknown>[] = [
+    { user: { name: 'sam', color: 'red; background: url(https://elsewhere.example/MARK)' } },
+    { user: { name: 'sam', color: colorFor('sam'), colorLight: 'MARK' } },
+    { user: { name: 'sam', color: colorFor('mia') } },
+    { user: { name: 'sam', extra: 'MARK' } },
+    { user: { name: 'sam' }, banner: 'MARK' },
+    { user: { name: 'sam' }, cell: { path: 'x'.repeat(201), row: 0, column: 0 } },
+    { user: { name: 'sam' }, cell: { path: 'MARK', row: -1, column: 0 } },
+    { user: { name: 'sam' }, cursor: { anchor: 'MARK', head: {} } },
+  ];
+  for (const state of bad) {
+    const peer = await connect(projectId, sam);
+    const closed = new Promise<number>((resolve) => peer.ws.on('close', (code: number) => resolve(code)));
+    const awareness = new awarenessProtocol.Awareness(peer.doc);
+    awareness.setLocalState(state);
+    say(peer.ws, awareness, [peer.doc.clientID]);
+    assert.equal(await closed, 1008, JSON.stringify(state));
+    awareness.destroy();
+  }
+  // Nor may anyone speak under the number of someone else's caret.
+  const thief = await connect(projectId, sam);
+  const stolen = new Promise<number>((resolve) => thief.ws.on('close', (code: number) => resolve(code)));
+  const inner = encoding.createEncoder();
+  encoding.writeVarUint(inner, 1);
+  encoding.writeVarUint(inner, watcher.doc.clientID);
+  encoding.writeVarUint(inner, 99);
+  encoding.writeVarString(inner, 'null');
+  const encoder = encoding.createEncoder();
+  encoding.writeVarUint(encoder, 1);
+  encoding.writeVarUint8Array(encoder, encoding.toUint8Array(inner));
+  thief.ws.send(encoding.toUint8Array(encoder));
+  assert.equal(await stolen, 1008);
+
+  // An honest one is passed on as it was sent.
+  const honest = await connect(projectId, sam);
+  const mine = new awarenessProtocol.Awareness(honest.doc);
+  mine.setLocalState({ user: { name: 'sam', color: colorFor('sam'), colorLight: lightFor('sam') }, cursor: null, cell: null });
+  say(honest.ws, mine, [honest.doc.clientID]);
+  await eventually(() => assert.ok(seen.some((message) => message.includes(colorFor('sam')))));
+  // The usual client also sends back what it was told about others. That changes nothing and costs it nothing.
+  const echoed = new Promise<string>((resolve) => { honest.ws.on('close', () => resolve('closed')); setTimeout(() => resolve('open'), 300); });
+  say(honest.ws, watching, [watcher.doc.clientID]);
+  assert.equal(await echoed, 'open');
+  assert.equal(seen.some((message) => message.includes('MARK') || message.includes('x'.repeat(50))), false, 'nothing refused reached the other person');
+  assert.equal(watcher.ws.readyState, 1, 'whose own caret is still theirs');
+  for (const made of [watching, mine]) made.destroy();
+  await Promise.all([watcher.close(), honest.close()]);
 });
 
 test('members can be removed, and lose their live connection', async () => {

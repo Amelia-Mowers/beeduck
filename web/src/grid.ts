@@ -1,9 +1,10 @@
 // A table view of a CSV file. It is another way of typing into the same shared
 // text as the code view: each change touches only the characters of one cell.
 import * as Y from 'yjs';
-import { addColumn, addRow, readCsv, removeRow, setCell, type TextEdit } from '../../shared/csv.ts';
+import { addColumn, addRow, fitsTable, readCsv, removeRow, setCell, type TextEdit } from '../../shared/csv.ts';
 import type { Awareness } from 'y-protocols/awareness';
 import { h, icon, put } from './ui.ts';
+import { colorFor } from '../../shared/presence.ts';
 
 export type Grid = { destroy: () => void };
 
@@ -13,7 +14,7 @@ const isNumber = (value: string): boolean => value.trim() !== '' && Number.isFin
 export type Presence = { awareness: Awareness; path: string };
 type Place = { path: string; row: number; column: number };
 
-export function mountGrid(parent: HTMLElement, text: Y.Text, readOnly = false, presence?: Presence): Grid {
+export function mountGrid(parent: HTMLElement, text: Y.Text, readOnly = false, presence?: Presence, tooLarge: () => void = () => {}): Grid {
   const origin = {};
   const undo = new Y.UndoManager(text, { trackedOrigins: new Set([origin]) });
   const table = h('table', { class: 'grid' });
@@ -47,12 +48,13 @@ export function mountGrid(parent: HTMLElement, text: Y.Text, readOnly = false, p
     if (!presence) return;
     for (const [clientId, state] of presence.awareness.getStates()) {
       const cell = state.cell as Place | null | undefined;
-      const user = state.user as { name?: unknown; color?: unknown } | undefined;
+      const user = state.user as { name?: unknown } | undefined;
       if (clientId === presence.awareness.clientID || !cell || cell.path !== presence.path || typeof user?.name !== 'string') continue;
       const holder = input(Number(cell.row), Number(cell.column))?.parentElement;
       if (!holder || holder.classList.contains('peer')) continue;
       holder.classList.add('peer');
-      holder.style.setProperty('--peer', typeof user.color === 'string' ? user.color : 'currentColor');
+      // The colour is worked out here from the name, never taken from what the other side sent.
+      holder.style.setProperty('--peer', colorFor(user.name));
       holder.append(h('span', { class: 'peer-name' }, user.name));
     }
   }
@@ -83,7 +85,10 @@ export function mountGrid(parent: HTMLElement, text: Y.Text, readOnly = false, p
 
   function render(): void {
     const rows = readCsv(text.toString());
-    const width = Math.max(1, ...rows.map((row) => row.cells.length));
+    // Someone's edit can make the table too large to draw: hand over to the text view before building anything.
+    if (!fitsTable(rows)) return tooLarge();
+    let width = 1;
+    for (const row of rows) if (row.cells.length > width) width = row.cells.length;
     const next = `${rows.length}x${width}`;
     if (next !== shape) {
       const active = document.activeElement instanceof HTMLInputElement && table.contains(document.activeElement) ? document.activeElement : null;

@@ -1,5 +1,5 @@
 // Entry point: routing, sign-in, and the project list.
-import { accountMenu, api, fileHash, type User } from './shared.ts';
+import { accountMenu, announceAccountChange, api, ApiError, fileHash, onAccountChange, type User } from './shared.ts';
 import { brandMark, h, inlineForm, put } from './ui.ts';
 import { applyTheme } from './themes.ts';
 import { openWorkspace, type Workspace } from './workspace.ts';
@@ -7,6 +7,8 @@ import { openWorkspace, type Workspace } from './workspace.ts';
 const app = document.querySelector<HTMLDivElement>('#app')!;
 let workspace: Workspace | null = null;
 let routing = 0;
+/** The account the page on screen was drawn for; null when nothing private is showing. */
+let shownFor: number | null = null;
 
 function page(...children: (Node | string)[]): void {
   workspace?.destroy();
@@ -24,6 +26,7 @@ function signInView(devLogin: boolean, providers: string[]): void {
     hint: 'Development sign-in is on for this server. Lowercase letters, digits and dashes.',
     submit: async (login) => {
       await api('POST', '/dev-login', { login: login.toLowerCase() });
+      announceAccountChange();
       await route();
     },
   });
@@ -66,10 +69,42 @@ async function projectsView(user: User): Promise<void> {
   if (!projects.length) create.querySelector('input')?.focus();
 }
 
+/** Take everything private off the screen and start again from who is signed in now. */
+function startOver(): void {
+  shownFor = null;
+  page(h('main', { class: 'welcome' }, h('p', { class: 'lede' }, 'Checking who is signed in…')));
+  void route();
+}
+
+/**
+ * A tab that was in the background may be showing an account that has since
+ * signed out, here or in another tab. Ask again before leaving it on screen.
+ * Not reaching the server says nothing either way, so the page stays.
+ */
+async function recheckAccount(): Promise<void> {
+  if (shownFor === null) return;
+  let me: { user: User | null };
+  try {
+    me = await api('GET', '/me');
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 0) return;
+    return startOver();
+  }
+  if ((me.user?.id ?? null) !== shownFor) startOver();
+}
+
 async function route(): Promise<void> {
   const turn = ++routing;
   const match = /^#\/p\/([a-f0-9]+)(?:\/(.+))?$/.exec(location.hash);
-  const path = match?.[2] ? match[2].split('/').map(decodeURIComponent).join('/') : null;
+  let path: string | null = null;
+  try {
+    path = match?.[2] ? match[2].split('/').map(decodeURIComponent).join('/') : null;
+  } catch {
+    // A link cut short or mangled on the way: say so, and offer the way back.
+    return page(h('main', { class: 'welcome' }, h('h1', {}, 'This link is broken'),
+      h('p', { class: 'lede' }, 'The address of the file is not complete. It may have been cut short when it was copied.'),
+      h('a', { class: 'button primary', href: match ? fileHash(match[1]) : '#/' }, match ? 'Open the project' : 'Back to projects')));
+  }
   // Moving between files of the open project must not rebuild the workspace.
   if (match && workspace?.projectId === match[1]) return workspace.navigate(path);
 
@@ -81,15 +116,22 @@ async function route(): Promise<void> {
       h('button', { class: 'primary', onclick: () => void route() }, 'Try again')));
   }
   if (turn !== routing) return;
+  shownFor = me.user?.id ?? null;
   if (!me.user) return signInView(me.devLogin, me.providers ?? []);
   if (!match) return projectsView(me.user);
 
   page(h('main', { class: 'welcome' }, h('p', { class: 'lede' }, 'Opening project…')));
-  const opened = await openWorkspace(app, me.user, match[1], path);
+  // The workspace calls back when the server says this person may no longer have the project open.
+  const opened = await openWorkspace(app, me.user, match[1], path, startOver);
   if (turn !== routing) return opened?.destroy();
   workspace = opened;
 }
 
 applyTheme();
 window.addEventListener('hashchange', () => void route());
+// Signed out, signed in or deleted in another tab: nothing of the old account stays on this one.
+onAccountChange(startOver);
+// Back from the background or from the browser's page cache: check the account before carrying on.
+document.addEventListener('visibilitychange', () => { if (!document.hidden) void recheckAccount(); });
+window.addEventListener('pageshow', (event) => { if (event.persisted) void recheckAccount(); });
 void route();

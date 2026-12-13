@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addColumn, addRow, applyEdit, readCsv, removeRow, setCell, writeCell, type TextEdit } from '../shared/csv.ts';
+import { addColumn, addRow, applyEdit, fitsTable, MAX_TABLE_CELLS, readCsv, removeRow, setCell, tableCells, writeCell, type Row, type TextEdit } from '../shared/csv.ts';
 
 const SAMPLE = 'id,name,damage\nsword,Sword,7\nmaul,"Maul, ""the big one""",12.5\n';
 const values = (text: string): string[][] => readCsv(text).map((row) => row.cells.map((cell) => cell.value));
@@ -52,4 +52,19 @@ test('csv: any cell survives being written and read back', () => {
     assert.equal(read.length, 3, JSON.stringify(text));
     assert.equal(read[row][column], value, JSON.stringify(text));
   }
+});
+
+test('csv: a table is drawn only up to a number of cells, counted as it would be drawn', () => {
+  // Rows are made by hand: the point is the count, not parsing or building anything large.
+  const rows = (count: number, width: number): Row[] => Array.from({ length: count }, () => ({ from: 0, to: 0, cells: { length: width } as Row['cells'] }));
+  assert.equal(tableCells(readCsv('a,b,c\n1,2,3\n')), 6);
+  assert.equal(tableCells([]), 0);
+  assert.equal(fitsTable(rows(MAX_TABLE_CELLS / 4, 4)), true, 'exactly the limit fits');
+  assert.equal(fitsTable(rows(MAX_TABLE_CELLS / 4 + 1, 4)), false, 'one row more does not');
+  // A ragged file: small in bytes, huge as a rectangle, because every row is drawn as wide as the widest.
+  const ragged = [...rows(5_000, 1), ...rows(1, 5_000)];
+  assert.equal(tableCells(ragged), 5_001 * 5_000);
+  assert.equal(fitsTable(ragged), false);
+  assert.equal(fitsTable(readCsv(`${','.repeat(MAX_TABLE_CELLS)}\n`)), false);
+  assert.equal(fitsTable(readCsv(`${','.repeat(MAX_TABLE_CELLS - 1)}\n`)), true);
 });

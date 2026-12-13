@@ -43,6 +43,22 @@ export function readCsv(text: string): Row[] {
 }
 
 /** A value as it is written in the file: quoted only when it has to be. */
+/** The most cells the table view draws. Past this a file is shown as text, which costs what its size says. */
+export const MAX_TABLE_CELLS = 20_000;
+
+/**
+ * How many cells a table of these rows has: every row is drawn as wide as the
+ * widest, so one long row among many short ones makes a table far larger than
+ * the file.
+ */
+export function tableCells(rows: Row[]): number {
+  let width = 1;
+  for (const row of rows) if (row.cells.length > width) width = row.cells.length;
+  return rows.length * width;
+}
+
+export const fitsTable = (rows: Row[]): boolean => tableCells(rows) <= MAX_TABLE_CELLS;
+
 export function writeCell(value: string): string {
   return /[",\n\r]/.test(value) || value !== value.trim() ? `"${value.replaceAll('"', '""')}"` : value;
 }

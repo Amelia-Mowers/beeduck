@@ -1,8 +1,24 @@
 // Pieces every screen uses: the API client, the account menu, path rules.
 import { h, menuButton, toast, errorMessage, confirmButton } from './ui.ts';
+import { colorFor } from '../../shared/presence.ts';
 import { currentTheme, FAMILIES, setTheme, type Mode } from './themes.ts';
 
 export type User = { id: number; login: string };
+
+/** A request that did not succeed. `status` 0 means the server was not reached at all, which says nothing about access. */
+export class ApiError extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+// Tabs of one browser share one sign-in: when it changes in one, the others are told.
+const accountChannel = 'BroadcastChannel' in globalThis ? new BroadcastChannel('beeduck-account') : null;
+/** Tell this browser's other tabs that the sign-in changed: signed out, signed in, account deleted. */
+export const announceAccountChange = (): void => accountChannel?.postMessage('changed');
+export const onAccountChange = (listener: () => void): void => accountChannel?.addEventListener('message', listener);
 
 export async function api<T = any>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
@@ -13,10 +29,10 @@ export async function api<T = any>(method: string, path: string, body?: unknown)
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch {
-    throw new Error('Could not reach the server. Check your connection and try again.');
+    throw new ApiError('Could not reach the server. Check your connection and try again.', 0);
   }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error ?? `Request failed (${res.status})`);
+  if (!res.ok) throw new ApiError(data.error ?? `Request failed (${res.status})`, res.status);
   return data;
 }
 
@@ -27,11 +43,7 @@ export function validPath(path: string): boolean {
     && path.split('/').every((part) => part !== '' && part !== '.' && part !== '..' && part.trim() === part);
 }
 
-export function colorFor(login: string): string {
-  let hash = 0;
-  for (const char of login) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
-  return `hsl(${hash % 360} 60% 40%)`;
-}
+export { colorFor } from '../../shared/presence.ts';
 
 export const fileHash = (projectId: string, path?: string | null): string =>
   `#/p/${projectId}${path ? `/${path.split('/').map(encodeURIComponent).join('/')}` : ''}`;
@@ -63,6 +75,7 @@ export function accountMenu(user: User): HTMLElement {
         close();
         try {
           await api('POST', '/logout');
+          announceAccountChange();
           location.hash = '#/';
           location.reload();
         } catch (e) { toast(errorMessage(e), { error: true }); }
@@ -72,6 +85,7 @@ export function accountMenu(user: User): HTMLElement {
         confirmButton('Delete account…', 'Delete account and my projects', async () => {
           try {
             await api('DELETE', '/me');
+            announceAccountChange();
             location.href = '/';
           } catch (e) { toast(errorMessage(e), { error: true }); }
         })),

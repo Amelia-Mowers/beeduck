@@ -12,10 +12,12 @@ import { forceLinting, linter, lintGutter, type Diagnostic } from '@codemirror/l
 import { cleanType, cleanTypes, DEFAULT_TYPES, typeFor, validPattern, type FileType, type Settings } from '../../shared/filetypes.ts';
 import { dataProblems } from './checks.ts';
 import { mountGrid, type Grid } from './grid.ts';
+import { fitsTable, MAX_TABLE_CELLS, readCsv } from '../../shared/csv.ts';
 import { loadGrammar, syntax, syntaxErrorsIn, type Reader } from './syntax.ts';
-import { accountMenu, api, colorFor, fileHash, PATH_RULES, validPath, type User } from './shared.ts';
+import { accountMenu, api, ApiError, colorFor, fileHash, PATH_RULES, validPath, type User } from './shared.ts';
 import { confirmButton, copyText, errorMessage, h, icon, iconButton, inlineForm, put, timeAgo, toast } from './ui.ts';
 import { editorTheme } from './themes.ts';
+import { lightFor } from '../../shared/presence.ts';
 
 export type Workspace = { projectId: string; navigate: (path: string | null) => void; destroy: () => void };
 
@@ -102,7 +104,7 @@ async function languageFor(type: FileType, engine: () => Diagnostic[] = () => []
   return extensions;
 }
 
-export async function openWorkspace(root: HTMLElement, user: User, projectId: string, initialPath: string | null): Promise<Workspace | null> {
+export async function openWorkspace(root: HTMLElement, user: User, projectId: string, initialPath: string | null, denied: () => void = () => {}): Promise<Workspace | null> {
   let info: ProjectInfo;
   try {
     info = await api<ProjectInfo>('GET', `/projects/${projectId}`);
@@ -118,9 +120,9 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   // File types are project settings, synced like the files are.
   const settingsMap = doc.getMap<string>('settings');
   const fileTypes = doc.getMap<string>('fileTypes');
-  const provider = new WebsocketProvider(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/sync`, projectId, doc);
-  const color = colorFor(user.login);
-  provider.awareness.setLocalStateField('user', { name: user.login, color, colorLight: color.replace('40%)', '40% / .25)') });
+  // Tabs do not pass edits to each other directly: everything goes through the server, which knows who may have it.
+  const provider = new WebsocketProvider(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/sync`, projectId, doc, { disableBc: true });
+  provider.awareness.setLocalStateField('user', { name: user.login, color: colorFor(user.login), colorLight: lightFor(user.login) });
 
   let wantedPath = initialPath;
   let openPath: string | null = null;
@@ -135,6 +137,8 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   let version = info.project.version;
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let revealedToken: string | null = null;
+  /** Counts requests for a new token and dismissals, so a late answer to an abandoned request is not shown. */
+  let tokenAsk = 0;
   let opening = 0;
   let selfChange: 'rename' | 'delete' | null = null;
   let wasEmpty: boolean | null = null;
@@ -283,15 +287,21 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     filebar.hidden = false;
     put(crumb, ...path.split('/').flatMap((part, i, all) => [h('span', { class: i === all.length - 1 ? 'leaf' : '' }, part), i < all.length - 1 && h('span', { class: 'sep' }, '/')]));
     showSaved();
-    viewPick.hidden = type.format !== 'csv';
-    const asTable = type.format === 'csv' && !csvAsText;
+    // A table is drawn only while it is small enough to draw; past that the file is shown as text.
+    const tooLarge = type.format === 'csv' && !fitsTable(readCsv(text.toString()));
+    viewPick.hidden = type.format !== 'csv' || tooLarge;
+    if (tooLarge && !csvAsText) {
+      banner.hidden = false;
+      put(banner, h('span', {}, `This file has more than ${MAX_TABLE_CELLS.toLocaleString('en')} cells, which is too many to show as a table. It is shown as text.`));
+    }
+    const asTable = type.format === 'csv' && !csvAsText && !tooLarge;
     for (const button of viewPick.querySelectorAll('button')) button.setAttribute('aria-pressed', String((button.dataset.view === 'Table') === asTable));
     if (asTable) {
       view?.destroy();
       view = null;
       grid?.destroy();
       put(stage);
-      grid = mountGrid(stage, text, !info.canEdit, { awareness: provider.awareness, path });
+      grid = mountGrid(stage, text, !info.canEdit, { awareness: provider.awareness, path }, () => { if (openPath === path) void open(path); });
     } else {
       mount(text.toString(), [keymap.of(yUndoManagerKeymap), language.of(extensions), yCollab(text, provider.awareness, { undoManager: new Y.UndoManager(text) }),
         ...(info.canEdit ? [] : [EditorState.readOnly.of(true)])]);
@@ -603,7 +613,10 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   // ---- side panel ---------------------------------------------------------
 
   function showTab(next: Tab | null): void {
+    // A token on show is put away whenever the panel closes or moves on, and an answer still on its way is ignored.
+    if (next !== tab) { revealedToken = null; tokenAsk++; }
     tab = next;
+    if (!tab) put(panel);
     for (const [name, button] of Object.entries(tabButtons)) button.setAttribute('aria-pressed', String(name === tab));
     panel.hidden = !tab;
     if (tab) void renderPanel();
@@ -765,6 +778,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
         if (info.isOwner) ({ tokens } = await api('GET', `/projects/${projectId}/tokens`));
       } catch { /* show what we have */ }
       if (tab !== showing) return;
+      if (!info.isOwner) revealedToken = null;
       const owner = info.members.find((m) => m.owner)?.login;
       const newRole = h('select', { 'aria-label': 'What they can do' }, h('option', { value: 'editor' }, 'Can edit'), h('option', { value: 'viewer' }, 'Can view'));
       const example = revealedToken && `curl -H "Authorization: Bearer ${revealedToken}" \\\n  ${location.origin}/raw/${projectId}/manifest`;
@@ -813,13 +827,17 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
             h('button', { type: 'button', onclick: () => { revealedToken = null; void renderPanel(); } }, 'Done')),
           h('small', {}, 'Use it like this:'), h('pre', {}, example)),
         info.isOwner && inlineForm({ label: 'New token', placeholder: 'What is it for? e.g. godot-laptop', action: 'Create', submit: async (label) => {
-          ({ token: revealedToken } = await api('POST', `/projects/${projectId}/tokens`, { label }));
+          const ask = ++tokenAsk;
+          const { token } = await api('POST', `/projects/${projectId}/tokens`, { label });
+          if (ask !== tokenAsk || tab !== 'access') return;
+          revealedToken = token;
           await renderPanel();
         } }),
         info.isOwner && h('ul', { class: 'list' }, ...tokens.map((token) => h('li', { class: 'item static' },
           h('span', {}, h('strong', {}, token.label), h('small', {}, token.last_used_at ? `Last used ${timeAgo(token.last_used_at)}` : `Created ${timeAgo(token.created_at)}, never used`)),
           confirmButton('Revoke', 'Revoke token', async () => {
             try {
+              revealedToken = null;
               await api('DELETE', `/projects/${projectId}/tokens/${token.id}`);
               toast(`Token ${token.label} revoked.`);
             } catch (e) { toast(errorMessage(e), { error: true }); }
@@ -863,14 +881,32 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
 
   let everConnected = false;
   let wasConnected = false;
+  let rechecking = false;
+  /**
+   * Signed out, removed from the project, or given another role while this tab
+   * was open. A refusal from the server ends the workspace at once; not
+   * reaching the server is only a lost connection, and the tab waits.
+   */
+  async function recheckAccess(): Promise<void> {
+    if (rechecking) return;
+    rechecking = true;
+    try {
+      const now = await api<ProjectInfo>('GET', `/projects/${projectId}`);
+      if (now.canEdit !== info.canEdit) location.reload();
+    } catch (e) {
+      if (e instanceof ApiError && e.status !== 0 && e.status < 500 && e.status !== 429) denied();
+    } finally {
+      rechecking = false;
+    }
+  }
   provider.on('status', ({ status: state }: { status: string }) => {
     const live = state === 'connected';
     everConnected ||= live;
     status.textContent = live ? 'Live' : everConnected ? 'Offline' : 'Connecting…';
     status.className = `pill ${live ? 'ok' : everConnected ? 'bad' : ''}`;
     offline.hidden = live || !everConnected;
-    // The owner may have changed what this person can do while they were away: start again under the new role.
-    if (live && wasConnected) void api<ProjectInfo>('GET', `/projects/${projectId}`).then((now) => { if (now.canEdit !== info.canEdit) location.reload(); }, () => {});
+    // The connection came back or was closed: ask what this person may do now.
+    if (wasConnected && state !== 'connecting') void recheckAccess();
     wasConnected ||= live;
   });
   provider.on('sync', (synced: boolean) => { if (synced && !openPath) navigate(wantedPath); });
@@ -898,9 +934,13 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       clearTimeout(saveTimer);
       clearInterval(reportTimer);
       document.removeEventListener('keydown', onKey);
+      revealedToken = null;
+      tokenAsk++;
       view?.destroy();
+      grid?.destroy();
       provider.destroy();
       doc.destroy();
+      put(root);
     },
   };
 }
