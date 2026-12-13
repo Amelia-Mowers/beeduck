@@ -233,7 +233,7 @@ button.item { display: grid; gap: 0; justify-content: stretch; }
 .game-problem:hover, .game-problem:focus-visible { background: color-mix(in srgb, var(--danger) 18%, var(--bg)); }
 
 /* Sign-in choices, each in its provider's own colours. */
-.providers { display: grid; gap: 10px; }
+.providers { display: grid; gap: 10px; justify-content: start; grid-template-columns: minmax(0, 17rem); }
 .providers + * { margin-top: 14px; }
 .signin { display: flex; align-items: center; justify-content: center; gap: 12px; min-height: 44px; padding: 0 16px; border-radius: 8px; border: 1px solid; text-decoration: none; font-size: 15px; font-weight: 700; }
 .signin .brand-mark { display: inline-flex; }
