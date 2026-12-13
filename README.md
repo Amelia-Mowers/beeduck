@@ -245,7 +245,8 @@ The logo is in `assets/`.
 - `worker/` — the Cloudflare host: a Worker and a Durable Object around the
   same core.
 - `shared/` — file type rules used by both the server and the browser.
-- `web/` — the browser app, bundled by esbuild, and the grammars it ships.
+- `web/` — the browser app (served at `/app`), bundled by esbuild, the grammars
+  it ships, and the site at the root address (`web/site`).
 - `cli/` — the `beeduck` command-line tool, with no dependencies.
 - `godot/` — the Godot addon (`addons/beeduck`), a demo scene and a test probe.
 - `test/` — server, command-line and Godot tests (`node --test`). The Godot

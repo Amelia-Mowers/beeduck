@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BeeDuck: edit game dialogue and data together, live in the game</title>
+  <meta name="description" content="BeeDuck is a shared editor for a game's dialogue and data. The team edits the same files at the same time, and the running game picks up the changes.">
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/site.css">
+  <script src="/site.js"></script>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/"><img src="/logo.svg" alt="" width="34" height="34"><span>Bee<b>Duck</b></span></a>
+    <nav>
+      <a href="https://github.com/Amelia-Mowers/beeduck">GitHub</a>
+      <a class="button" href="/app">Open the app</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="lead">
+      <h1>Changing one line of a game shouldn’t take <em>three people.</em></h1>
+      <p>BeeDuck is a shared editor for a game’s dialogue and data. Writers and designers edit the files in the browser, and the game reads them while it runs.</p>
+      <p class="actions"><a class="button big" href="/app">Open the app</a><a class="plain" href="https://github.com/Amelia-Mowers/beeduck">Read the code on GitHub</a></p>
+    </section>
+
+    <video class="film" controls preload="none" poster="/poster.jpg" width="1920" height="1080">
+      <source src="/trailer.mp4" type="video/mp4">
+    </video>
+
+    <section class="points">
+      <div><h2>Edit together</h2><p>Everyone on the team works in the same files at the same time and sees each other’s changes as they are typed.</p></div>
+      <div><h2>See it in the game</h2><p>A game in development loads its content from BeeDuck, so a rewritten line or a new number shows up while the game is running.</p></div>
+      <div><h2>Tables for data</h2><p>Item and enemy data open as a table. Change a cell and the game uses the new value.</p></div>
+      <div><h2>The game checks every change</h2><p>If a change would break the game, the game says why in the editor and keeps the last version that worked.</p></div>
+      <div><h2>Versions for playtests</h2><p>Tag the state of the project. A build set to that tag stays on it while the team keeps editing.</p></div>
+      <div><h2>Works from a phone</h2><p>Fixing a typo does not need a laptop.</p></div>
+    </section>
+
+    <section class="state">
+      <h2>Where it stands</h2>
+      <p>BeeDuck is early. It works with Godot 4 today through an addon, and with any other tool through plain web requests. It is open source under the MIT licence, and you can run it on your own server.</p>
+    </section>
+  </main>
+
+  <footer><span>BeeDuck is open source.</span> <a href="https://github.com/Amelia-Mowers/beeduck">github.com/Amelia-Mowers/beeduck</a></footer>
+</body>
+</html>

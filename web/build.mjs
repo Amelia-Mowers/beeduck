@@ -37,7 +37,9 @@ if (import.meta.main) {
     sourcemap: true,
     outfile: join(dist, 'app.js'),
   });
-  await cp(join(web, 'index.html'), join(dist, 'index.html'));
+  // The site is the root page; the app is the page at /app.
+  await cp(join(web, 'app.html'), join(dist, 'app.html'));
+  for (const file of ['index.html', 'site.css', 'site.js', 'poster.jpg', 'trailer.mp4']) await cp(join(web, 'site', file), join(dist, file));
   // Cloudflare serves these files itself and reads the headers for them from this list; the Node server adds the same ones.
   const { PAGE_HEADERS, HTTPS_ONLY } = await import('../shared/headers.ts');
   await writeFile(join(dist, '_headers'), `/*\n${Object.entries({ ...PAGE_HEADERS, ...HTTPS_ONLY }).map(([name, value]) => `  ${name}: ${value}`).join('\n')}\n`);

@@ -280,7 +280,7 @@ async function signInWith(name: string, code: string, tamper = false): Promise<{
 test('sign-in with GitHub and Google makes one account per person', async () => {
   assert.deepEqual((await call('GET', '/api/me')).data.providers, ['github', 'google']);
   const first = await signInWith('github', 'gh-code');
-  assert.equal(first.location, '/');
+  assert.equal(first.location, '/app');
   assert.equal((await call('GET', '/api/me', { cookie: first.cookie! })).data.user.login, 'octo-cat');
   const again = await signInWith('github', 'gh-code');
   assert.deepEqual((await call('GET', '/api/me', { cookie: again.cookie! })).data.user, (await call('GET', '/api/me', { cookie: first.cookie! })).data.user, 'the same person gets the same account');
@@ -292,10 +292,10 @@ test('sign-in with GitHub and Google makes one account per person', async () => 
 });
 
 test('sign-in refuses a reply it did not ask for, an unknown code and an unconfirmed address', async () => {
-  assert.deepEqual(await signInWith('github', 'gh-code', true), { location: '/?signin=failed', cookie: null });
-  assert.deepEqual(await signInWith('github', 'made-up'), { location: '/?signin=failed', cookie: null });
-  assert.deepEqual(await signInWith('google', 'g-unconfirmed'), { location: '/?signin=failed', cookie: null });
-  assert.equal((await fetch(`${base}/auth/github/callback?code=gh-code&state=${'a'.repeat(32)}`, { redirect: 'manual' })).headers.get('location'), '/?signin=failed', 'no cookie from this browser');
+  assert.deepEqual(await signInWith('github', 'gh-code', true), { location: '/app?signin=failed', cookie: null });
+  assert.deepEqual(await signInWith('github', 'made-up'), { location: '/app?signin=failed', cookie: null });
+  assert.deepEqual(await signInWith('google', 'g-unconfirmed'), { location: '/app?signin=failed', cookie: null });
+  assert.equal((await fetch(`${base}/auth/github/callback?code=gh-code&state=${'a'.repeat(32)}`, { redirect: 'manual' })).headers.get('location'), '/app?signin=failed', 'no cookie from this browser');
   assert.equal((await fetch(`${base}/auth/gitlab`, { redirect: 'manual' })).status, 404);
 });
 

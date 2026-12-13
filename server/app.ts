@@ -15,7 +15,7 @@ export type Options = CoreOptions & { dbPath: string; port?: number; host?: stri
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css',
-  '.json': 'application/json', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.map': 'application/json',
+  '.json': 'application/json', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.map': 'application/json', '.mp4': 'video/mp4', '.jpg': 'image/jpeg',
 };
 
 export async function startApp(options: Options): Promise<{ server: Server; port: number; db: Db; close: () => Promise<void> }> {
@@ -37,7 +37,8 @@ export async function startApp(options: Options): Promise<{ server: Server; port
 
   async function staticFile(pathname: string): Promise<Response> {
     const relative = normalize(decodeURIComponent(pathname)).replace(/^[/\\]+/, '');
-    const file = relative === '' || !extname(relative) ? 'index.html' : relative;
+    // The app is the page at /app; any other address without a file name is the site's front page.
+    const file = /^app\/?$/.test(relative) ? 'app.html' : relative === '' || !extname(relative) ? 'index.html' : relative;
     const full = join(staticDir, file);
     if (!full.startsWith(staticDir + sep)) throw new HttpError(404, 'Not found');
     try {

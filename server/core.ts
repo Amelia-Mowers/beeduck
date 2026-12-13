@@ -207,7 +207,7 @@ export function createCore(db: Db, options: Options) {
     if (step !== 'callback') throw new HttpError(404, 'Not found');
 
     const back = (ok: boolean, cookie?: string): Response => {
-      const headers = new Headers({ location: ok ? '/' : '/?signin=failed', 'cache-control': 'no-store' });
+      const headers = new Headers({ location: ok ? '/app' : '/app?signin=failed', 'cache-control': 'no-store' });
       headers.append('set-cookie', stateCookie('', 0));
       if (cookie) headers.append('set-cookie', cookie);
       return new Response(null, { status: 302, headers });

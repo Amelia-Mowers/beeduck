@@ -109,7 +109,7 @@ export async function openStage(options: { out: string; editor: { x: number; y: 
 
     /** Open a file of the project in the editor. */
     const show = async (path: string): Promise<void> => {
-      await send('Page.navigate', { url: `${base}/#/p/${projectId}${path ? `/${path}` : ''}` });
+      await send('Page.navigate', { url: `${base}/app#/p/${projectId}${path ? `/${path}` : ''}` });
       await sleep(1500);
     };
     /** Put the caret just after the first place `text` appears in the open file; `select` also selects that many characters before it. */
