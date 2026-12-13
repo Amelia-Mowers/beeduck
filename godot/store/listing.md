@@ -64,6 +64,6 @@ The addon's code, its documentation and this listing were written with an AI cod
 
 | Field | Value |
 | --- | --- |
-| Version name | 0.1.0 |
+| Version name | 0.1.1 |
 | Minimum Godot version | 4.6 |
 | Changelog | First release. |
