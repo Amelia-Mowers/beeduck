@@ -1,7 +1,9 @@
 // Shared test helpers: a server on a temp database, an HTTP caller, and a
 // minimal y-websocket client.
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import WebSocket from 'ws';
@@ -10,17 +12,50 @@ import * as syncProtocol from 'y-protocols/sync';
 import * as encoding from 'lib0/encoding';
 import * as decoding from 'lib0/decoding';
 import { startApp } from '../server/app.ts';
+import { oauthFrom } from '../server/env.ts';
 
-export type App = Awaited<ReturnType<typeof startApp>>;
+const root = join(import.meta.dirname, '..');
 
-/** `rawRateLimit` is token requests a minute: low by default so the limit itself can be tested quickly. */
-export function testServer(rawRateLimit = 50) {
+export type App = { port: number; close: () => Promise<void> };
+
+/** Which server the tests run against: the Node one, or the Cloudflare one on a local copy of its runtime. */
+export const TARGET: 'node' | 'worker' = process.env.BEEDUCK_TARGET === 'worker' ? 'worker' : 'node';
+
+const freePort = (): Promise<number> => new Promise((resolve) => {
+  const probe = createServer().listen(0, '127.0.0.1', () => { const { port } = probe.address() as AddressInfo; probe.close(() => resolve(port)); });
+});
+
+/** The Cloudflare worker, run as it is configured (wrangler.jsonc) on a local copy of Cloudflare's runtime. */
+async function startWorker(dir: string, port: number, settings: Record<string, string>): Promise<App> {
+  port ||= await freePort();
+  const child = spawn(join(root, 'node_modules/.bin/wrangler'), ['dev', '--ip', '127.0.0.1', '--port', String(port), '--inspector-port', String(await freePort()), '--persist-to', join(dir, 'state'), '--show-interactive-dev-session=false',
+    ...Object.entries({ BEEDUCK_INSECURE_COOKIES: '1', BEEDUCK_URL: '', ...settings }).flatMap(([name, value]) => ['--var', `${name}:${value}`])], {
+    cwd: root, stdio: ['ignore', 'ignore', process.env.WORKER_STDERR ? 'inherit' : 'ignore'], detached: true,
+    // Real sign-in secrets in .env stay out of test runs.
+    env: { ...process.env, CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: 'false', WRANGLER_SEND_METRICS: 'false', CI: '1' },
+  });
+  const exited = new Promise<void>((resolve) => child.on('exit', () => resolve()));
+  for (let waited = 0; ; waited += 100) {
+    if (await fetch(`http://127.0.0.1:${port}/api/me`).then((res) => res.ok, () => false)) break;
+    if (child.exitCode !== null || waited > 60_000) throw new Error('the Cloudflare worker did not start; run with WORKER_STDERR=1 to see why');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return { port, close: async () => { try { process.kill(-child.pid!, 'SIGTERM'); } catch { /* already gone */ } await exited; } };
+}
+
+/**
+ * `rawRateLimit` is token requests a minute: low by default so the limit itself can be tested quickly.
+ * `settings` are extra environment-style values, such as the sign-in provider a test stands in for.
+ */
+export function testServer(rawRateLimit = 50, settings: Record<string, string> = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'beeduck-test-'));
-  const state = { dir, app: null as unknown as App, base: '' };
+  const state = { dir, app: null as unknown as App, base: '', settings };
   return Object.assign(state, {
     /** Pass the previous port to come back at the same address after a stop. */
     start: async (port = 0): Promise<void> => {
-      state.app = await startApp({ dbPath: join(dir, 'test.db'), port, devLogin: true, flushMs: 30, rawRateLimit, staticDir: dir });
+      state.app = TARGET === 'worker'
+        ? await startWorker(dir, port, { BEEDUCK_DEV_LOGIN: '1', BEEDUCK_FLUSH_MS: '30', BEEDUCK_RAW_RATE_LIMIT: String(rawRateLimit), ...state.settings })
+        : await startApp({ dbPath: join(dir, 'test.db'), port, devLogin: true, flushMs: 30, rawRateLimit, staticDir: dir, oauth: oauthFrom(state.settings), publicUrl: state.settings.BEEDUCK_URL });
       state.base = `http://127.0.0.1:${state.app.port}`;
     },
     stop: async (): Promise<void> => { await state.app.close().catch(() => {}); rmSync(dir, { recursive: true, force: true }); },

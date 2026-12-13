@@ -1,14 +1,20 @@
-// The embedded database: accounts, projects, the Yjs update log, and the
-// version history that raw URLs and exports are served from.
-import { DatabaseSync } from 'node:sqlite';
+// The database: accounts, projects, the Yjs update log, and the version
+// history that raw URLs and exports are served from. The schema and queries
+// here run on any SQLite that offers the small interface below: the file
+// database of the Node server (node-db.ts) and the storage of a Cloudflare
+// Durable Object (worker/index.ts).
 import { DEFAULT_TYPES, type Settings } from '../shared/filetypes.ts';
 
-export type Db = DatabaseSync;
+export type Statement = { get(...params: unknown[]): unknown; all(...params: unknown[]): unknown[]; run(...params: unknown[]): unknown };
+export type Db = {
+  prepare(sql: string): Statement;
+  exec(sql: string): void;
+  /** Run `fn` so that its writes land together or not at all. */
+  transaction<T>(fn: () => T): T;
+  close(): void;
+};
 
-const SCHEMA = `
-PRAGMA journal_mode = WAL;
-PRAGMA foreign_keys = ON;
-
+export const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY,
   provider TEXT NOT NULL,
@@ -114,22 +120,8 @@ CREATE TABLE IF NOT EXISTS snapshots (
 );
 `;
 
-export function openDb(path: string): Db {
-  const db = new DatabaseSync(path);
-  db.exec(SCHEMA);
-  return db;
-}
-
 export function transaction<T>(db: Db, fn: () => T): T {
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    const result = fn();
-    db.exec('COMMIT');
-    return result;
-  } catch (error) {
-    db.exec('ROLLBACK');
-    throw error;
-  }
+  return db.transaction(fn);
 }
 
 /** Every file as it stood at `version`: path -> content. */

@@ -1,14 +1,44 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import * as encoding from 'lib0/encoding';
+import * as awarenessProtocol from 'y-protocols/awareness';
 import * as helpers from './helpers.ts';
 
 const server = helpers.testServer();
 const start = (): Promise<void> => server.start();
 let app: helpers.App;
 let base: string;
-before(async () => { await start(); app = server.app; base = server.base; });
-after(server.stop);
+
+// A stand-in for GitHub and Google: it hands out a token for one known code and says who the token belongs to.
+const people: Record<string, unknown> = {
+  'gh-code': { id: 42, login: 'Octo-Cat' },
+  'g-code': { sub: 'g-1', email: 'Nat.Han@example.com', email_verified: true },
+  'g-unconfirmed': { sub: 'g-2', email: 'someone@example.com', email_verified: false },
+};
+const provider = createServer(async (req, res) => {
+  let body = '';
+  for await (const chunk of req) body += chunk;
+  const reply = (status: number, value: unknown): void => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)); };
+  if (req.url === '/token') {
+    const form = new URLSearchParams(body);
+    return reply(200, form.get('client_secret') === 'test-secret' && people[form.get('code') ?? ''] ? { access_token: `token-for-${form.get('code')}` } : { error: 'bad_verification_code' });
+  }
+  const person = people[(req.headers.authorization ?? '').replace('Bearer token-for-', '')];
+  return person ? reply(200, person) : reply(401, {});
+});
+
+before(async () => {
+  await new Promise<void>((resolve) => provider.listen(0, '127.0.0.1', resolve));
+  const fake = `http://127.0.0.1:${(provider.address() as AddressInfo).port}`;
+  for (const name of ['GITHUB', 'GOOGLE']) {
+    Object.assign(server.settings, { [`${name}_CLIENT_ID`]: 'test-id', [`${name}_CLIENT_SECRET`]: 'test-secret', [`${name}_AUTHORIZE_URL`]: `${fake}/authorize`, [`${name}_TOKEN_URL`]: `${fake}/token`, [`${name}_USER_URL`]: `${fake}/user` });
+  }
+  await start(); app = server.app; base = server.base;
+});
+after(async () => { await server.stop(); provider.closeAllConnections(); provider.close(); });
 const call = (method: string, path: string, opts?: Parameters<typeof helpers.call>[3]) => helpers.call(base, method, path, opts);
 const signIn = (login: string) => helpers.signIn(base, login);
 const connect = (projectId: string, cookie: string | null, headers?: Record<string, string>) => helpers.connect(base, projectId, cookie, headers);
@@ -231,6 +261,87 @@ test('export is a zip of the current files', async () => {
   assert.ok(body.includes('Nathan: Rewritten.'));
   assert.ok(!body.includes('enemies.json'));
   assert.equal((await fetch(`${base}/api/projects/${projectId}/export.zip`, { headers: { cookie: eve } })).status, 404);
+});
+
+/** Go through sign-in with a provider as a browser would, answering as the stand-in provider does for `code`. */
+async function signInWith(name: string, code: string, tamper = false): Promise<{ location: string | null; cookie: string | null }> {
+  const sent = await fetch(`${base}/auth/${name}`, { redirect: 'manual' });
+  assert.equal(sent.status, 302);
+  const to = new URL(sent.headers.get('location')!);
+  assert.ok(to.pathname === '/authorize' && to.searchParams.get('client_id') === 'test-id' && to.searchParams.get('redirect_uri')!.endsWith(`/auth/${name}/callback`));
+  const state = to.searchParams.get('state')!;
+  const stateCookie = sent.headers.getSetCookie().find((cookie) => cookie.startsWith('bd_oauth='))!;
+  assert.match(stateCookie, /HttpOnly; SameSite=Lax/);
+  const back = await fetch(`${base}/auth/${name}/callback?code=${code}&state=${tamper ? 'f'.repeat(32) : state}`, { redirect: 'manual', headers: { cookie: stateCookie.split(';')[0] } });
+  assert.equal(back.status, 302);
+  return { location: back.headers.get('location'), cookie: back.headers.getSetCookie().find((cookie) => cookie.startsWith('bd_session=') )?.split(';')[0] ?? null };
+}
+
+test('sign-in with GitHub and Google makes one account per person', async () => {
+  assert.deepEqual((await call('GET', '/api/me')).data.providers, ['github', 'google']);
+  const first = await signInWith('github', 'gh-code');
+  assert.equal(first.location, '/');
+  assert.equal((await call('GET', '/api/me', { cookie: first.cookie! })).data.user.login, 'octo-cat');
+  const again = await signInWith('github', 'gh-code');
+  assert.deepEqual((await call('GET', '/api/me', { cookie: again.cookie! })).data.user, (await call('GET', '/api/me', { cookie: first.cookie! })).data.user, 'the same person gets the same account');
+
+  // Someone already has the name Google would have given: the newcomer gets the next free one.
+  await signIn('nat-han');
+  const google = await signInWith('google', 'g-code');
+  assert.equal((await call('GET', '/api/me', { cookie: google.cookie! })).data.user.login, 'nat-han-2');
+});
+
+test('sign-in refuses a reply it did not ask for, an unknown code and an unconfirmed address', async () => {
+  assert.deepEqual(await signInWith('github', 'gh-code', true), { location: '/?signin=failed', cookie: null });
+  assert.deepEqual(await signInWith('github', 'made-up'), { location: '/?signin=failed', cookie: null });
+  assert.deepEqual(await signInWith('google', 'g-unconfirmed'), { location: '/?signin=failed', cookie: null });
+  assert.equal((await fetch(`${base}/auth/github/callback?code=gh-code&state=${'a'.repeat(32)}`, { redirect: 'manual' })).headers.get('location'), '/?signin=failed', 'no cookie from this browser');
+  assert.equal((await fetch(`${base}/auth/gitlab`, { redirect: 'manual' })).status, 404);
+});
+
+test('a caret cannot carry another member\'s name', async () => {
+  const a = await connect(projectId, sam);
+  const closed = new Promise<number>((resolve) => a.ws.on('close', (code: number) => resolve(code)));
+  const awareness = new awarenessProtocol.Awareness(a.doc);
+  awareness.setLocalStateField('user', { name: 'mia' });
+  const encoder = encoding.createEncoder();
+  encoding.writeVarUint(encoder, 1);
+  encoding.writeVarUint8Array(encoder, awarenessProtocol.encodeAwarenessUpdate(awareness, [a.doc.clientID]));
+  a.ws.send(encoding.toUint8Array(encoder));
+  assert.equal(await closed, 1008);
+  awareness.destroy();
+});
+
+test('members can be removed, and lose their live connection', async () => {
+  const live = await connect(projectId, sam);
+  const closed = new Promise<number>((resolve) => live.ws.on('close', (code: number) => resolve(code)));
+  assert.equal((await call('DELETE', `/api/projects/${projectId}/members/mia`, { cookie: sam })).status, 403, 'a member cannot remove someone else');
+  assert.equal((await call('DELETE', `/api/projects/${projectId}/members/mia`, { cookie: mia })).status, 400, 'the owner stays');
+  assert.equal((await call('DELETE', `/api/projects/${projectId}/members/sam`, { cookie: mia })).status, 200);
+  assert.equal(await closed, 1008);
+  assert.equal((await call('GET', `/api/projects/${projectId}`, { cookie: sam })).status, 404);
+  await assert.rejects(connect(projectId, sam), /refused 404/);
+  assert.equal((await call('POST', `/api/projects/${projectId}/members`, { cookie: mia, body: { login: 'sam' } })).status, 200);
+});
+
+test('only the owner can delete a project, and nothing of it is left', async () => {
+  const made = (await call('POST', '/api/projects', { cookie: mia, body: { name: 'Throwaway' } })).data.project.id;
+  await call('POST', `/api/projects/${made}/members`, { cookie: mia, body: { login: 'sam' } });
+  const spare = (await call('POST', `/api/projects/${made}/tokens`, { cookie: mia, body: { label: 'game' } })).data.token;
+  const live = await connect(made, mia);
+  live.write('notes.txt', 'soon gone');
+  await sleep(150);
+  assert.equal((await call('GET', `/raw/${made}/files/notes.txt`, { headers: { authorization: `Bearer ${spare}` } })).status, 200);
+  assert.equal((await call('DELETE', `/api/projects/${made}`, { cookie: sam })).status, 403);
+  assert.equal((await call('DELETE', `/api/projects/${made}`, { cookie: mia })).status, 200);
+  assert.equal((await call('GET', `/api/projects/${made}`, { cookie: mia })).status, 404);
+  assert.equal((await call('GET', `/raw/${made}/files/notes.txt`, { headers: { authorization: `Bearer ${spare}` } })).status, 401);
+  await assert.rejects(connect(made, mia), /refused 404/);
+});
+
+test('requests larger than the limit are refused', async () => {
+  const res = await call('POST', '/api/projects', { cookie: mia, body: { name: 'x'.repeat(70_000) } });
+  assert.equal(res.status, 413);
 });
 
 test('content survives a restart', async () => {

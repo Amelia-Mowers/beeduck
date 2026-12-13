@@ -6,13 +6,19 @@ import * as syncProtocol from 'y-protocols/sync';
 import * as awarenessProtocol from 'y-protocols/awareness';
 import * as encoding from 'lib0/encoding';
 import * as decoding from 'lib0/decoding';
-import type { WebSocket } from 'ws';
 import { type Db, filesAt, settingsAt, transaction, validPath } from './db.ts';
 import { cleanTypes, DEFAULT_TYPES, type Settings } from '../shared/filetypes.ts';
 
 const MESSAGE_SYNC = 0;
 const MESSAGE_AWARENESS = 1;
 const COMPACT_AFTER = 500;
+/** People connected to one project at once. */
+export const MAX_CONNECTIONS = 64;
+/** Bytes of shared document a project may store, history of edits included. Past this, edits are refused. */
+export const MAX_DOC_BYTES = 24 * 1024 * 1024;
+
+/** One person's live connection, whatever carries it: a `ws` socket on Node, a Socket in a Durable Object. */
+export type Socket = { send(data: Uint8Array): void; close(code?: number, reason?: string): void; readonly open: boolean };
 
 /** Total text a project may hold. Larger states are synced but not versioned. */
 export const MAX_PROJECT_BYTES = 5 * 1024 * 1024;
@@ -22,12 +28,13 @@ type Conn = { login: string; clientIds: Set<number> };
 export class Room {
   readonly doc = new Y.Doc();
   readonly awareness = new awarenessProtocol.Awareness(this.doc);
-  readonly conns = new Map<WebSocket, Conn>();
+  readonly conns = new Map<Socket, Conn>();
   private saved: Map<string, string>;
   private savedSettings: string;
   private authors = new Set<string>();
   private timer: NodeJS.Timeout | null = null;
   private pendingUpdates = 0;
+  private storedBytes = 0;
   private readonly db: Db;
   private readonly projectId: string;
   private readonly flushMs: number;
@@ -38,8 +45,8 @@ export class Room {
     this.flushMs = flushMs;
     this.awareness.setLocalState(null);
 
-    const rows = db.prepare('SELECT data FROM doc_updates WHERE project_id = ? ORDER BY seq').all(projectId) as { data: Uint8Array }[];
-    for (const row of rows) Y.applyUpdate(this.doc, row.data);
+    const rows = db.prepare('SELECT data FROM doc_updates WHERE project_id = ? ORDER BY seq').all(projectId) as { data: Uint8Array | ArrayBuffer }[];
+    for (const row of rows) { Y.applyUpdate(this.doc, new Uint8Array(row.data)); this.storedBytes += row.data.byteLength; }
     this.pendingUpdates = rows.length;
     if (rows.length > 1) this.compact();
 
@@ -49,8 +56,9 @@ export class Room {
 
     this.doc.on('update', (update: Uint8Array, origin: unknown) => {
       db.prepare('INSERT INTO doc_updates (project_id, data) VALUES (?, ?)').run(projectId, update);
+      this.storedBytes += update.byteLength;
       if (++this.pendingUpdates > COMPACT_AFTER) this.compact();
-      const from = this.conns.get(origin as WebSocket);
+      const from = this.conns.get(origin as Socket);
       if (from) this.authors.add(from.login);
       const encoder = encoding.createEncoder();
       encoding.writeVarUint(encoder, MESSAGE_SYNC);
@@ -60,10 +68,19 @@ export class Room {
     });
 
     this.awareness.on('update', ({ added, updated, removed }: { added: number[]; updated: number[]; removed: number[] }, origin: unknown) => {
-      const conn = this.conns.get(origin as WebSocket);
+      const conn = this.conns.get(origin as Socket);
       if (conn) {
         for (const id of added) conn.clientIds.add(id);
         for (const id of removed) conn.clientIds.delete(id);
+        // A caret carries its owner's name. Nobody may show another member's, or hold a crowd of carets.
+        const named = [...added, ...updated].some((id) => {
+          const user = (this.awareness.getStates().get(id) as { user?: { name?: unknown } } | undefined)?.user;
+          return user !== undefined && user.name !== conn.login;
+        });
+        if (named || conn.clientIds.size > 8) {
+          const socket = origin as Socket;
+          queueMicrotask(() => { this.disconnect(socket); socket.close(1008, 'bad presence'); });
+        }
       }
       const encoder = encoding.createEncoder();
       encoding.writeVarUint(encoder, MESSAGE_AWARENESS);
@@ -74,7 +91,7 @@ export class Room {
 
   private broadcast(message: Uint8Array, except: unknown): void {
     for (const ws of this.conns.keys()) {
-      if (ws !== except && ws.readyState === ws.OPEN) ws.send(message);
+      if (ws !== except && ws.open) ws.send(message);
     }
   }
 
@@ -85,6 +102,7 @@ export class Room {
       this.db.prepare('INSERT INTO doc_updates (project_id, data) VALUES (?, ?)').run(this.projectId, state);
     });
     this.pendingUpdates = 1;
+    this.storedBytes = state.byteLength;
   }
 
   private scheduleFlush(): void {
@@ -154,26 +172,28 @@ export class Room {
     return version;
   }
 
-  connect(ws: WebSocket, login: string): void {
+  /** Add a connection. Returns the function to hand each message that arrives on it. */
+  connect(ws: Socket, login: string): (data: Uint8Array) => void {
     this.conns.set(ws, { login, clientIds: new Set() });
-    ws.binaryType = 'arraybuffer';
-
-    ws.on('message', (data: ArrayBuffer) => {
+    const receive = (data: Uint8Array): void => {
       try {
-        const decoder = decoding.createDecoder(new Uint8Array(data));
+        const decoder = decoding.createDecoder(data);
         const encoder = encoding.createEncoder();
         const type = decoding.readVarUint(decoder);
         if (type === MESSAGE_SYNC) {
+          // Reading stays possible in a full project (a first byte of 0 here asks for the document); writing does not.
+          if (data[1] !== 0 && this.storedBytes + data.byteLength > MAX_DOC_BYTES) return ws.close(1009, 'project is full');
           encoding.writeVarUint(encoder, MESSAGE_SYNC);
           syncProtocol.readSyncMessage(decoder, encoder, this.doc, ws);
           if (encoding.length(encoder) > 1) ws.send(encoding.toUint8Array(encoder));
         } else if (type === MESSAGE_AWARENESS) {
+          if (data.byteLength > 16 * 1024) return ws.close(1009, 'presence too large');
           awarenessProtocol.applyAwarenessUpdate(this.awareness, decoding.readVarUint8Array(decoder), ws);
         }
       } catch {
         ws.close(1003, 'bad message');
       }
-    });
+    };
 
     const hello = encoding.createEncoder();
     encoding.writeVarUint(hello, MESSAGE_SYNC);
@@ -186,13 +206,23 @@ export class Room {
       encoding.writeVarUint8Array(encoder, awarenessProtocol.encodeAwarenessUpdate(this.awareness, [...states.keys()]));
       ws.send(encoding.toUint8Array(encoder));
     }
+    return receive;
   }
 
-  disconnect(ws: WebSocket): void {
+  disconnect(ws: Socket): void {
     const conn = this.conns.get(ws);
     if (!conn) return;
     awarenessProtocol.removeAwarenessStates(this.awareness, [...conn.clientIds], null);
     this.conns.delete(ws);
+  }
+
+  /** End every connection of one member, as when they are removed from the project. */
+  kick(login: string): void {
+    for (const [ws, conn] of [...this.conns]) {
+      if (conn.login !== login) continue;
+      this.disconnect(ws);
+      ws.close(1008, 'removed from the project');
+    }
   }
 
   close(): void {
@@ -225,7 +255,7 @@ export class Rooms {
   }
 
   /** Drop a connection, and the room with it once nobody is left. */
-  leave(projectId: string, ws: WebSocket): void {
+  leave(projectId: string, ws: Socket): void {
     const room = this.rooms.get(projectId);
     if (!room) return;
     room.disconnect(ws);
@@ -233,6 +263,16 @@ export class Rooms {
       room.close();
       this.rooms.delete(projectId);
     }
+  }
+
+  /** Close a project's room without recording anything more, as when the project is deleted. */
+  drop(projectId: string): void {
+    const room = this.rooms.get(projectId);
+    if (!room) return;
+    this.rooms.delete(projectId);
+    for (const ws of [...room.conns.keys()]) { room.disconnect(ws); ws.close(1001, 'project deleted'); }
+    room.awareness.destroy();
+    room.doc.destroy();
   }
 
   closeAll(): void {

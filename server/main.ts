@@ -1,6 +1,9 @@
 // Entry point. Configuration comes from the environment so one command
-// self-hosts it: BEEDUCK_DB, PORT, HOST, BEEDUCK_DEV_LOGIN, BEEDUCK_SECURE_COOKIES.
+// self-hosts it: BEEDUCK_DB, PORT, HOST, BEEDUCK_DEV_LOGIN, BEEDUCK_SECURE_COOKIES,
+// BEEDUCK_URL (the public address), and for sign-in GITHUB_CLIENT_ID,
+// GITHUB_CLIENT_SECRET, GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.
 import { startApp } from './app.ts';
+import { oauthFrom } from './env.ts';
 
 const port = Number(process.env.PORT ?? 4477);
 const app = await startApp({
@@ -9,6 +12,8 @@ const app = await startApp({
   host: process.env.HOST ?? '127.0.0.1',
   devLogin: process.env.BEEDUCK_DEV_LOGIN === '1',
   secureCookies: process.env.BEEDUCK_SECURE_COOKIES === '1',
+  publicUrl: process.env.BEEDUCK_URL || undefined,
+  oauth: oauthFrom(process.env),
 }).catch((error: NodeJS.ErrnoException) => {
   if (error.code !== 'EADDRINUSE') throw error;
   console.error(`Port ${port} is already in use by another program. Pick another one, for example: PORT=${port + 1} npm run dev`);

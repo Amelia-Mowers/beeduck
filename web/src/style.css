@@ -231,3 +231,9 @@ button.item { display: grid; gap: 0; justify-content: stretch; }
 .game-problem + .game-problem { border-top: 1px solid var(--line); }
 .game-problem b { color: var(--danger); font-weight: 800; margin-right: 6px; }
 .game-problem:hover, .game-problem:focus-visible { background: color-mix(in srgb, var(--danger) 18%, var(--bg)); }
+
+/* Sign-in choices. */
+.providers { display: grid; gap: 10px; margin-bottom: 12px; }
+a.button { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 6px 16px; border-radius: 8px; border: 1px solid var(--line); text-decoration: none; font-weight: 700; color: var(--ink); }
+a.button.primary { background: var(--accent); border-color: var(--accent); color: var(--accentInk); }
+a.button:hover { filter: brightness(1.06); }

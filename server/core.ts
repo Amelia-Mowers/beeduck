@@ -1,0 +1,513 @@
+// The whole of BeeDuck's server behaviour: the HTTP API, sign-in, raw file
+// serving for machines, and who may join a project's live document. It speaks
+// only web-standard Request and Response and a small database interface, so
+// the same code runs under Node (app.ts) and on Cloudflare (worker/index.ts).
+import { createHash, randomBytes } from 'node:crypto';
+import { type Db, fileAt, filesAt, settingsAt, transaction, validPath } from './db.ts';
+import { typeFor } from '../shared/filetypes.ts';
+import { contentVersion, fileStatus, goodFileVersion, goodProjectVersion, recordReport, ReportError } from './reports.ts';
+import { MAX_CONNECTIONS, Rooms, type Socket } from './sync.ts';
+import { zip } from './zip.ts';
+
+/** What a sign-in provider needs. The addresses default to the real service; tests point them at a stand-in. */
+export type OAuthClient = { clientId: string; clientSecret: string; authorizeUrl?: string; tokenUrl?: string; userUrl?: string };
+export type ProviderName = 'github' | 'google';
+
+export type Options = {
+  /** Sign in with just a login name. For local development and tests only. */
+  devLogin?: boolean;
+  /** Mark cookies Secure (set when served over HTTPS). */
+  secureCookies?: boolean;
+  /** Quiet time after the last edit before a new version is recorded. */
+  flushMs?: number;
+  /** Raw requests allowed per token per minute. */
+  rawRateLimit?: number;
+  /** Sign-in with GitHub and Google, for whichever of the two is given. */
+  oauth?: Partial<Record<ProviderName, OAuthClient>>;
+  /** The address people reach the site at, such as https://beeduck.app. Worked out from each request when not given. */
+  publicUrl?: string;
+};
+
+type User = { id: number; login: string };
+type Project = { id: string; name: string; owner_id: number; version: number };
+
+const SESSION_DAYS = 30;
+const MAX_BODY_BYTES = 64 * 1024;
+/** Projects one account may own. */
+export const MAX_PROJECTS = 100;
+export const MAX_MEMBERS = 200;
+export const MAX_TOKENS = 50;
+export const MAX_SNAPSHOTS = 1000;
+
+const PROVIDERS: Record<ProviderName, { authorizeUrl: string; tokenUrl: string; userUrl: string; scope: string }> = {
+  github: { authorizeUrl: 'https://github.com/login/oauth/authorize', tokenUrl: 'https://github.com/login/oauth/access_token', userUrl: 'https://api.github.com/user', scope: 'read:user' },
+  google: { authorizeUrl: 'https://accounts.google.com/o/oauth2/v2/auth', tokenUrl: 'https://oauth2.googleapis.com/token', userUrl: 'https://openidconnect.googleapis.com/v1/userinfo', scope: 'openid email' },
+};
+
+export class HttpError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const sha256 = (value: string): string => createHash('sha256').update(value).digest('hex');
+const randomId = (bytes: number): string => randomBytes(bytes).toString('hex');
+const cookieValue = (request: Request, name: string): string | null => new RegExp(`(?:^|;\\s*)${name}=([a-f0-9]+)`).exec(request.headers.get('cookie') ?? '')?.[1] ?? null;
+
+export type Core = ReturnType<typeof createCore>;
+
+export function createCore(db: Db, options: Options) {
+  const rooms = new Rooms(db, options.flushMs ?? 2000);
+  const rateLimit = options.rawRateLimit ?? 600;
+  const rawHits = new Map<number, { windowStart: number; count: number }>();
+  const secure = options.secureCookies ? '; Secure' : '';
+
+  // ---- helpers -----------------------------------------------------------
+
+  function json(status: number, body: unknown, headers: Record<string, string> = {}): Response {
+    return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...headers } });
+  }
+
+  /** The request's JSON object. Reading stops at the size limit, however much is sent. */
+  async function readBody(request: Request): Promise<Record<string, unknown>> {
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    const reader = request.body?.getReader();
+    for (let part = await reader?.read(); part && !part.done; part = await reader!.read()) {
+      size += part.value.byteLength;
+      if (size > MAX_BODY_BYTES) {
+        void reader!.cancel().catch(() => {});
+        throw new HttpError(413, 'Request body too large');
+      }
+      chunks.push(part.value);
+    }
+    try {
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+      if (body && typeof body === 'object' && !Array.isArray(body)) return body;
+    } catch { /* fall through */ }
+    throw new HttpError(400, 'Expected a JSON object');
+  }
+
+  function sessionUser(request: Request): User | null {
+    const token = cookieValue(request, 'bd_session');
+    if (!token) return null;
+    const row = db.prepare(`
+      SELECT u.id, u.login FROM sessions s JOIN users u ON u.id = s.user_id
+      WHERE s.token_hash = ? AND s.expires_at > ?`).get(sha256(token), Date.now()) as User | undefined;
+    return row ?? null;
+  }
+
+  function requireUser(request: Request): User {
+    const user = sessionUser(request);
+    if (!user) throw new HttpError(401, 'Sign in first');
+    return user;
+  }
+
+  /** Browsers send Origin on cross-site requests; refuse any that is not ours. */
+  function sameOrigin(request: Request): boolean {
+    const origin = request.headers.get('origin');
+    if (!origin) return true;
+    try {
+      return new URL(origin).host === (request.headers.get('host') ?? new URL(request.url).host);
+    } catch {
+      return false;
+    }
+  }
+
+  /** The project, if it exists and the user is a member. Otherwise 404, so IDs do not leak. */
+  function memberProject(user: User, projectId: string): Project {
+    const project = db.prepare(`
+      SELECT p.id, p.name, p.owner_id, p.version FROM projects p
+      JOIN members m ON m.project_id = p.id AND m.user_id = ?
+      WHERE p.id = ?`).get(user.id, projectId) as Project | undefined;
+    if (!project) throw new HttpError(404, 'No such project');
+    return project;
+  }
+
+  function tokenProject(request: Request, projectId: string): Project & { tokenId: number } {
+    const match = /^Bearer (bd_[A-Za-z0-9_]+)$/.exec(request.headers.get('authorization') ?? '');
+    if (!match) throw new HttpError(401, 'Send a project token as "Authorization: Bearer ..."');
+    const token = db.prepare('SELECT id FROM tokens WHERE token_hash = ? AND project_id = ?')
+      .get(sha256(match[1]), projectId) as { id: number } | undefined;
+    if (!token) throw new HttpError(401, 'Unknown token');
+    const now = Date.now();
+    const hits = rawHits.get(token.id);
+    if (!hits || now - hits.windowStart > 60_000) rawHits.set(token.id, { windowStart: now, count: 1 });
+    else if (++hits.count > rateLimit) throw new HttpError(429, 'Rate limit reached, retry in a minute');
+    db.prepare('UPDATE tokens SET last_used_at = ? WHERE id = ?').run(now, token.id);
+    return { ...db.prepare('SELECT id, name, owner_id, version FROM projects WHERE id = ?').get(projectId) as Project, tokenId: token.id };
+  }
+
+  /** Current version, after recording any edits still waiting on the debounce. */
+  function currentVersion(project: Project): number {
+    return rooms.get(project.id)?.flush() ?? project.version;
+  }
+
+  /** Resolve ?version=N or ?snapshot=name to a version number; default is current. */
+  function requestedVersion(project: Project, query: URLSearchParams): number {
+    const current = currentVersion(project);
+    const snapshot = query.get('snapshot');
+    if (snapshot !== null) {
+      const row = db.prepare('SELECT version FROM snapshots WHERE project_id = ? AND name = ?')
+        .get(project.id, snapshot) as { version: number } | undefined;
+      if (!row) throw new HttpError(404, 'No such snapshot');
+      return row.version;
+    }
+    const version = query.get('version');
+    if (version === null) return current;
+    const n = Number(version);
+    if (!Number.isInteger(n) || n < 0 || n > current) throw new HttpError(404, 'No such version');
+    return n;
+  }
+
+  /** A new session for the user, as the cookie to send. Sessions that ran out are cleared on the way. */
+  function sessionCookie(user: User): string {
+    const token = randomId(32);
+    db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(Date.now());
+    db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)')
+      .run(sha256(token), user.id, Date.now() + SESSION_DAYS * 86_400_000);
+    return `bd_session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86_400}${secure}`;
+  }
+
+  const count = (sql: string, ...params: unknown[]): number => (db.prepare(sql).get(...params) as { n: number }).n;
+
+  // ---- sign-in with GitHub or Google ---------------------------------------
+
+  /** The account for someone a provider vouched for, made on first sign-in with a login nobody else has. */
+  function accountFor(provider: ProviderName, providerId: string, wanted: string): User {
+    const found = db.prepare('SELECT id, login FROM users WHERE provider = ? AND provider_id = ?').get(provider, providerId) as User | undefined;
+    if (found) return found;
+    const base = wanted.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30) || 'user';
+    for (let n = 1; ; n++) {
+      const login = n === 1 ? base : `${base}-${n}`;
+      if (db.prepare('SELECT 1 FROM users WHERE login = ?').get(login)) continue;
+      db.prepare('INSERT INTO users (provider, provider_id, login, created_at) VALUES (?, ?, ?, ?)').run(provider, providerId, login, Date.now());
+      return db.prepare('SELECT id, login FROM users WHERE login = ?').get(login) as User;
+    }
+  }
+
+  async function auth(request: Request, url: URL): Promise<Response> {
+    const [, , name, step] = url.pathname.split('/');
+    const client = name === 'github' || name === 'google' ? options.oauth?.[name] : undefined;
+    if (!client || request.method !== 'GET') throw new HttpError(404, 'Not found');
+    const provider = name as ProviderName;
+    const at = { ...PROVIDERS[provider], ...Object.fromEntries(Object.entries(client).filter(([, value]) => value)) } as typeof PROVIDERS[ProviderName] & OAuthClient;
+    const redirectUri = `${options.publicUrl ?? url.origin}/auth/${provider}/callback`;
+    const stateCookie = (value: string, age: number): string => `bd_oauth=${value}; Path=/auth; HttpOnly; SameSite=Lax; Max-Age=${age}${secure}`;
+
+    if (step === undefined) {
+      // Send them to the provider, remembering a one-time value so only the browser that left can come back.
+      const state = randomId(16);
+      const to = new URL(at.authorizeUrl);
+      to.search = new URLSearchParams({ client_id: client.clientId, redirect_uri: redirectUri, response_type: 'code', scope: at.scope, state }).toString();
+      return new Response(null, { status: 302, headers: { location: to.toString(), 'set-cookie': stateCookie(state, 600), 'cache-control': 'no-store' } });
+    }
+    if (step !== 'callback') throw new HttpError(404, 'Not found');
+
+    const back = (ok: boolean, cookie?: string): Response => {
+      const headers = new Headers({ location: ok ? '/' : '/?signin=failed', 'cache-control': 'no-store' });
+      headers.append('set-cookie', stateCookie('', 0));
+      if (cookie) headers.append('set-cookie', cookie);
+      return new Response(null, { status: 302, headers });
+    };
+    const state = url.searchParams.get('state');
+    const code = url.searchParams.get('code');
+    if (!state || !code || state !== cookieValue(request, 'bd_oauth')) return back(false);
+    try {
+      const exchanged = await fetch(at.tokenUrl, {
+        method: 'POST',
+        headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ client_id: client.clientId, client_secret: client.clientSecret, code, redirect_uri: redirectUri, grant_type: 'authorization_code' }),
+      });
+      const accessToken = ((await exchanged.json()) as { access_token?: unknown }).access_token;
+      if (typeof accessToken !== 'string') return back(false);
+      const asked = await fetch(at.userUrl, { headers: { accept: 'application/json', authorization: `Bearer ${accessToken}`, 'user-agent': 'BeeDuck' } });
+      if (!asked.ok) return back(false);
+      const profile = (await asked.json()) as Record<string, unknown>;
+      let user: User;
+      if (provider === 'github') {
+        if (typeof profile.id !== 'number' || typeof profile.login !== 'string') return back(false);
+        user = accountFor('github', String(profile.id), profile.login);
+      } else {
+        // Only an address Google has confirmed belongs to them.
+        if (typeof profile.sub !== 'string' || typeof profile.email !== 'string' || profile.email_verified !== true) return back(false);
+        user = accountFor('google', profile.sub, profile.email.split('@')[0]);
+      }
+      return back(true, sessionCookie(user));
+    } catch {
+      return back(false);
+    }
+  }
+
+  // ---- routes ------------------------------------------------------------
+
+  async function api(request: Request, url: URL): Promise<Response> {
+    const method = request.method;
+    const parts = url.pathname.split('/').slice(2).map(decodeURIComponent); // after /api
+    if (method !== 'GET' && !sameOrigin(request)) throw new HttpError(403, 'Cross-site request refused');
+    const route = `${method} ${parts[0] ?? ''}${parts.length > 1 ? '/:id' : ''}${parts[2] ? `/${parts[2]}` : ''}${parts[3] ? '/:sub' : ''}`;
+
+    switch (route) {
+      case 'GET me':
+        return json(200, { user: sessionUser(request), devLogin: Boolean(options.devLogin), providers: (['github', 'google'] as const).filter((name) => options.oauth?.[name]) });
+
+      case 'POST dev-login': {
+        if (!options.devLogin) throw new HttpError(404, 'Not found');
+        const { login } = await readBody(request);
+        if (typeof login !== 'string' || !/^[a-z0-9][a-z0-9-]{0,38}$/.test(login)) {
+          throw new HttpError(400, 'Login must be 1-39 lowercase letters, digits or dashes');
+        }
+        db.prepare('INSERT OR IGNORE INTO users (provider, provider_id, login, created_at) VALUES (?, ?, ?, ?)')
+          .run('dev', login, login, Date.now());
+        const user = db.prepare('SELECT id, login FROM users WHERE login = ?').get(login) as User;
+        return json(200, { user }, { 'set-cookie': sessionCookie(user) });
+      }
+
+      case 'POST logout': {
+        const token = cookieValue(request, 'bd_session');
+        if (token) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(sha256(token));
+        return json(200, {}, { 'set-cookie': `bd_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}` });
+      }
+
+      case 'GET projects': {
+        const user = requireUser(request);
+        const projects = db.prepare(`
+          SELECT p.id, p.name, p.version FROM projects p
+          JOIN members m ON m.project_id = p.id AND m.user_id = ? ORDER BY p.created_at DESC`).all(user.id);
+        return json(200, { projects });
+      }
+
+      case 'POST projects': {
+        const user = requireUser(request);
+        const { name } = await readBody(request);
+        if (typeof name !== 'string' || name.trim().length === 0 || name.length > 80) throw new HttpError(400, 'Name must be 1-80 characters');
+        if (count('SELECT COUNT(*) AS n FROM projects WHERE owner_id = ?', user.id) >= MAX_PROJECTS) throw new HttpError(403, `An account can own ${MAX_PROJECTS} projects. Delete one to make another.`);
+        const id = randomId(6);
+        transaction(db, () => {
+          db.prepare('INSERT INTO projects (id, name, owner_id, created_at) VALUES (?, ?, ?, ?)').run(id, name.trim(), user.id, Date.now());
+          db.prepare('INSERT INTO members (project_id, user_id) VALUES (?, ?)').run(id, user.id);
+        });
+        return json(201, { project: { id, name: name.trim(), version: 0 } });
+      }
+    }
+
+    // Everything below is /api/projects/:id/...
+    if (parts[0] !== 'projects' || !parts[1]) throw new HttpError(404, 'Not found');
+    const user = requireUser(request);
+    const project = memberProject(user, parts[1]);
+    const isOwner = project.owner_id === user.id;
+
+    switch (route) {
+      case 'GET projects/:id': {
+        const members = db.prepare(`
+          SELECT u.login, u.id = p.owner_id AS owner FROM members m
+          JOIN users u ON u.id = m.user_id JOIN projects p ON p.id = m.project_id
+          WHERE m.project_id = ? ORDER BY u.login`).all(project.id);
+        const snapshots = db.prepare('SELECT name, version, created_at FROM snapshots WHERE project_id = ? ORDER BY created_at DESC').all(project.id);
+        return json(200, { project: { id: project.id, name: project.name, version: currentVersion(project) }, isOwner, members, snapshots });
+      }
+
+      case 'DELETE projects/:id': {
+        if (!isOwner) throw new HttpError(403, 'Only the owner can delete a project');
+        rooms.drop(project.id);
+        transaction(db, () => {
+          for (const table of ['members', 'tokens', 'doc_updates', 'versions', 'file_versions', 'settings_versions', 'reports', 'report_runs', 'snapshots']) {
+            db.prepare(`DELETE FROM ${table} WHERE project_id = ?`).run(project.id);
+          }
+          db.prepare('DELETE FROM projects WHERE id = ?').run(project.id);
+        });
+        return json(200, {});
+      }
+
+      case 'POST projects/:id/members': {
+        if (!isOwner) throw new HttpError(403, 'Only the owner can add members');
+        const { login } = await readBody(request);
+        const other = db.prepare('SELECT id FROM users WHERE login = ?').get(String(login)) as { id: number } | undefined;
+        if (!other) throw new HttpError(404, 'No account with that login. They need to sign in once first.');
+        if (count('SELECT COUNT(*) AS n FROM members WHERE project_id = ?', project.id) >= MAX_MEMBERS) throw new HttpError(403, `A project can have ${MAX_MEMBERS} members`);
+        db.prepare('INSERT OR IGNORE INTO members (project_id, user_id) VALUES (?, ?)').run(project.id, other.id);
+        return json(200, {});
+      }
+
+      case 'DELETE projects/:id/members/:sub': {
+        // The owner can remove anyone but themselves; anyone else can only leave.
+        const other = db.prepare('SELECT id, login FROM users WHERE login = ?').get(parts[3]) as User | undefined;
+        if (!other || (!isOwner && other.id !== user.id)) throw new HttpError(403, 'Only the owner can remove members');
+        if (other.id === project.owner_id) throw new HttpError(400, 'The owner cannot be removed');
+        db.prepare('DELETE FROM members WHERE project_id = ? AND user_id = ?').run(project.id, other.id);
+        rooms.get(project.id)?.kick(other.login);
+        return json(200, {});
+      }
+
+      case 'GET projects/:id/tokens': {
+        if (!isOwner) throw new HttpError(403, 'Only the owner can manage tokens');
+        const tokens = db.prepare('SELECT id, label, created_at, last_used_at FROM tokens WHERE project_id = ? ORDER BY id').all(project.id);
+        return json(200, { tokens });
+      }
+
+      case 'POST projects/:id/tokens': {
+        if (!isOwner) throw new HttpError(403, 'Only the owner can manage tokens');
+        const { label } = await readBody(request);
+        if (typeof label !== 'string' || label.trim().length === 0 || label.length > 80) throw new HttpError(400, 'Label must be 1-80 characters');
+        if (count('SELECT COUNT(*) AS n FROM tokens WHERE project_id = ?', project.id) >= MAX_TOKENS) throw new HttpError(403, `A project can have ${MAX_TOKENS} tokens. Delete one to make another.`);
+        const token = `bd_${project.id}_${randomId(24)}`;
+        db.prepare('INSERT INTO tokens (project_id, token_hash, label, created_at) VALUES (?, ?, ?, ?)')
+          .run(project.id, sha256(token), label.trim(), Date.now());
+        return json(201, { token });
+      }
+
+      case 'DELETE projects/:id/tokens/:sub': {
+        if (!isOwner) throw new HttpError(403, 'Only the owner can manage tokens');
+        db.prepare('DELETE FROM tokens WHERE project_id = ? AND id = ?').run(project.id, Number(parts[3]));
+        return json(200, {});
+      }
+
+      case 'POST projects/:id/snapshots': {
+        const { name } = await readBody(request);
+        if (typeof name !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name)) {
+          throw new HttpError(400, 'Snapshot names use letters, digits, dot, dash and underscore');
+        }
+        if (count('SELECT COUNT(*) AS n FROM snapshots WHERE project_id = ?', project.id) >= MAX_SNAPSHOTS) throw new HttpError(403, `A project can have ${MAX_SNAPSHOTS} snapshots`);
+        const version = currentVersion(project);
+        try {
+          db.prepare('INSERT INTO snapshots (project_id, name, version, created_at) VALUES (?, ?, ?, ?)').run(project.id, name, version, Date.now());
+        } catch {
+          throw new HttpError(409, 'A snapshot with that name already exists');
+        }
+        return json(201, { name, version });
+      }
+
+      case 'GET projects/:id/history': {
+        const path = url.searchParams.get('path');
+        currentVersion(project);
+        const history = path === null
+          ? db.prepare('SELECT version, authors, created_at FROM versions WHERE project_id = ? ORDER BY version DESC LIMIT 200').all(project.id)
+          : db.prepare(`
+              SELECT fv.version, v.authors, v.created_at, fv.content IS NULL AS deleted FROM file_versions fv
+              JOIN versions v ON v.project_id = fv.project_id AND v.version = fv.version
+              WHERE fv.project_id = ? AND fv.path = ? ORDER BY fv.version DESC LIMIT 200`).all(project.id, path);
+        return json(200, { history: (history as { authors: string }[]).map((row) => ({ ...row, authors: JSON.parse(row.authors) })) });
+      }
+
+      case 'GET projects/:id/reports': {
+        // What the engine said about the file as it stands, and the last version that passed.
+        const path = url.searchParams.get('path');
+        if (!validPath(path)) throw new HttpError(400, 'Bad path');
+        return json(200, fileStatus(db, project.id, path, currentVersion(project)));
+      }
+
+      case 'GET projects/:id/file': {
+        const path = url.searchParams.get('path');
+        if (!validPath(path)) throw new HttpError(400, 'Bad path');
+        const content = fileAt(db, project.id, path, requestedVersion(project, url.searchParams));
+        if (content === null) throw new HttpError(404, 'No such file at that version');
+        return json(200, { content });
+      }
+
+      case 'GET projects/:id/export.zip': {
+        const version = requestedVersion(project, url.searchParams);
+        return new Response(new Uint8Array(zip(filesAt(db, project.id, version))), { status: 200, headers: {
+          'content-type': 'application/zip',
+          'content-disposition': `attachment; filename="beeduck-${project.id}-v${version}.zip"`,
+          'cache-control': 'no-store',
+        } });
+      }
+    }
+    throw new HttpError(404, 'Not found');
+  }
+
+  /**
+   * Token-protected access for machines: GET /raw/:project/manifest and
+   * /raw/:project/files/<path> to read, POST /raw/:project/reports to say how
+   * a version compiled. A token cannot change content.
+   */
+  async function raw(request: Request, url: URL): Promise<Response> {
+    const [, , projectId, kind, ...rest] = url.pathname.split('/');
+    if (request.method === 'POST' && kind === 'reports' && rest.length === 0) {
+      const project = tokenProject(request, decodeURIComponent(projectId ?? ''));
+      try {
+        return json(200, { recorded: recordReport(db, project.id, currentVersion(project), project.tokenId, await readBody(request)) });
+      } catch (error) {
+        if (error instanceof ReportError) throw new HttpError(400, error.message);
+        throw error;
+      }
+    }
+    if (request.method !== 'GET') throw new HttpError(405, 'Read only');
+    const project = tokenProject(request, decodeURIComponent(projectId ?? ''));
+    let version = requestedVersion(project, url.searchParams);
+
+    if (kind === 'manifest' && rest.length === 0) {
+      // Each file says what it is, so a game or tool never has to guess from the name.
+      // ?good=project serves the newest version whose report passed as a whole;
+      // ?good=file serves each file at the newest text of it that passed.
+      const good = url.searchParams.get('good');
+      if (good !== null && good !== 'file' && good !== 'project') throw new HttpError(400, '"good" is "file" or "project"');
+      if (good === 'project') version = goodProjectVersion(db, project.id, version) ?? version;
+      const settings = settingsAt(db, project.id, version);
+      const files = [];
+      for (const [path, newest] of filesAt(db, project.id, version)) {
+        // `version` on a file is the version its text was written in: what to ask /files for.
+        const fileVersion = (good === 'file' ? goodFileVersion(db, project.id, path, version) : contentVersion(db, project.id, path, version)) ?? version;
+        const content = good === 'file' ? fileAt(db, project.id, path, fileVersion) ?? newest : newest;
+        const type = typeFor(path, settings);
+        files.push({ path, size: Buffer.byteLength(content), sha256: sha256(content), version: fileVersion, type: type.id, format: type.format, live: type.live });
+      }
+      return json(200, { project: project.id, version, files });
+    }
+    if (kind === 'files') {
+      const path = rest.map(decodeURIComponent).join('/');
+      const content = validPath(path) ? fileAt(db, project.id, path, version) : null;
+      if (content === null) throw new HttpError(404, 'No such file at that version');
+      // Always plain text, never a web page, whatever the file is called.
+      return new Response(content, { status: 200, headers: {
+        'content-type': 'text/plain; charset=utf-8',
+        'x-content-type-options': 'nosniff',
+        'content-security-policy': "default-src 'none'; sandbox",
+        'cache-control': 'no-store',
+        'x-beeduck-version': String(version),
+      } });
+    }
+    throw new HttpError(404, 'Not found');
+  }
+
+  /** Whether this address is the core's to answer; anything else is a file of the web app. */
+  const handles = (pathname: string): boolean => /^\/(api|raw|auth|sync)\//.test(pathname);
+
+  async function handle(request: Request): Promise<Response> {
+    try {
+      const url = new URL(request.url);
+      if (url.pathname.startsWith('/api/')) return await api(request, url);
+      if (url.pathname.startsWith('/raw/')) return await raw(request, url);
+      if (url.pathname.startsWith('/auth/')) return await auth(request, url);
+      throw new HttpError(404, 'Not found');
+    } catch (error) {
+      const status = error instanceof HttpError ? error.status : error instanceof URIError ? 400 : 500;
+      if (status === 500) console.error(error);
+      return json(status, { error: status === 500 ? 'Internal error' : (error as Error).message });
+    }
+  }
+
+  // ---- live sync ---------------------------------------------------------
+
+  /** Who is asking to join which project's live document. Throws an HttpError when they may not. */
+  function authorizeSync(request: Request): { projectId: string; login: string } {
+    const match = /^\/sync\/([a-f0-9]+)$/.exec(new URL(request.url).pathname);
+    if (!match) throw new HttpError(404, 'Not found');
+    if (!sameOrigin(request)) throw new HttpError(403, 'Cross-site request refused');
+    const user = sessionUser(request);
+    if (!user) throw new HttpError(401, 'Sign in first');
+    const project = memberProject(user, match[1]);
+    if ((rooms.get(project.id)?.conns.size ?? 0) >= MAX_CONNECTIONS) throw new HttpError(503, 'Too many people are connected to this project');
+    return { projectId: project.id, login: user.login };
+  }
+
+  /** Put an accepted connection in its project's room. `receive` takes each message; `leave` ends it. */
+  function join(who: { projectId: string; login: string }, socket: Socket): { receive: (data: Uint8Array) => void; leave: () => void } {
+    const receive = rooms.open(who.projectId).connect(socket, who.login);
+    return { receive, leave: () => rooms.leave(who.projectId, socket) };
+  }
+
+  return { fetch: handle, handles, authorizeSync, join, close: (): void => rooms.closeAll() };
+}

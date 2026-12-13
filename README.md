@@ -19,12 +19,31 @@ npm test
 ```
 
 `npm run dev` turns on development sign-in, where anyone who can reach the port
-signs in with just a name. `npm start` leaves it off; Google and GitHub sign-in
-are not built yet, so nobody can sign in that way for now.
+signs in with just a name. `npm start` leaves it off and reads settings from a
+`.env` file if there is one.
 
 Settings are environment variables: `PORT`, `HOST`, `BEEDUCK_DB` (database
 file, default `beeduck.db`), `BEEDUCK_DEV_LOGIN=1`, `BEEDUCK_SECURE_COOKIES=1`
-(set behind HTTPS).
+(set behind HTTPS), `BEEDUCK_URL` (the public address, such as
+`https://beeduck.app`), and for sign-in `GITHUB_CLIENT_ID`,
+`GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Each
+provider is offered when both of its values are set; its callback address is
+`<public address>/auth/github/callback` or `/auth/google/callback`.
+
+## Two ways to host it
+
+The same server code (`server/core.ts`) runs in two places:
+
+- **Node** (`npm start`): one process and one SQLite file. This is the
+  self-hosted form.
+- **Cloudflare** (`npm run deploy`): a Worker with one Durable Object that
+  holds the database and the live documents (`worker/index.ts`,
+  `wrangler.jsonc`). The web app's files are served by Cloudflare itself.
+  Secrets are set once with `npx wrangler secret bulk .env`.
+
+`npm test` runs every test against the Node server. `npm run test:worker`
+runs the server, command-line and Godot tests against the Cloudflare build on
+a local copy of Cloudflare's runtime. `npm run test:all` does both.
 
 ## What works
 
@@ -220,8 +239,11 @@ The logo is in `assets/`.
 
 ## Layout
 
-- `server/` — HTTP API, raw file serving, live sync, database (`node:sqlite`).
+- `server/` — HTTP API, sign-in, raw file serving and live sync (`core.ts`,
+  shared by both hosts), and the Node host around it (`app.ts`, `node-db.ts`).
   Runs as TypeScript directly; there is no server build step.
+- `worker/` — the Cloudflare host: a Worker and a Durable Object around the
+  same core.
 - `shared/` — file type rules used by both the server and the browser.
 - `web/` — the browser app, bundled by esbuild, and the grammars it ships.
 - `cli/` — the `beeduck` command-line tool, with no dependencies.
@@ -236,8 +258,9 @@ The logo is in `assets/`.
 
 ## Not built yet
 
-Google and GitHub sign-in (also for the command-line tool, which takes a
-token for now), reports from more than data files (the engine compiling
+Sign-in for the command-line tool (it takes a token for now), buttons in the
+editor for removing members and deleting a project (the API has both), read-only
+members, reports from more than data files (the engine compiling
 scripts or dialogue), git commit labels on reports and filtering by label, a
 GitHub Action that reports from CI, the
 trust prompt for live engine scripts, custom grammars and a dialogue format (a separate project; until then

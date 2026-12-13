@@ -38,6 +38,9 @@ if (import.meta.main) {
     outfile: join(dist, 'app.js'),
   });
   await cp(join(web, 'index.html'), join(dist, 'index.html'));
+  // Cloudflare serves these files itself and reads the headers for them from this list; the Node server adds the same ones.
+  const { PAGE_HEADERS, HTTPS_ONLY } = await import('../shared/headers.ts');
+  await writeFile(join(dist, '_headers'), `/*\n${Object.entries({ ...PAGE_HEADERS, ...HTTPS_ONLY }).map(([name, value]) => `  ${name}: ${value}`).join('\n')}\n`);
   await cp(join(web, 'src/style.css'), join(dist, 'style.css'));
   await cp(join(web, '../assets/logo.svg'), join(dist, 'logo.svg'));
   // The typefaces ship with the app, so it looks the same on every machine.

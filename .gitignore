@@ -8,3 +8,4 @@ dist/
 .env.*
 .beeduck-token
 trailer/out/
+.wrangler/

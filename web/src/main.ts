@@ -14,7 +14,9 @@ function page(...children: (Node | string)[]): void {
   put(app, ...children);
 }
 
-function signInView(devLogin: boolean): void {
+const PROVIDER_NAMES: Record<string, string> = { github: 'GitHub', google: 'Google' };
+
+function signInView(devLogin: boolean, providers: string[]): void {
   const form = inlineForm({
     label: 'Login name',
     placeholder: 'mia',
@@ -25,12 +27,18 @@ function signInView(devLogin: boolean): void {
       await route();
     },
   });
+  // Sign-in leaves for the provider and comes back; a failed return says so in the address.
+  const failed = new URLSearchParams(location.search).get('signin') === 'failed';
+  if (failed) history.replaceState(null, '', location.pathname + location.hash);
   page(h('main', { class: 'welcome' },
     h('h1', {}, 'BeeDuck'),
     h('p', { class: 'lede' }, 'Write game dialogue and data together in the browser. Your engine reads the result.'),
     h('section', { class: 'card' },
-      devLogin ? form : h('p', {}, 'Sign-in with Google and GitHub is not set up on this server yet. To use it locally, start it with ', h('code', {}, 'npm run dev'), '.'))));
-  form.querySelector('input')?.focus();
+      failed ? h('p', { class: 'field-error', role: 'alert' }, 'Sign-in did not finish. Nothing was changed; try again.') : '',
+      providers.length ? h('div', { class: 'providers' }, ...providers.map((name) => h('a', { class: 'button primary', href: `/auth/${name}` }, `Sign in with ${PROVIDER_NAMES[name] ?? name}`))) : '',
+      devLogin ? form : '',
+      !devLogin && !providers.length ? h('p', {}, 'Sign-in with Google and GitHub is not set up on this server yet. To use it locally, start it with ', h('code', {}, 'npm run dev'), '.') : '')));
+  if (devLogin) form.querySelector('input')?.focus();
 }
 
 async function projectsView(user: User): Promise<void> {
@@ -64,7 +72,7 @@ async function route(): Promise<void> {
   // Moving between files of the open project must not rebuild the workspace.
   if (match && workspace?.projectId === match[1]) return workspace.navigate(path);
 
-  let me: { user: User | null; devLogin: boolean };
+  let me: { user: User | null; devLogin: boolean; providers?: string[] };
   try {
     me = await api('GET', '/me');
   } catch (e) {
@@ -72,7 +80,7 @@ async function route(): Promise<void> {
       h('button', { class: 'primary', onclick: () => void route() }, 'Try again')));
   }
   if (turn !== routing) return;
-  if (!me.user) return signInView(me.devLogin);
+  if (!me.user) return signInView(me.devLogin, me.providers ?? []);
   if (!match) return projectsView(me.user);
 
   page(h('main', { class: 'welcome' }, h('p', { class: 'lede' }, 'Opening project…')));
