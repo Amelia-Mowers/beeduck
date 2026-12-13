@@ -33,6 +33,7 @@ var status_label := Label.new()
 var _token_note := Label.new()
 var _snapshot_row: Control
 var _forget := Button.new()
+var _unsaved_note := Label.new()
 var _forget_armed: bool = false
 var _http := HTTPRequest.new()
 var _testing: bool = false
@@ -79,6 +80,15 @@ func _init() -> void:
 	_forget.pressed.connect(_forget_pressed)
 	buttons.add_child(_forget)
 	add_child(buttons)
+
+	_unsaved_note.text = "Not saved. The game uses these settings only after Save."
+	_unsaved_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_unsaved_note.modulate = Color(1.0, 0.8, 0.4)
+	_unsaved_note.visible = false
+	add_child(_unsaved_note)
+	for field: LineEdit in [token_edit, project_edit, server_edit, snapshot_edit]:
+		field.text_changed.connect(func(_text: String) -> void: _show_unsaved())
+	source_option.item_selected.connect(func(_index: int) -> void: _show_unsaved())
 
 	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	add_child(status_label)
@@ -161,6 +171,7 @@ func load_form() -> void:
 	source_option.select(index)
 	_show_snapshot_row()
 	_show_token_state()
+	_show_unsaved()
 	_say("")
 
 
@@ -228,6 +239,23 @@ func _token_to_use() -> String:
 	return _saved_token()
 
 
+## True when the form differs from what is on disk, which is what the game reads.
+func _unsaved() -> bool:
+	var config: Dictionary = _config()
+	var saved_server: String = str(config.get("server", ""))
+	if saved_server == "":
+		saved_server = DEFAULT_SERVER
+	return token_edit.text.strip_edges() != "" \
+		or server_edit.text.strip_edges().trim_suffix("/") != saved_server \
+		or project_edit.text.strip_edges() != str(config.get("project", "")) \
+		or _source_value() != str(ProjectSettings.get_setting("beeduck/source", ""))
+
+
+## Keep the reminder beside the Save button in step with the form.
+func _show_unsaved() -> void:
+	_unsaved_note.visible = _unsaved()
+
+
 func _source_value() -> String:
 	if source_option.selected == 3:
 		return "snapshot:" + snapshot_edit.text.strip_edges()
@@ -251,6 +279,7 @@ func save() -> String:
 		return problem
 	token_edit.text = ""
 	_show_token_state()
+	_show_unsaved()
 	_say("Saved. The game uses these settings the next time it starts." + _plain_http_warning())
 	return ""
 
@@ -348,7 +377,7 @@ func test_connection() -> String:
 	_testing = false
 	if not failed:
 		message += _plain_http_warning()
-		if token_edit.text.strip_edges() != "":
-			message += " Not saved yet."
+		if _unsaved():
+			message += " Not saved yet: choose Save, or the game will not use these settings."
 	_say(message, failed)
 	return message

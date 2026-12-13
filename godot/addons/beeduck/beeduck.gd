@@ -79,6 +79,8 @@ var _checks: Dictionary = {}     # path -> Array of Callable: the game's own rul
 var _http: HTTPRequest
 var _timer: Timer
 var _busy: bool = false
+var _setup_problem: String = ""   # why the game is on the local copy when it was not asked to be
+var _said: Dictionary = {}        # problems already reported, so one mistake is one error and not one a frame
 var _first: HTTPClient = null     # set only while the first load is running
 var _first_deadline: int = 0
 var _first_tried: bool = false
@@ -132,8 +134,7 @@ func get_text(path: String) -> String:
 			return _files[path]
 	elif FileAccess.file_exists(_local_path(path)):
 		return FileAccess.get_file_as_string(_local_path(path))
-	if OS.is_debug_build():
-		push_error("BeeDuck: no such file: %s (source: %s)" % [path, source])
+	complain(explain(path))
 	return ""
 
 
@@ -187,7 +188,7 @@ func get_data(path: String) -> Variant:
 
 ## One line for a status display, for example "cloud · version 12".
 func describe() -> String:
-	var text: String = "local copy"
+	var text: String = "local copy" if _setup_problem == "" else "not connected to a project (see the BeeDuck tab in the editor) · local copy"
 	if source != "local":
 		var what: String = "snapshot %s" % snapshot if source == "snapshot" else "cloud"
 		if good != "":
@@ -201,6 +202,74 @@ func describe() -> String:
 	if not errors.is_empty():
 		text += " · %d file(s) held at last good" % errors.size()
 	return text
+
+
+# ---- saying what is wrong ---------------------------------------------------
+
+## Why [param path] (or [param key] in it) cannot be read, in words someone can
+## act on. Every way content can be missing is named here, in the order a
+## person would have to fix them: not set up, not reachable, not in the
+## project, not readable, and only then "no such key".
+func explain(path: String, key: String = "") -> String:
+	if path == "":
+		return "A BeeDuckData has no path. Set its Path in the Inspector, or get one with BeeDuck.open(\"folder/file.json\")."
+	if not has_file(path):
+		return "BeeDuck cannot read %s. %s" % [path, _why_no_file(path)]
+	if _format(path) == "":
+		return "BeeDuck: %s is not a data file, so it has no properties. Properties work on files whose type is stored as JSON or CSV (set in the app's File types panel); read other files with BeeDuck.get_text()." % path
+	if not _data.has(path):
+		_refresh_data(path)
+	if not _data.has(path):
+		return "BeeDuck cannot use %s: %s. No earlier version of it worked, so it has no values. Fix the file in the BeeDuck app." % [path, errors.get(path, "it could not be read")]
+	if key == "" or (_data[path] is Dictionary and (_data[path] as Dictionary).has(key)):
+		return ""
+	var keys: Array = []
+	if _data[path] is Dictionary:
+		keys = (_data[path] as Dictionary).keys()
+	var has: String = "It is empty." if keys.is_empty() else "It has: %s%s." % [", ".join(PackedStringArray(keys.slice(0, 8))), " and %d more" % (keys.size() - 8) if keys.size() > 8 else ""]
+	return "BeeDuck: %s has no \"%s\". %s" % [path, key, has]
+
+
+func _why_no_file(path: String) -> String:
+	var local: String = _local_path(path)
+	if source == "local":
+		if not OS.has_feature("editor"):
+			return "Exported games read only the copy of the project shipped with them, and %s is not in it. Run \"beeduck pull\" before exporting." % local
+		if _setup_problem != "":
+			return "%s (There is no local copy at %s either.)" % [_setup_problem, local]
+		return "The content source is the local copy, and %s does not exist. Run \"beeduck pull\" to fetch it, or choose a cloud source on the BeeDuck tab in the editor." % local
+	if not _remote_ready:
+		return "%s (There is no local copy at %s either.)" % [_why_not_reached(), local]
+	if _meta.has(path):
+		return "It is in the project, but it is not a file that loads live (engine files never do, and others only when their type says so), so the game reads the local copy, and %s does not exist. Run \"beeduck pull\"." % local
+	var names: Array = _meta.keys()
+	names.sort()
+	var listed: String = "The project is empty." if names.is_empty() else "Its files: %s%s." % [", ".join(PackedStringArray(names.slice(0, 8))), " and %d more" % (names.size() - 8) if names.size() > 8 else ""]
+	var where: String = "snapshot \"%s\" of project %s" % [snapshot, _project] if source == "snapshot" else "project %s" % _project
+	return "There is no file with that path in %s. %s Paths are written with their folders, such as data/enemies.json." % [where, listed]
+
+
+## Why nothing has been fetched from the server, from what the last try said.
+func _why_not_reached() -> String:
+	var tab: String = "the BeeDuck tab in the editor"
+	if last_error == "":
+		return "The project has not been fetched from %s yet." % _server
+	if last_error.begins_with("could not"):
+		return "BeeDuck could not reach %s, and nothing was fetched earlier to fall back on. Check the internet connection, and the Server on %s." % [_server, tab]
+	if last_error.contains("refused the token"):
+		return "%s refused the read token for project %s. The token may have been revoked or belong to another project. Make a new one in the app's Access panel and paste it on %s." % [_server, _project, tab]
+	if last_error.contains("no snapshot named"):
+		return "%s: check the snapshot's name on %s, or tag one in the app's Snapshots panel." % [last_error.substr(0, 1).to_upper() + last_error.substr(1), tab]
+	return "Fetching project %s from %s failed: %s." % [_project, _server, last_error]
+
+
+## Report a problem once. The same sentence is not repeated every frame; it
+## is said again only after the content or its state has changed.
+func complain(message: String) -> void:
+	if message == "" or _said.has(message) or not OS.is_debug_build():
+		return
+	_said[message] = true
+	push_error(message)
 
 
 # ---- setup -----------------------------------------------------------------
@@ -249,6 +318,7 @@ func _choose_source() -> void:
 			break
 	if wanted == "":
 		wanted = str(_setting("BEEDUCK_SOURCE", "beeduck/source", ""))
+	var asked: String = wanted
 	if wanted == "":
 		wanted = "cloud" if _token != "" else "local"
 
@@ -266,13 +336,24 @@ func _choose_source() -> void:
 		push_error("BeeDuck: unknown source \"%s\". Use local, cloud, good, good-project or snapshot:<name>. Using local." % wanted)
 		source = "local"
 
-	if source == "local":
-		return
-	# A release must never depend on the network.
 	if not OS.has_feature("editor"):
-		source = "local"
-	elif _server == "" or _project == "" or _token == "":
-		push_warning("BeeDuck: source is %s but the server, project or token is missing. Using the local copy." % wanted)
+		# A release must never depend on the network.
+		if source != "local":
+			source = "local"
+		return
+	var tab: String = "In the Godot editor, open the BeeDuck tab (beside 2D, 3D and Script), paste a read token and choose Save."
+	if _token == "" and _project == "":
+		_setup_problem = "This game is not connected to a BeeDuck project yet. %s" % tab
+	elif _token == "":
+		_setup_problem = "This game is set to BeeDuck project %s, but no read token is saved on this computer. Tokens are not committed, so everyone pastes their own. %s" % [_project, tab]
+	elif _project == "":
+		_setup_problem = "A read token is saved but no project ID. In the Godot editor, open the BeeDuck tab and choose Save again."
+	if source == "local":
+		if asked == "local":
+			_setup_problem = ""  # the local copy was asked for by name
+		return
+	if _setup_problem != "":
+		push_warning("BeeDuck: %s Using the local copy until then." % _setup_problem)
 		source = "local"
 	if source != "local":
 		var base: String = OS.get_environment("BEEDUCK_CACHE_DIR")
@@ -469,6 +550,8 @@ func _answer(code: int, body: PackedByteArray, path_and_query: String) -> Dictio
 		return { "error": "the server refused the token" }
 	if code == 429:
 		return { "error": "the server asked this game to slow down (too many requests in a minute)" }
+	if code == 404 and source == "snapshot":
+		return { "error": "the project has no snapshot named \"%s\"" % snapshot }
 	if code != 200:
 		return { "error": "the server answered %d for %s" % [code, path_and_query] }
 	return { "body": body }
@@ -551,6 +634,8 @@ func _sync() -> String:
 	if not fetched.is_empty() or not removed.is_empty() or changed_version or first:
 		_save_cache(fetched.keys(), removed)
 
+	if not fetched.is_empty() or not removed.is_empty() or first:
+		_said.clear()  # the content changed: a problem worth reporting again may be a different one now
 	for path: String in fetched.keys() + removed + retyped:
 		if _data.has(path):
 			_refresh_data(path)
@@ -658,7 +743,8 @@ func _set_error(path: String, message: String) -> void:
 		errors.erase(path)
 	else:
 		errors[path] = message
-		push_warning("BeeDuck: %s: %s. Keeping the last good version." % [path, message])
+		push_warning("BeeDuck: %s: %s. %s" % [path, message, "Keeping the last good version." if _data.has(path) else "There is no earlier version that worked, so the file has no values yet."])
+	_said.clear()
 	status_changed.emit()
 
 

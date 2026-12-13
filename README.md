@@ -216,8 +216,14 @@ the `beeduck/source` project setting.
   setting). Reports only describe: the server never changes content because of
   one. `good` and `good-project` games read the result and never run text that
   failed, or text nobody has checked while a passed version exists.
-- Properties have no autocomplete or type checking. Reading a key that does not
-  exist is an error in debug builds.
+- Properties have no autocomplete or type checking. Reading something that is
+  not there is an error in debug builds, said once, and the message names the
+  actual cause: the game is not connected to a project, no token is saved on
+  this computer, the server could not be reached or refused the token, the
+  snapshot does not exist, the project has no such file (its files are
+  listed), the file is not data or could not be read, or the key is missing
+  (the keys it has are listed). `BeeDuck.explain(path, key)` returns the same
+  sentence.
 - If the server cannot be reached, the game keeps the last version it fetched
   (cached under `user://beeduck`) and `BeeDuck.stale` turns true. It does not
   switch to the local copy.

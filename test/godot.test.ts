@@ -273,6 +273,53 @@ test('local: the committed copy is used and the server is never contacted', { sk
   await quit();
 });
 
+/** Start a game that asks for one value, with the given settings, and return what BeeDuck says about it. */
+async function explained(settings: Record<string, string>, path: string, key = ''): Promise<{ source: string; found: boolean; text: string }> {
+  const env: Record<string, string | undefined> = { ...process.env, BEEDUCK_CACHE_DIR: mkdtempSync(join(tmpdir(), 'beeduck-explain-')), EXPLAIN_PATH: path, EXPLAIN_KEY: key };
+  for (const name of ['BEEDUCK_TOKEN', 'BEEDUCK_SERVER', 'BEEDUCK_PROJECT', 'BEEDUCK_SOURCE']) delete env[name];
+  const child = spawn('godot', ['--headless', '--path', project, 'res://tests/explain_probe.tscn'], { env: { ...env, ...settings }, stdio: ['ignore', 'pipe', 'ignore'], timeout: 60_000 });
+  let output = '';
+  child.stdout!.on('data', (chunk: Buffer) => { output += chunk; });
+  await new Promise((resolve) => child.on('exit', resolve));
+  rmSync(env.BEEDUCK_CACHE_DIR!, { recursive: true, force: true });
+  const line = output.split('\n').find((l) => l.startsWith('BD|'));
+  assert.ok(line, `the game said nothing:\n${output}`);
+  return JSON.parse(line.slice(3));
+}
+
+test('every way a value can be missing gets its own explanation', { skip: !hasGodot }, async () => {
+  await quit();
+  const cloud = { BEEDUCK_SERVER: server.base, BEEDUCK_PROJECT: projectId, BEEDUCK_TOKEN: token };
+  client.write('data/enemies.json', '{"slime":{"health":40},"bat":{"health":12}}');
+  client.write('data/broken.json', '{"oops": ');
+  client.write('notes/readme.md', 'hello');
+  await sleep(200);
+  await helpers.call(server.base, 'POST', `/api/projects/${projectId}/snapshots`, { cookie, body: { name: 'explained' } });
+
+  // Nothing wrong: the value is there and there is nothing to explain.
+  assert.deepEqual(await explained(cloud, 'data/enemies.json', 'slime'), { source: 'cloud', found: true, text: '' });
+
+  // Not set up. The local copy is used, and the message says what to do in the editor.
+  const fresh = await explained({}, 'data/missing.json', 'slime');
+  assert.equal(fresh.source, 'local');
+  assert.match(fresh.text, /cannot read data\/missing\.json\. This game is not connected to a BeeDuck project yet\..*BeeDuck tab.*paste a read token and choose Save/);
+  assert.match((await explained({ BEEDUCK_PROJECT: projectId }, 'data/missing.json', 'slime')).text, new RegExp(`set to BeeDuck project ${projectId}, but no read token is saved on this computer`));
+  assert.match((await explained({ BEEDUCK_SOURCE: 'local' }, 'data/missing.json', 'slime')).text, /content source is the local copy.*beeduck pull/);
+
+  // Set up, but the server cannot be used.
+  assert.match((await explained({ ...cloud, BEEDUCK_SERVER: 'http://127.0.0.1:9' }, 'data/enemies2.json', 'slime')).text, /could not reach http:\/\/127\.0\.0\.1:9, and nothing was fetched earlier/);
+  assert.match((await explained({ ...cloud, BEEDUCK_TOKEN: `bd_${projectId}_${'0'.repeat(48)}` }, 'data/enemies2.json', 'slime')).text, /refused the read token.*Make a new one in the app's Access panel/);
+  assert.match((await explained({ ...cloud, BEEDUCK_SOURCE: 'snapshot:nope' }, 'data/enemies2.json', 'slime')).text, /no snapshot named "nope"/);
+
+  // Connected, but the thing asked for is not there or cannot be used.
+  assert.match((await explained(cloud, 'enemies.json', 'slime')).text, /no file with that path in project .*Its files: .*data\/enemies\.json/);
+  assert.match((await explained({ ...cloud, BEEDUCK_SOURCE: 'snapshot:explained' }, 'enemies.json', 'slime')).text, /in snapshot "explained" of project/);
+  assert.match((await explained(cloud, 'data/enemies.json', 'ghost')).text, /data\/enemies\.json has no "ghost"\. It has: slime, bat\./);
+  assert.match((await explained(cloud, 'data/broken.json', 'oops')).text, /cannot use data\/broken\.json: line \d+.*No earlier version of it worked/);
+  assert.match((await explained(cloud, 'notes/readme.md', 'title')).text, /is not a data file.*BeeDuck\.get_text\(\)/);
+  assert.match((await explained(cloud, '', 'slime')).text, /has no path/);
+});
+
 test('editor panel: checks the form, tests the connection, and saves the token outside project.godot', { skip: !hasGodot }, async () => {
   await quit();
   const root = mkdtempSync(join(tmpdir(), 'beeduck-dock-'));

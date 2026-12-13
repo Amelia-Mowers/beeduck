@@ -6,6 +6,8 @@ import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next';
 import { basicSetup, EditorView } from 'codemirror';
 import { Compartment, EditorState, StateEffect, type Extension } from '@codemirror/state';
 import { keymap } from '@codemirror/view';
+// Tab indents, as in any code editor. Escape and then Tab still leaves the editor, for people moving by keyboard.
+import { indentWithTab } from '@codemirror/commands';
 import { forceLinting, linter, lintGutter, type Diagnostic } from '@codemirror/lint';
 import { cleanType, cleanTypes, DEFAULT_TYPES, typeFor, validPattern, type FileType, type Settings } from '../../shared/filetypes.ts';
 import { dataProblems } from './checks.ts';
@@ -252,7 +254,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     grid?.destroy();
     grid = null;
     put(stage);
-    view = new EditorView({ parent: stage, state: EditorState.create({ doc: text, extensions: [basicSetup, editorTheme, EditorView.lineWrapping, ...extensions] }) });
+    view = new EditorView({ parent: stage, state: EditorState.create({ doc: text, extensions: [basicSetup, keymap.of([indentWithTab]), editorTheme, EditorView.lineWrapping, ...extensions] }) });
   }
 
   async function open(path: string): Promise<void> {

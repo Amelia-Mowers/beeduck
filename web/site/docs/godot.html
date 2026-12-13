@@ -62,7 +62,7 @@
     <ol>
       <li>On the BeeDuck tab, paste the token into <b>Read token</b>. The project ID below it fills in by itself.</li>
       <li>Leave <b>Server</b> as <code>https://beeduck.app</code>, unless you run your own BeeDuck server.</li>
-      <li>Choose <b>Test connection</b>, then <b>Save</b>.</li>
+      <li>Choose <b>Test connection</b>, then <b>Save</b>. The game uses the settings only once they are saved; the page shows “Not saved” until then.</li>
     </ol>
     <p>The token is saved in a file called <code>.beeduck-token</code>, which is added to <code>.gitignore</code> so it is not committed.</p>
 
@@ -77,6 +77,11 @@ func _process(_delta: float) -> void:
     <p>The output shows <code>30</code>. With the game still running, change the number in the browser. The output follows within a few seconds.</p>
     <p>The game loads the project before its first frame, so the value is there from the start. If the server cannot be reached within a few seconds, the game carries on with the last copy it fetched.</p>
     <p>Read values where you use them, as above, and they are always current. To rebuild something when a file changes, connect to <code>enemies.changed</code>.</p>
+
+    <div class="aside">
+      <h3>If the game reports a BeeDuck error</h3>
+      <p>The message in Godot’s Debugger says which thing is wrong and what to do: the game is not connected yet (the settings were not saved), the token was refused, the server could not be reached, the project has no file with that path (it lists the files it does have), the file could not be read, or the file has no such value (it lists the ones it has).</p>
+    </div>
 
     <h2>What to know next</h2>
     <ul>
