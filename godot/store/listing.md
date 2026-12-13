@@ -1,0 +1,69 @@
+# Godot Asset Store listing
+
+What to enter at https://store.godotengine.org when submitting the addon. The
+pictures are in this folder. The file to upload is the addon zip, which the
+site build writes to `web/dist/beeduck-godot-addon.zip` (the same file served
+at https://beeduck.app/beeduck-godot-addon.zip).
+
+## Upload Asset form
+
+| Field | Value |
+| --- | --- |
+| Publisher name | BeeDuck |
+| Publisher URL slug | beeduck |
+| Asset name | BeeDuck |
+| Asset URL | beeduck |
+
+## Settings
+
+**Summary**
+
+Edit your game's dialogue and data together in a browser, and see each change in the running game a few seconds later.
+
+**Description**
+
+BeeDuck is a shared editor for the words and numbers in a game: dialogue, enemy stats, item tables. The whole team edits the same files at the same time in a browser. This addon connects a Godot game to a BeeDuck project, so that while the game is running in development, a change made in the editor appears in the game a few seconds later without a restart.
+
+What the addon does:
+
+- Reads JSON and CSV files as properties: `BeeDuck.open("data/enemies.json").slime.health`. The value is current every time it is read.
+- Reads any other file as text with `BeeDuck.get_text(path)`.
+- Keeps the game running when someone makes a mistake. Text that does not parse, or that breaks a rule the game adds with `BeeDuck.add_check()`, is not applied; the game keeps the last version that worked, and the editor shows the problem on the line.
+- Loads a named snapshot instead of the current version, for a playtest build.
+- Adds a BeeDuck tab to the editor for the settings: paste a read token, test the connection, save.
+- Explains what is wrong when a value cannot be read: not connected, token refused, server unreachable, no such file, or no such value.
+
+Exported games read a copy of the content shipped with them and never use the network.
+
+The addon needs a BeeDuck project to connect to. Accounts at https://beeduck.app are free, and the server is open source (MIT) if you would rather host it yourself. In development the addon contacts only that server: it fetches the project's files and reports whether each data file parsed. It sends nothing else.
+
+Getting started, with pictures: https://beeduck.app/docs/godot
+
+**Tags:** dialogue, data, collaboration, live-reload, json, csv, tools
+
+**Asset type:** Addon
+
+**License:** MIT
+
+**Link to source code:** https://github.com/Amelia-Mowers/beeduck
+
+**AI usage disclosure**
+
+The addon's code, its documentation and this listing were written with an AI coding assistant (Claude), directed and reviewed by the author, and are covered by automated tests run against Godot 4.7. The logo was made the same way. The art in the screenshots is Kenney's Tiny Dungeon pack (CC0), which is not part of the addon.
+
+## Media
+
+| Picture | File | Shows |
+| --- | --- | --- |
+| Thumbnail (16:9, 1280×720) | `thumbnail.png` | The BeeDuck mark and name |
+| Screenshot | `editor-and-game.png` | A file being edited beside the running game |
+| Screenshot | `settings.png` | The BeeDuck tab in the Godot editor |
+| Video (optional) | the trailer, once it is on YouTube | |
+
+## Version
+
+| Field | Value |
+| --- | --- |
+| Version name | 0.1.0 |
+| Minimum Godot version | 4.6 |
+| Changelog | First release. |

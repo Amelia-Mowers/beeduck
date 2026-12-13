@@ -55,3 +55,22 @@ nav a[aria-current="page"] { color: var(--ink); }
 .doc pre code { background: none; border: 0; padding: 0; }
 .shot { display: block; width: 100%; height: auto; margin: 16px 0; border-radius: 10px; border: 1px solid var(--line); }
 .aside { margin: 18px 0; padding: 16px 20px 8px; border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 10px; background: var(--surface); }
+
+/* Doc pages: links between them, and tables. */
+.docnav { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 22px; font-size: 15px; }
+.docnav a { color: var(--muted); text-decoration: none; padding-bottom: 2px; border-bottom: 2px solid transparent; }
+.docnav a:hover { color: var(--ink); }
+.docnav a[aria-current="page"] { color: var(--ink); border-bottom-color: var(--accent); }
+.doc table { width: 100%; border-collapse: collapse; margin: 14px 0 18px; font-size: 16px; }
+.doc th, .doc td { text-align: left; vertical-align: top; padding: 8px 12px 8px 0; border-bottom: 1px solid var(--line); }
+.doc th { font-size: 13px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); font-weight: 700; }
+.doc td:first-child { white-space: nowrap; }
+@media (max-width: 640px) { .doc td:first-child { white-space: normal; } }
+/* On a phone a table's rows stack: the first cell becomes the row's heading. */
+@media (max-width: 640px) {
+  .doc table, .doc tbody, .doc tr, .doc td { display: block; }
+  .doc tr:first-child:has(th) { display: none; }
+  .doc tr { padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .doc td { padding: 2px 0; border: 0; overflow-wrap: anywhere; }
+  .doc td:first-child { font-weight: 700; }
+}

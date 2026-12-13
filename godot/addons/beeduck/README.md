@@ -1,0 +1,82 @@
+# BeeDuck for Godot
+
+Loads a game's dialogue and data from a [BeeDuck](https://beeduck.app) project.
+While the game runs in development, an edit made in the BeeDuck editor shows up
+in the game a few seconds later, with no restart. Exported games read a copy
+shipped with them and never use the network.
+
+Needs Godot 4.6 or later, and a BeeDuck project: a free account at
+https://beeduck.app, or a server you host yourself (the server is open source,
+MIT, at https://github.com/Amelia-Mowers/beeduck).
+
+## Set up
+
+1. Put this folder at `addons/beeduck` in your project and enable **BeeDuck**
+   in Project → Project Settings → Plugins.
+2. Open the **BeeDuck** tab beside 2D, 3D and Script.
+3. In your project on beeduck.app, open the Access panel and create a read
+   token. Paste it into **Read token**, choose **Test connection**, then **Save**.
+
+The token is saved in `.beeduck-token`, which is added to `.gitignore`. It is
+never written to `project.godot`. Each person on the team pastes their own.
+
+A step-by-step version with pictures: https://beeduck.app/docs/godot
+
+## Use
+
+```gdscript
+# A JSON or CSV file reads as properties.
+var enemies := BeeDuck.open("data/enemies.json")
+var items := BeeDuck.open("data/items.csv")   # rows are keyed by the first column
+
+func _process(_delta: float) -> void:
+    health_bar.max_value = enemies.slime.health   # always the current value
+    damage = items.sword.damage
+
+func _ready() -> void:
+    enemies.changed.connect(rebuild)   # only for things you derive from the data
+
+# Any file as text.
+var intro: String = BeeDuck.get_text("notes/intro.txt")
+```
+
+`BeeDuckData` is also a resource: `@export var enemies: BeeDuckData`, then set
+its Path in the Inspector.
+
+## Where content comes from
+
+| Source | What the game loads |
+| --- | --- |
+| Automatic | The cloud when a token is saved, otherwise the local copy |
+| Cloud | The project's current version, checked every 3 seconds |
+| Last good | The newest version of each file that passed the game's checks |
+| Snapshot | A named snapshot, for a playtest build |
+| Local | The copy in the project folder, written by `beeduck pull` |
+
+Exported games always use the local copy.
+
+## When something is wrong
+
+- Text that does not parse is not applied. The game keeps the last version
+  that worked, and `BeeDuck.errors` says why.
+- `BeeDuck.add_check(path, callable)` adds a rule of the game's own, such as
+  "a slime needs health above zero". Content that breaks it is held back the
+  same way, and the BeeDuck editor shows the message on the line.
+- Reading something that is not there is an error in debug builds. The message
+  names the cause: the game is not connected, the token was refused, the
+  server could not be reached, the project has no such file, or the file has
+  no such value. `BeeDuck.explain(path, key)` returns the same sentence.
+- If the server cannot be reached, the game carries on with the last version
+  it fetched.
+
+## What it sends
+
+In development the addon contacts only the server set on the BeeDuck tab. It
+fetches the project's files with the read token, and reports back whether each
+data file parsed and passed the game's checks (turn this off with the
+`beeduck/report` project setting). It sends nothing else. Exported games make
+no requests.
+
+## Licence
+
+MIT. See LICENSE.

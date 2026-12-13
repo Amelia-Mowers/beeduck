@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Godot addon reference · BeeDuck</title>
+  <meta name="description" content="Everything the BeeDuck addon for Godot offers: reading files, content sources, checks, settings and error messages.">
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/site.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/"><img src="/logo.svg" alt="" width="34" height="34"><span>Bee<b>Duck</b></span></a>
+    <nav>
+      <a href="/docs/godot">Get started</a>
+      <a href="https://github.com/Amelia-Mowers/beeduck">GitHub</a>
+      <a class="button" href="/app">Open the app</a>
+    </nav>
+  </header>
+
+  <main class="doc">
+    <p class="docnav"><a href="/docs/godot">Get started</a><a href="/docs/godot-reference" aria-current="page">Addon reference</a><a href="/docs/releases">Releases and playtests</a></p>
+    <h1>Godot addon reference</h1>
+    <p class="intro">Everything the addon offers a game. If you have not connected a game yet, start with <a href="/docs/godot">Get started</a>.</p>
+
+    <h2>Reading files</h2>
+    <p>The addon adds one global, <code>BeeDuck</code>. Paths are the ones shown in the app, folders included: <code>data/enemies.json</code>.</p>
+    <table>
+      <tr><th>Call</th><th>Gives</th></tr>
+      <tr><td><code>BeeDuck.open(path)</code></td><td>A <code>BeeDuckData</code> for a JSON or CSV file. Its contents read as properties: <code>enemies.slime.health</code>. The same object is returned for the same path.</td></tr>
+      <tr><td><code>BeeDuck.get_text(path)</code></td><td>Any file as text.</td></tr>
+      <tr><td><code>BeeDuck.get_data(path)</code></td><td>A data file as a Dictionary or Array.</td></tr>
+      <tr><td><code>BeeDuck.has_file(path)</code></td><td>Whether the file exists in the content in use.</td></tr>
+    </table>
+<pre><code>var enemies := BeeDuck.open("data/enemies.json")
+var items := BeeDuck.open("data/items.csv")
+
+func _process(_delta: float) -> void:
+    bar.max_value = enemies.slime.health
+    damage = items.sword.damage</code></pre>
+    <ul>
+      <li><b>Values stay current.</b> Read a value where you use it and it is always the latest. A Dictionary taken once (<code>var slime = enemies.slime</code>) also keeps up, because data is updated in place.</li>
+      <li><b>CSV.</b> Rows are keyed by the first column, and each row is a Dictionary of column name to value. Cells that look like numbers or true/false become numbers or booleans.</li>
+      <li><b>In the Inspector.</b> <code>BeeDuckData</code> is a resource: <code>@export var enemies: BeeDuckData</code>, then set its Path.</li>
+      <li><b>Name clashes.</b> A top-level key called <code>path</code>, <code>data</code> or <code>changed</code> is read as <code>enemies.data["path"]</code>.</li>
+      <li><b>No autocomplete.</b> These properties are not known to the script editor, so there is no completion or type checking on them.</li>
+    </ul>
+
+    <h2>Reacting to changes</h2>
+    <p>Most code needs nothing: it reads the value each time. For things built from the data, such as a list of buttons, connect to a signal.</p>
+    <table>
+      <tr><th>Signal</th><th>When</th></tr>
+      <tr><td><code>enemies.changed</code></td><td>That file changed.</td></tr>
+      <tr><td><code>BeeDuck.file_changed(path)</code></td><td>Any file changed.</td></tr>
+      <tr><td><code>BeeDuck.status_changed</code></td><td>The source, version, connection or held files changed.</td></tr>
+    </table>
+
+    <h2>Where content comes from</h2>
+    <table>
+      <tr><th>Source</th><th>Setting</th><th>What the game loads</th></tr>
+      <tr><td>Automatic</td><td>empty</td><td>The cloud when a token is saved, otherwise the local copy.</td></tr>
+      <tr><td>Cloud</td><td><code>cloud</code></td><td>The project’s current version, checked every 3 seconds.</td></tr>
+      <tr><td>Last good, by file</td><td><code>good</code></td><td>Each file at the newest version of it that passed a check.</td></tr>
+      <tr><td>Last good, whole project</td><td><code>good-project</code></td><td>The newest project version in which every file passed.</td></tr>
+      <tr><td>Snapshot</td><td><code>snapshot:name</code></td><td>A named snapshot, fetched once.</td></tr>
+      <tr><td>Local</td><td><code>local</code></td><td>The copy in the game’s folder, written by <code>beeduck pull</code>.</td></tr>
+    </table>
+    <p>The source is taken from the first of these that is set:</p>
+    <ol>
+      <li><code>--beeduck-source=…</code> after <code>--</code> on the game’s command line</li>
+      <li>the <code>BEEDUCK_SOURCE</code> environment variable</li>
+      <li><b>Content source</b> on the BeeDuck tab (the <code>beeduck/source</code> project setting)</li>
+    </ol>
+    <p>An exported game always uses the local copy, whatever is set.</p>
+    <ul>
+      <li><b>First load.</b> The game fetches the project the first time a script asks for content, before its first frame, and waits up to four seconds.</li>
+      <li><b>Offline.</b> If the server cannot be reached, the game carries on with the last version it fetched and <code>BeeDuck.stale</code> is true.</li>
+      <li><b>What updates live.</b> Each file type in the app says whether its files update in a running game. Engine files (<code>.gd</code>, <code>.cs</code>, shaders, scenes, resources) never do; the game reads those from the local copy.</li>
+    </ul>
+
+    <h2>Mistakes and checks</h2>
+    <p>Text that does not parse is not applied. The game keeps the last version that worked, and the app shows the problem on the file.</p>
+    <p>A game can add rules of its own. The callable gets the file’s parsed contents and returns a list of problems, empty when all is well:</p>
+<pre><code>func _ready() -> void:
+    BeeDuck.add_check("data/enemies.json", func(enemies: Dictionary) -> Array:
+        var problems: Array = []
+        for name: String in enemies:
+            if enemies[name].get("health", 0) &lt;= 0:
+                problems.append({ "message": "%s needs health above zero" % name, "find": '"%s"' % name })
+        return problems)</code></pre>
+    <ul>
+      <li><code>find</code> is text to mark in the file; the app shows the message at the first place it appears. <code>line</code>, counted from 0, can be given instead.</li>
+      <li>Content that breaks a rule is held back like content that does not parse.</li>
+      <li><code>BeeDuck.errors</code> is a Dictionary of path to message for every file being held back.</li>
+    </ul>
+    <p>A game on the cloud source tells the server whether each data file parsed and passed its checks. That is what the app shows on the file, and what the “last good” sources go by. Turn it off with the <code>beeduck/report</code> project setting.</p>
+
+    <h2>State</h2>
+    <table>
+      <tr><th>Property</th><th>Meaning</th></tr>
+      <tr><td><code>BeeDuck.source</code></td><td><code>"local"</code>, <code>"cloud"</code> or <code>"snapshot"</code>.</td></tr>
+      <tr><td><code>BeeDuck.snapshot</code></td><td>The snapshot’s name, when the source is a snapshot.</td></tr>
+      <tr><td><code>BeeDuck.version</code></td><td>The project version in use.</td></tr>
+      <tr><td><code>BeeDuck.stale</code></td><td>True while the server cannot be reached and a fetched copy is in use.</td></tr>
+      <tr><td><code>BeeDuck.last_error</code></td><td>What the last request to the server said, or empty.</td></tr>
+      <tr><td><code>BeeDuck.describe()</code></td><td>One line for a status display, such as “cloud · version 12”.</td></tr>
+    </table>
+    <p><code>addons/beeduck/status_overlay.gd</code> is a ready-made corner label showing this in debug builds. Add it to a scene as a CanvasLayer’s script.</p>
+
+    <h2>Error messages</h2>
+    <p>Reading something that is not there is an error in debug builds, reported once. The message names the cause and what to do. <code>BeeDuck.explain(path, key)</code> returns the same sentence, or an empty string when the value is there.</p>
+    <table>
+      <tr><th>The message says</th><th>What to do</th></tr>
+      <tr><td>This game is not connected to a BeeDuck project yet</td><td>Open the BeeDuck tab, paste a read token and choose Save.</td></tr>
+      <tr><td>No read token is saved on this computer</td><td>Tokens are not committed. Paste your own on the BeeDuck tab.</td></tr>
+      <tr><td>Could not reach the server</td><td>Check the connection, and the Server on the BeeDuck tab.</td></tr>
+      <tr><td>The server refused the read token</td><td>Make a new token in the app’s Access panel and paste it.</td></tr>
+      <tr><td>The project has no snapshot named …</td><td>Check the name, or tag one in the app’s Snapshots panel.</td></tr>
+      <tr><td>There is no file with that path</td><td>Use one of the paths the message lists.</td></tr>
+      <tr><td>The local copy has no such file</td><td>Run <code>beeduck pull</code>, or choose a cloud source.</td></tr>
+      <tr><td>It is not a data file</td><td>Use <code>BeeDuck.get_text()</code>, or set the file’s type in the app.</td></tr>
+      <tr><td>BeeDuck cannot use the file</td><td>Fix the file in the app; the message gives the line.</td></tr>
+      <tr><td>The file has no such value</td><td>Use one of the keys the message lists.</td></tr>
+    </table>
+
+    <h2>Settings</h2>
+    <table>
+      <tr><th>Where</th><th>What</th></tr>
+      <tr><td>BeeDuck tab</td><td>Read token, project ID, content source and server.</td></tr>
+      <tr><td><code>.beeduck-token</code></td><td>The read token. Listed in <code>.gitignore</code>; never written to <code>project.godot</code>.</td></tr>
+      <tr><td><code>beeduck.json</code></td><td>Server, project ID and the folder of the local copy. Meant to be committed.</td></tr>
+      <tr><td><code>beeduck/show_status</code></td><td>Project setting: show the status label.</td></tr>
+      <tr><td><code>beeduck/report</code></td><td>Project setting: tell the server whether files parsed.</td></tr>
+      <tr><td><code>beeduck/poll_seconds</code></td><td>Project setting: how often to check for changes. 3 by default.</td></tr>
+      <tr><td><code>BEEDUCK_SERVER</code>, <code>BEEDUCK_PROJECT</code>, <code>BEEDUCK_TOKEN</code>, <code>BEEDUCK_SOURCE</code></td><td>Environment variables that take the place of the saved settings, for build machines.</td></tr>
+    </table>
+  </main>
+
+  <footer><span>BeeDuck is open source.</span> <a href="https://github.com/Amelia-Mowers/beeduck">github.com/Amelia-Mowers/beeduck</a></footer>
+</body>
+</html>

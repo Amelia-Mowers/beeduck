@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Releases and playtests · BeeDuck</title>
+  <meta name="description" content="Ship a game that uses BeeDuck: pull the content into your game folder for release builds, and pin a playtest build to a snapshot.">
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/site.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/"><img src="/logo.svg" alt="" width="34" height="34"><span>Bee<b>Duck</b></span></a>
+    <nav>
+      <a href="/docs/godot">Get started</a>
+      <a href="https://github.com/Amelia-Mowers/beeduck">GitHub</a>
+      <a class="button" href="/app">Open the app</a>
+    </nav>
+  </header>
+
+  <main class="doc">
+    <p class="docnav"><a href="/docs/godot">Get started</a><a href="/docs/godot-reference">Addon reference</a><a href="/docs/releases" aria-current="page">Releases and playtests</a></p>
+    <h1>Releases and playtests</h1>
+    <p class="intro">A game in development reads from the cloud. A released game must not: it reads a copy of the content kept in the game’s own folder. This page covers making that copy, and pinning a playtest build to a fixed point.</p>
+
+    <h2>Why a local copy</h2>
+    <ul>
+      <li>An exported game never uses the network or the read token. This is built into the addon and cannot be switched on.</li>
+      <li>The copy is ordinary files in your game’s folder, committed with the game. A release is then exactly what was committed.</li>
+    </ul>
+
+    <h2>Install the command-line tool</h2>
+    <p>The tool needs <a href="https://nodejs.org">Node.js</a> 24 or later. Get the BeeDuck source and make a short name for the tool:</p>
+<pre><code>git clone https://github.com/Amelia-Mowers/beeduck
+cd beeduck &amp;&amp; npm install
+alias beeduck="node $PWD/cli/beeduck.ts"</code></pre>
+
+    <h2>Pull the content</h2>
+    <p>Run these in your game’s folder, the one with <code>project.godot</code>. If you set up the addon on the BeeDuck tab, the first two are already done: skip to <code>status</code>.</p>
+<pre><code>beeduck init --project &lt;project id&gt;
+echo "&lt;read token&gt;" &gt; .beeduck-token
+beeduck status
+beeduck pull</code></pre>
+    <table>
+      <tr><th>Command</th><th>Does</th></tr>
+      <tr><td><code>beeduck init</code></td><td>Writes <code>beeduck.json</code> and adds <code>.beeduck-token</code> to <code>.gitignore</code>. Add <code>--server &lt;address&gt;</code> if you host your own server, and <code>--dir &lt;folder&gt;</code> to put the copy somewhere other than <code>content</code>.</td></tr>
+      <tr><td><code>beeduck status</code></td><td>Lists what changed in the project since the last pull and what you edited locally. Changes nothing.</td></tr>
+      <tr><td><code>beeduck pull</code></td><td>Writes the files into <code>content/</code> and records each file’s version and checksum in <code>beeduck.lock</code>.</td></tr>
+    </table>
+    <ul>
+      <li><b>Commit</b> <code>beeduck.json</code>, <code>beeduck.lock</code> and the <code>content</code> folder. Do not commit <code>.beeduck-token</code>.</li>
+      <li><b>Local edits are safe.</b> A pull that would overwrite or delete a file you edited locally changes nothing and exits with code 2. <code>--force</code> discards the local edits.</li>
+      <li><b>A fixed point.</b> <code>beeduck pull --snapshot &lt;name&gt;</code> pulls a named snapshot, and <code>--version &lt;number&gt;</code> a numbered version.</li>
+      <li><b>On a build machine.</b> Give the token in the <code>BEEDUCK_TOKEN</code> environment variable; no file is needed.</li>
+    </ul>
+
+    <h2>Before each release</h2>
+    <ol>
+      <li>In the app, open the <b>Snapshots</b> panel and tag the project, for example <code>release-1.2</code>.</li>
+      <li>In the game’s folder, run <code>beeduck pull --snapshot release-1.2</code>.</li>
+      <li>Commit, then export the game as usual.</li>
+    </ol>
+    <p>The export contains the content as it was at that tag. Later edits in the app do not reach it.</p>
+
+    <h2>Playtest builds</h2>
+    <p>A playtest should not change under the players while writers keep working. Pin it to a snapshot:</p>
+    <ol>
+      <li>In the app, tag a snapshot, for example <code>playtest-3</code>.</li>
+      <li>Start the game with <code>-- --beeduck-source=snapshot:playtest-3</code>, or choose <b>Snapshot</b> as the content source on the BeeDuck tab.</li>
+    </ol>
+    <p>The game loads that snapshot once and stays on it. This works for a game run from the Godot editor. Every exported build, debug or release, reads the local copy, so for a playtest you hand out, pull the snapshot and export, as for a release.</p>
+
+    <h2>Trying risky changes</h2>
+    <p>The two “last good” sources keep a build away from content that has not been checked. A game on the cloud source reports whether each file parsed and passed the game’s own checks; a game started with <code>-- --beeduck-source=good</code> loads, for each file, the newest version that passed. <code>good-project</code> loads the newest project version in which every file passed.</p>
+  </main>
+
+  <footer><span>BeeDuck is open source.</span> <a href="https://github.com/Amelia-Mowers/beeduck">github.com/Amelia-Mowers/beeduck</a></footer>
+</body>
+</html>
