@@ -43,7 +43,7 @@ const PLUGIN_VERSION := "0.2.0"  # the same as plugin.cfg; a test holds them tog
 const DEFAULT_LIVE: Array = ["json", "csv", "txt", "md", "yaml", "yml", "toml"]
 const DEFAULT_FORMATS: Dictionary = { "json": "json", "csv": "csv" }
 ## Engine files are never taken live, whatever the server says about them.
-const NEVER_LIVE: Array = ["gd", "cs", "gdshader", "gdshaderinc", "tscn", "scn", "tres", "res", "gdextension"]
+const NEVER_LIVE: Array = ["cs", "gdshader", "gdshaderinc", "tscn", "scn", "tres", "res", "gdextension"]
 
 ## "local", "cloud" or "snapshot".
 var source: String = "local"
@@ -88,6 +88,10 @@ var _first: HTTPClient = null     # set only while the first load is running
 var _first_deadline: int = 0
 var _first_tried: bool = false
 var _report_owed: Array = []      # files of the first load, reported once the game is running
+var _scripts_trusted: bool = false  # this computer allowed this project's scripts to run in the game
+var _scripts: Dictionary = {}     # path -> GDScript handed to the game, swapped in place when the file changes
+var _script_log: Logger = null    # hears the compiler while a project script is compiled
+var _script_problems: Dictionary = {}  # path -> diagnostics of the newest text, when it did not compile
 var _git: Dictionary = {}         # { commit, dirty } of the game's own repository, for reports
 var _git_thread: Thread = null    # set while git is being asked
 
@@ -144,6 +148,88 @@ func get_text(path: String) -> String:
 		return FileAccess.get_file_as_string(_local_path(path))
 	complain(explain(path))
 	return ""
+
+
+## True if this computer lets this project's scripts run in the game: see
+## [method load_script].
+func scripts_are_live() -> bool:
+	return _scripts_trusted
+
+
+## A GDScript file of the project, ready to use:
+## [code]BeeDuck.load_script("scripts/abilities.gd").new()[/code].
+##
+## Where the project marks the script's type live and this computer has
+## allowed this project's scripts (the BeeDuck panel in the editor, debug
+## builds only), the script is the cloud's text, and when someone edits it
+## the same script object takes the new code while the game runs: objects
+## made from it keep their values and get the new functions. Text that does
+## not compile is never swapped in; the last version that compiled stays.
+## Everywhere else this is the committed copy, loaded as Godot loads any script.
+##
+## A live script can use anything in the game, but reaches another live
+## script only through this method, not through preload() or its class_name.
+func load_script(path: String) -> GDScript:
+	if not _uses_remote(path) or path.get_extension() != "gd":
+		if FileAccess.file_exists(_local_path(path)):
+			return load(_local_path(path)) as GDScript
+		complain(explain(path))
+		return null
+	if _scripts.has(path):
+		return _scripts[path]
+	if not _files.has(path):
+		complain(explain(path))
+		return null
+	var compiled: Dictionary = _compile(_files[path])
+	_script_problems[path] = compiled["diagnostics"]
+	if compiled["script"] == null:
+		_set_error(path, _first_problem(compiled["diagnostics"]))
+		# Nothing from the cloud has compiled yet: the committed copy is the last version known to work.
+		return load(_local_path(path)) as GDScript if FileAccess.file_exists(_local_path(path)) else null
+	_scripts[path] = compiled["script"]
+	return compiled["script"]
+
+
+## Compile script text without touching any script in use. Returns
+## { script, diagnostics }: the script is null when the text does not compile.
+func _compile(text: String) -> Dictionary:
+	if _script_log == null:
+		_script_log = preload("res://addons/beeduck/script_log.gd").new()
+	OS.add_logger(_script_log)
+	_script_log.take()
+	var script := GDScript.new()
+	script.source_code = text
+	var failed: bool = script.reload() != OK or not script.can_instantiate()
+	OS.remove_logger(_script_log)
+	var diagnostics: Array = []
+	for problem: Dictionary in _script_log.take():
+		diagnostics.append(_diagnostic(problem["line"], 0, 0, problem["message"]))
+	if failed and diagnostics.is_empty():
+		diagnostics.append(_diagnostic(0, 0, 0, "The script does not compile"))
+	return { "script": null if failed else script, "diagnostics": diagnostics if failed else [] }
+
+
+static func _first_problem(diagnostics: Array) -> String:
+	if diagnostics.is_empty():
+		return ""
+	return "line %d: %s" % [int(diagnostics[0]["range"]["start"]["line"]) + 1, diagnostics[0]["message"]]
+
+
+## A project script changed: check that the new text compiles, and only then
+## give it to the script object the game holds.
+func _refresh_script(path: String) -> void:
+	if not _files.has(path) or not _uses_remote(path):
+		_script_problems.erase(path)
+		_set_error(path, "")
+		return
+	var compiled: Dictionary = _compile(_files[path])
+	_script_problems[path] = compiled["diagnostics"]
+	_set_error(path, _first_problem(compiled["diagnostics"]))
+	if compiled["script"] == null or not _scripts.has(path):
+		return
+	var held: GDScript = _scripts[path]
+	held.source_code = _files[path]
+	held.reload(true)  # keep the values of objects already made from it
 
 
 ## A data file (JSON or CSV) as an object whose contents read as properties:
@@ -315,11 +401,13 @@ func _load_config() -> void:
 	_server = _server.trim_suffix("/")
 	# A token from the environment is for the server named beside it, or else the public one.
 	_token = OS.get_environment("BEEDUCK_TOKEN").strip_edges()
+	var trusted_project: String = OS.get_environment("BEEDUCK_SCRIPTS").strip_edges()
 	var approved: String = OS.get_environment("BEEDUCK_SERVER") if OS.get_environment("BEEDUCK_SERVER") != "" else DEFAULT_SERVER
 	if _token == "" and FileAccess.file_exists(TOKEN_PATH):
 		var saved: Dictionary = Credentials.parse(FileAccess.get_file_as_string(TOKEN_PATH))
 		_token = saved["token"]
 		approved = saved["server"]
+		trusted_project = saved["scripts"]
 	# The token goes only to the server it was approved for on this computer.
 	_token_refusal = ""
 	if _token != "":
@@ -331,6 +419,8 @@ func _load_config() -> void:
 		var parts: PackedStringArray = _token.split("_")
 		if parts.size() == 3 and parts[0] == "bd":
 			_project = parts[1]
+	# Scripts run only in a debug build, for the one project this computer allowed, on the server its token is for.
+	_scripts_trusted = OS.is_debug_build() and _token != "" and _project != "" and trusted_project == _project
 
 
 func _choose_source() -> void:
@@ -408,6 +498,10 @@ func _live_in(meta: Dictionary, path: String) -> bool:
 	var extension: String = path.get_extension()
 	if NEVER_LIVE.has(extension):
 		return false
+	# A script is code: it comes from the cloud only when the project marks its type live AND this
+	# computer has allowed this project's scripts. Nothing in the repository can turn that on.
+	if extension == "gd":
+		return _scripts_trusted and meta.has(path) and meta[path]["live"]
 	if _live_override is Array:
 		return _live_override.has(extension)
 	if meta.has(path):
@@ -674,7 +768,9 @@ func _sync() -> String:
 		if schema_path != "" and not fetched.has(path) and not retyped.has(path) and (fetched.has(schema_path) or removed.has(schema_path) or moved):
 			rechecked.append(path)
 	for path: String in fetched.keys() + removed + retyped + rechecked:
-		if _data.has(path):
+		if path.get_extension() == "gd":
+			_refresh_script(path)
+		elif _data.has(path):
 			_refresh_data(path)
 		file_changed.emit(path)
 	if changed_version or first:
@@ -808,9 +904,18 @@ func _report(remote_version: int, paths: Array) -> void:
 		return
 	var files: Array = []
 	for path: String in paths:
-		if not _files.has(path) or _meta[path]["format"] == "":
+		if not _files.has(path):
 			continue
-		var diagnostics: Array = _diagnose(path)
+		var diagnostics: Array
+		if path.get_extension() == "gd":
+			# Compiled when it arrived; the first load has not compiled anything yet.
+			if not _script_problems.has(path):
+				_script_problems[path] = _compile(_files[path])["diagnostics"]
+			diagnostics = _script_problems[path]
+		elif _meta[path]["format"] == "":
+			continue
+		else:
+			diagnostics = _diagnose(path)
 		files.append({ "path": path, "ok": diagnostics.is_empty(), "diagnostics": diagnostics })
 	if files.is_empty():
 		return
@@ -842,7 +947,7 @@ func _set_error(path: String, message: String) -> void:
 		errors.erase(path)
 	else:
 		errors[path] = message
-		push_warning("BeeDuck: %s: %s. %s" % [path, message, "Keeping the last good version." if _data.has(path) else "There is no earlier version that worked, so the file has no values yet."])
+		push_warning("BeeDuck: %s: %s. %s" % [path, message, "Keeping the last good version." if _data.has(path) or _scripts.has(path) else "There is no earlier version that worked, so the file has no values yet."])
 	_said.clear()
 	status_changed.emit()
 

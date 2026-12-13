@@ -326,6 +326,60 @@ test('local: the committed copy is used and the server is never contacted', { sk
 });
 
 /** Start a game that asks for one value, with the given settings, and return what BeeDuck says about it. */
+test('scripts: live only where this computer allowed them; a change swaps in while the game runs; broken text never does', { skip: !hasGodot }, async () => {
+  await quit();
+  client = await helpers.connect(server.base, projectId, cookie);
+  const typesBefore = client.doc.getMap('settings').get('types');
+  const script = (answer: string): string => `extends RefCounted\nvar kept = 0\nfunc answer():\n\treturn ${answer}\n`;
+  const report = async (): Promise<any> => (await helpers.call(server.base, 'GET', `/api/projects/${projectId}/reports?path=scripts/ability.gd`, { cookie })).data.report;
+  client.write('scripts/ability.gd', script('1'));
+  client.setTypes(DEFAULT_TYPES.map((type) => (type.id === 'gdscript' ? { ...type, live: true } : type)));
+  await sleep(200);
+  const said = (check: (e: any) => boolean) => (e: any) => e.kind === 'script' && check(e);
+
+  // The project says scripts are live, but this computer has not allowed them: the script never arrives.
+  launch({ PROBE_SCRIPT: 'scripts/ability.gd' });
+  const refused = await seen('the script on a computer that did not allow it', said(() => true));
+  assert.deepEqual([refused.live, refused.loaded], [false, false]);
+  await quit();
+  // Allowing another project's scripts allows nothing here.
+  launch({ PROBE_SCRIPT: 'scripts/ability.gd', BEEDUCK_SCRIPTS: 'someoneelse' });
+  assert.equal((await seen('the script under another project\'s permission', said(() => true))).live, false);
+  await quit();
+
+  launch({ PROBE_SCRIPT: 'scripts/ability.gd', BEEDUCK_SCRIPTS: projectId });
+  const first = await seen('the script once allowed', said((e) => e.loaded));
+  assert.deepEqual([first.live, first.answer, first.error], [true, 1, '']);
+  await helpers.eventually(async () => assert.equal((await report())?.ok, true), 10_000);
+
+  // An edit: the same script object takes the new code, and an object made earlier keeps its values.
+  let from = events.length;
+  client.write('scripts/ability.gd', script('2'));
+  const swapped = await seen('the new code', said((e) => e.answer === 2), from);
+  assert.deepEqual([swapped.older_object, swapped.older_kept, swapped.error], [2, 7, '']);
+
+  // Text that does not compile is reported with its line and never swapped in.
+  from = events.length;
+  client.write('scripts/ability.gd', 'extends RefCounted\nvar kept = 0\nfunc answer():\n\treturn 3 +\n');
+  const held = await seen('the broken script held back', said((e) => e.error !== ''), from);
+  assert.deepEqual([held.answer, held.older_object], [2, 2]);
+  assert.match(held.error, /^line 4: Expected expression/);
+  const failed = await helpers.eventually(async () => { const found = await report(); assert.equal(found?.ok, false); return found; }, 10_000);
+  assert.equal(failed.diagnostics[0].range.start.line, 3);
+  assert.match(failed.diagnostics[0].message, /^Expected expression/);
+
+  from = events.length;
+  client.write('scripts/ability.gd', script('4'));
+  const mended = await seen('the mended script', said((e) => e.answer === 4), from);
+  assert.deepEqual([mended.older_object, mended.error], [4, '']);
+  await helpers.eventually(async () => assert.equal((await report())?.ok, true), 10_000);
+
+  await quit();
+  if (typeof typesBefore === 'string') client.doc.getMap('settings').set('types', typesBefore); else client.doc.getMap('settings').delete('types');
+  client.files.delete('scripts/ability.gd');
+  await sleep(200);
+});
+
 async function explained(settings: Record<string, string>, path: string, key = ''): Promise<{ source: string; found: boolean; text: string }> {
   const env: Record<string, string | undefined> = { ...process.env, BEEDUCK_CACHE_DIR: mkdtempSync(join(tmpdir(), 'beeduck-explain-')), EXPLAIN_PATH: path, EXPLAIN_KEY: key };
   for (const name of ['BEEDUCK_TOKEN', 'BEEDUCK_SERVER', 'BEEDUCK_PROJECT', 'BEEDUCK_SOURCE']) delete env[name];
@@ -411,6 +465,14 @@ test('editor panel: checks the form, tests the connection, and saves the token o
     assert.deepEqual([steps['reloaded'].server, steps['reloaded'].project, steps['reloaded'].field], [server.base, projectId, '']);
     assert.match(steps['reloaded'].message, /^Connected\./);
     assert.match(steps['forgotten'].message, /Paste a read token/);
+    // Scripts are off until ticked and saved; the choice names the project and lives in the token file only.
+    assert.deepEqual([steps['scripts off'].checked, steps['scripts off'].note, steps['scripts ticked'].note], [false, false, true]);
+    assert.equal(steps['scripts saved'].message, '');
+    assert.equal(steps['scripts saved'].text, `${token}\nserver ${server.base}\nscripts ${projectId}\n`);
+    assert.deepEqual([steps['scripts reloaded'].checked, steps['scripts reloaded'].note], [true, false]);
+    assert.equal(steps['scripts cleared'].text, `${token}\nserver ${server.base}\n`);
+    assert.match(steps['scripts without a token'].message, /only with a token saved here/);
+    assert.ok(!readFileSync(join(root, 'beeduck.json'), 'utf8').includes('scripts'), 'nothing a commit carries can turn scripts on');
     // The token is saved with the server it was approved for, and is not sent to any other.
     assert.equal(steps['token file'].text, `${token}\nserver ${server.base}\n`);
     assert.match(steps['moved'].message, new RegExp(`name the server ${elsewhere}, but the read token on this computer was approved for ${server.base}, so it was not sent`));
@@ -447,13 +509,13 @@ test('a token is sent only to the server it was approved for, and only encrypted
     ['https://beeduck.app/path', 'https://beeduck.app', /not a server address/],
     ['', 'https://beeduck.app', /not a server address/],
   ];
-  const env = { ...process.env, CREDENTIAL_CASES: JSON.stringify(cases.map(([to, approved]) => [to, approved])), CREDENTIAL_FILE: '\n bd_a_b \nserver https://mine.example\n' };
+  const env = { ...process.env, CREDENTIAL_CASES: JSON.stringify(cases.map(([to, approved]) => [to, approved])), CREDENTIAL_FILE: '\n bd_a_b \nserver https://mine.example\nscripts a \n' };
   const run = spawnSync('godot', ['--headless', '--path', project, 'res://tests/credentials_probe.tscn'], { env, encoding: 'utf8', timeout: 60_000 });
   const line = run.stdout.split('\n').find((l) => l.startsWith('BD|'));
   assert.ok(line, `the probe said nothing:\n${run.stdout}`);
   const said = JSON.parse(line.slice(3));
   cases.forEach(([to, approved, expected], i) => assert.match(said.results[i], expected, `${approved} -> ${to}`));
-  assert.deepEqual(said.parsed, { token: 'bd_a_b', server: 'https://mine.example' });
+  assert.deepEqual(said.parsed, { token: 'bd_a_b', server: 'https://mine.example', scripts: 'a' });
   assert.equal(said.composed, 'bd_a_b\nserver https://example.com\n');
 
   // The game's schema checker says the same sentences as the editor's, case for case.

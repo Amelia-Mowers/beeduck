@@ -363,6 +363,31 @@ above zero).
 The art is Kenney's Tiny Dungeon pack (CC0); see `godot/demo/assets/CREDITS.txt`.
 The logo is in `assets/`.
 
+### Scripts from the project (addon 0.2.0)
+
+`BeeDuck.load_script("scripts/abilities.gd")` returns a GDScript file of the
+project. It is the cloud's text, swapped in while the game runs, only when all
+of these hold; otherwise it is the committed copy, loaded as Godot loads any
+script:
+
+- the project marks the GDScript type live (File types panel);
+- this computer has allowed this project's scripts: a checkbox in the BeeDuck
+  panel, saved in `.beeduck-token` (git-ignored) as `scripts <project id>`, or
+  `BEEDUCK_SCRIPTS=<project id>` in the environment. Nothing in the repository
+  can turn it on, and it is off by default, because anyone who can edit the
+  project can then run code on that computer;
+- the game is a debug build.
+
+On a computer that has not allowed them, scripts are never downloaded. When a
+live script changes, the new text is compiled on its own first. If it compiles,
+the script object the game holds takes it, and objects already made from it
+keep their values. If it does not, nothing is swapped, the last version that
+compiled stays in use, and the game's report carries the compiler's message
+and line. C#, shaders, scenes and resources are never taken live.
+
+Reports also say which commit of the game made them (`commit`, `dirty`), asked
+of git once when the game is run from the Godot editor.
+
 ## Layout
 
 - `server/` — HTTP API, sign-in, raw file serving and live sync (`core.ts`,
@@ -388,7 +413,7 @@ The logo is in `assets/`.
 Sign-in for the command-line tool (it takes a token for now), reports from more than data files (the engine compiling
 scripts or dialogue), git commit labels on reports and filtering by label, a
 GitHub Action that reports from CI, the
-trust prompt for live engine scripts, custom grammars and a dialogue format (a separate project; until then
+custom grammars and a dialogue format (a separate project; until then
 nothing here is specific to dialogue),
 uploading a grammar from the editor (grammars are added at build time for
 now), running the parser off the main thread, other people's cursors in the

@@ -7,6 +7,8 @@ var items: BeeDuckData = BeeDuck.open("data/items.csv")
 ## Taken once and never re-read: must keep showing current values.
 var slime: Dictionary = enemies.slime
 var enemies_changed: int = 0
+## The first object made from a project script, kept to see it take new code.
+var first_made: Object = null
 
 
 func _ready() -> void:
@@ -21,6 +23,8 @@ func _ready() -> void:
 	_status()
 	for path: String in ["data/enemies.json", "data/items.csv", "dialogue/intro.txt"]:
 		_report(path)
+	if OS.get_environment("PROBE_SCRIPT") != "":
+		_report(OS.get_environment("PROBE_SCRIPT"))
 
 
 func _say(kind: String, data: Dictionary) -> void:
@@ -56,5 +60,18 @@ func _report(path: String) -> void:
 		# A custom file type: JSON underneath, whatever the file is called.
 		var boss: BeeDuckData = BeeDuck.open(path)
 		_say("boss", { "exists": BeeDuck.has_file(path), "health": boss.health if BeeDuck.has_file(path) and boss.data != null else null })
+	elif path.ends_with(".gd"):
+		# A script of the project: what an object made from it answers, and whether an older object got the new code.
+		var script: GDScript = BeeDuck.load_script(path) if BeeDuck.has_file(path) else null
+		if script != null and first_made == null:
+			first_made = script.new()
+			first_made.set("kept", 7)
+		_say("script", {
+			"path": path, "live": BeeDuck.scripts_are_live(), "loaded": script != null,
+			"answer": script.new().call("answer") if script != null else null,
+			"older_object": first_made.call("answer") if first_made != null else null,
+			"older_kept": first_made.get("kept") if first_made != null else null,
+			"error": BeeDuck.errors.get(path, ""),
+		})
 	else:
 		_say("file", { "path": path, "exists": BeeDuck.has_file(path), "text": BeeDuck.get_text(path) if BeeDuck.has_file(path) else "" })
