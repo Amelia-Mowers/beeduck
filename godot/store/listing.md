@@ -66,4 +66,4 @@ The addon's code, its documentation and this listing were written with an AI cod
 | --- | --- |
 | Version name | 0.1.1 |
 | Minimum Godot version | 4.6 |
-| Changelog | First release. |
+| Changelog | 0.1.1: the read token is sent only to the server it was saved for, and only over HTTPS unless the server is on this computer. 0.1.0: first release. |
