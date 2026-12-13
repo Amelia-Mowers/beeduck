@@ -205,8 +205,12 @@ syncs, has history, and is pulled with the content.
   `$ref` to `#` or `#/$defs/name` in the same file. Anything else (`format`,
   `if`, references to other files) is ignored, and the schema file says so
   with a warning on that keyword.
-- The check runs in the browser. It does not decide what a game receives:
-  the game's own report does that (below).
+- The Godot addon (from 0.2.0) runs the same check in the game. A file that
+  breaks its schema is held at its last good values, exactly like a file that
+  does not parse, and the problem is in the game's report. The editor's and
+  the game's checkers are held to the same cases (`test/schema-cases.json`).
+- A schema that is missing or is not valid JSON checks nothing, in the editor
+  and in the game.
 
 ## Compile reports
 

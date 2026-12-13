@@ -8,6 +8,7 @@ import type { AddressInfo } from 'node:net';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DEFAULT_TYPES } from '../shared/filetypes.ts';
 import { setTimeout as sleep } from 'node:timers/promises';
 import * as helpers from './helpers.ts';
 
@@ -226,6 +227,38 @@ test('cloud: a rule of the game\'s own holds back content and is reported with t
   await seen('the error cleared', enemies((e) => e.error === '' && e.health === 45), from);
 });
 
+test('cloud: the project\'s schema holds back content in the game, and loosening the schema lets it through', { skip: !hasGodot }, async () => {
+  const report = async (): Promise<any> => (await helpers.call(server.base, 'GET', `/api/projects/${projectId}/reports?path=data/enemies.json`, { cookie })).data.report;
+  const typesBefore = client.doc.getMap('settings').get('types');
+  const schema = (most: number): string => JSON.stringify({ type: 'object', properties: { slime: { type: 'object', required: ['health'], properties: { health: { type: 'integer', minimum: 1, maximum: most } } } } });
+  const from = events.length;
+  client.write('schemas/enemy.schema.json', schema(100));
+  client.setTypes(DEFAULT_TYPES.map((type) => (type.format === 'json' ? { ...type, schema: 'schemas/enemy.schema.json' } : type)));
+  await sleep(300);
+
+  client.write('data/enemies.json', '{"slime":{"health":500}}');
+  const held = await seen('the value the schema refuses', enemies((e) => e.error !== ''), from);
+  assert.deepEqual([held.health, held.error], [45, 'slime.health must be at most 100, but it is 500']);
+  await helpers.eventually(async () => assert.deepEqual((await report())?.diagnostics.map((d: { message: string }) => d.message), ['slime.health must be at most 100, but it is 500']), 10_000);
+
+  // The schema changes and the file does not: the game looks at the file again and takes it.
+  client.write('schemas/enemy.schema.json', schema(1000));
+  const taken = await seen('the value once the schema allows it', enemies((e) => e.error === '' && e.health === 500), from);
+  assert.equal(taken.held_reference, 500);
+  await helpers.eventually(async () => assert.equal((await report())?.ok, true), 10_000);
+
+  // A schema that is not JSON checks nothing, and does not take the file away from the game.
+  client.write('schemas/enemy.schema.json', '{ nope');
+  client.write('data/enemies.json', '{"slime":{"health":45}}');
+  await seen('the file with a broken schema', enemies((e) => e.error === '' && e.health === 45), from);
+  if (typeof typesBefore === 'string') client.doc.getMap('settings').set('types', typesBefore); else client.doc.getMap('settings').delete('types');
+  // Leave only once the game has taken the last of this, so nothing of it arrives during the next test.
+  await sleep(200);
+  const last: number = (await helpers.call(server.base, 'GET', `/api/projects/${projectId}`, { cookie })).data.project.version;
+  await seen('the game on the newest version', status((e) => e.version === last), from);
+  await sleep(200);
+});
+
 test('offline: the game keeps the last version and says it is stale', { skip: !hasGodot }, async () => {
   let from = events.length;
   await client.close();
@@ -405,6 +438,14 @@ test('a token is sent only to the server it was approved for, and only encrypted
   cases.forEach(([to, approved, expected], i) => assert.match(said.results[i], expected, `${approved} -> ${to}`));
   assert.deepEqual(said.parsed, { token: 'bd_a_b', server: 'https://mine.example' });
   assert.equal(said.composed, 'bd_a_b\nserver https://example.com\n');
+
+  // The game's schema checker says the same sentences as the editor's, case for case.
+  const casesPath = join(import.meta.dirname, 'schema-cases.json');
+  const shaped = spawnSync('godot', ['--headless', '--path', project, 'res://tests/schema_probe.tscn'], { env: { ...process.env, SCHEMA_CASES: casesPath }, encoding: 'utf8', timeout: 60_000 });
+  const shapedLine = shaped.stdout.split('\n').find((l) => l.startsWith('BD|'));
+  assert.ok(shapedLine, `the schema probe said nothing:\n${shaped.stdout}\n${shaped.stderr}`);
+  const shapedCases = JSON.parse(readFileSync(casesPath, 'utf8')) as { name: string; expect: string[] }[];
+  (JSON.parse(shapedLine.slice(3)) as string[][]).forEach((found, i) => assert.deepEqual(found, shapedCases[i].expect, shapedCases[i].name));
 
   // In the game: a server that is not HTTPS gets no token, and the game says why.
   const refused = await explained({ BEEDUCK_SERVER: 'http://content.example', BEEDUCK_PROJECT: projectId, BEEDUCK_TOKEN: token }, 'data/nowhere.json', 'slime');

@@ -602,7 +602,7 @@ export function createCore(db: Db, options: Options) {
         const fileVersion = (good === 'file' ? goodFileVersion(db, project.id, path, version) : contentVersion(db, project.id, path, version)) ?? version;
         const content = good === 'file' ? fileAt(db, project.id, path, fileVersion) ?? newest : newest;
         const type = typeFor(path, settings);
-        files.push({ path, size: Buffer.byteLength(content), sha256: sha256(content), version: fileVersion, type: type.id, format: type.format, live: type.live });
+        files.push({ path, size: Buffer.byteLength(content), sha256: sha256(content), version: fileVersion, type: type.id, format: type.format, live: type.live, ...(type.schema ? { schema: type.schema } : {}) });
       }
       return json(200, { project: project.id, version, files });
     }

@@ -31,6 +31,7 @@ const TOKEN_PATH := "res://.beeduck-token"
 ## Where projects live unless beeduck.json or BEEDUCK_SERVER names another server.
 const DEFAULT_SERVER := "https://beeduck.app"
 const Credentials := preload("res://addons/beeduck/credentials.gd")
+const Schema := preload("res://addons/beeduck/schema.gd")
 ## How long the game may wait at startup for the project before carrying on without it.
 const FIRST_LOAD_MSEC := 4000
 const LOCK_PATH := "res://beeduck.lock"
@@ -393,7 +394,11 @@ func _clean_meta(path: String, entry: Dictionary) -> Dictionary:
 	var live: Variant = entry.get("live")
 	if not live is bool:
 		live = DEFAULT_LIVE.has(extension)
-	return { "format": format, "live": live }
+	# The schema is another file of the project, named by its path; only data is checked against one.
+	var schema: Variant = entry.get("schema")
+	if not schema is String or format == "" or not _safe_path(schema):
+		schema = ""
+	return { "format": format, "live": live, "schema": schema }
 
 
 func _live_in(meta: Dictionary, path: String) -> bool:
@@ -646,6 +651,7 @@ func _sync() -> String:
 	for path: String in hashes:
 		if not fetched.has(path) and _meta.has(path) and _meta[path]["format"] != meta[path]["format"]:
 			retyped.append(path)
+	var old_meta: Dictionary = _meta
 	_files = new_files
 	_hashes = hashes
 	_meta = meta
@@ -657,13 +663,20 @@ func _sync() -> String:
 
 	if not fetched.is_empty() or not removed.is_empty() or first:
 		_said.clear()  # the content changed: a problem worth reporting again may be a different one now
-	for path: String in fetched.keys() + removed + retyped:
+	# A schema that changed is a reason to look again at every file checked against it.
+	var rechecked: Array = []
+	for path: String in meta:
+		var schema_path: String = meta[path]["schema"]
+		var moved: bool = old_meta.has(path) and old_meta[path]["schema"] != schema_path
+		if schema_path != "" and not fetched.has(path) and not retyped.has(path) and (fetched.has(schema_path) or removed.has(schema_path) or moved):
+			rechecked.append(path)
+	for path: String in fetched.keys() + removed + retyped + rechecked:
 		if _data.has(path):
 			_refresh_data(path)
 		file_changed.emit(path)
 	if changed_version or first:
 		status_changed.emit()
-	_report(remote_version, fetched.keys() + retyped)
+	_report(remote_version, fetched.keys() + retyped + rechecked)
 	return ""
 
 
@@ -684,6 +697,32 @@ func _broken_rules(path: String, parsed: Variant) -> Array:
 	return problems
 
 
+## The schema a data file is checked against, as { path, schema }, or {} when
+## its type names none or the schema cannot be read. A schema that is missing
+## or broken checks nothing: the editor says so on the file, and one bad
+## schema must not take every file of its type away from the game.
+func _schema_of(path: String) -> Dictionary:
+	var meta: Dictionary = _meta if _uses_remote(path) else _local_meta
+	var schema_path: String = meta.get(path, {}).get("schema", "")
+	if schema_path == "" or schema_path == path or not has_file(schema_path):
+		return {}
+	var schema: Variant = JSON.parse_string(get_text(schema_path))
+	if not schema is Dictionary and not schema is bool:
+		return {}
+	return { "path": schema_path, "schema": schema }
+
+
+## What the project's schema says is wrong with a data file's text, as
+## sentences; empty when it fits or has no schema.
+func _schema_problems(path: String, text: String, format: String) -> PackedStringArray:
+	var found: Dictionary = _schema_of(path)
+	if found.is_empty() or text.strip_edges() == "":
+		return PackedStringArray()
+	if format == "csv":
+		return Schema.problems(_csv_rows(text), found["schema"], true)
+	return Schema.problems(JSON.parse_string(text), found["schema"])
+
+
 ## Check a data file the way the game reads it: does it parse, and does it
 ## keep the game's own rules. Returns diagnostics in the shape the server takes.
 func _diagnose(path: String) -> Array:
@@ -700,6 +739,8 @@ func _diagnose(path: String) -> Array:
 	else:
 		parsed = _parse_csv(text)  # CSV is read leniently; only the game's rules can reject it
 	var diagnostics: Array = []
+	for message: String in _schema_problems(path, text, format):
+		diagnostics.append(_diagnostic(0, 0, 0, message))
 	for problem: Dictionary in _broken_rules(path, parsed):
 		var line: int = int(problem.get("line", 0))
 		var character: int = 0
@@ -792,7 +833,11 @@ func _refresh_data(path: String) -> void:
 		if not parsed is Dictionary and not parsed is Array:
 			_set_error(path, "the top level must be an object or an array")
 			return
-	var problems: Array = _broken_rules(path, parsed)
+	# The project's schema first, then the game's own rules: either keeps the last good version in use.
+	var problems: Array = []
+	for message: String in _schema_problems(path, get_text(path), format):
+		problems.append({ "message": message })
+	problems.append_array(_broken_rules(path, parsed))
 	if not problems.is_empty() and _data.has(path):
 		_set_error(path, problems[0]["message"])
 		return  # keep the last good version
@@ -821,7 +866,8 @@ static func _merge(old: Variant, new: Variant) -> Variant:
 
 ## Rows keyed by the first column. Cells that look like numbers or booleans
 ## become numbers or booleans.
-static func _parse_csv(text: String) -> Dictionary:
+## The cells of a CSV file, row by row, as text.
+static func _csv_cells(text: String) -> Array:
 	var rows: Array = []
 	var row: Array = []
 	var cell: String = ""
@@ -855,6 +901,13 @@ static func _parse_csv(text: String) -> Dictionary:
 		row.append(cell)
 		rows.append(row)
 
+	return rows
+
+
+## A CSV file as the game reads it: each row a Dictionary named by the header
+## row, under the value of its first cell.
+static func _parse_csv(text: String) -> Dictionary:
+	var rows: Array = _csv_cells(text)
 	var table: Dictionary = {}
 	if rows.is_empty():
 		return table
@@ -868,6 +921,24 @@ static func _parse_csv(text: String) -> Dictionary:
 			record[str(header[column]).strip_edges()] = _csv_value(cells[column] if column < cells.size() else "")
 		table[str(cells[0])] = record
 	return table
+
+
+## A CSV file as a schema sees it: every row in order, each a Dictionary named
+## by the header row and holding only the cells the row has. Two rows with the
+## same first cell are both here, which they are not in what the game reads.
+static func _csv_rows(text: String) -> Array:
+	var rows: Array = _csv_cells(text)
+	var records: Array = []
+	if rows.is_empty():
+		return records
+	var header: Array = rows[0]
+	for r: int in range(1, rows.size()):
+		var cells: Array = rows[r]
+		var record: Dictionary = {}
+		for column: int in mini(header.size(), cells.size()):
+			record[str(header[column])] = _csv_value(cells[column])
+		records.append(record)
+	return records
 
 
 static func _csv_value(cell: String) -> Variant:

@@ -19,9 +19,9 @@ export const TOKEN_FILE = '.beeduck-token';
 type Config = { server: string; project: string; dir: string };
 /** Where projects live unless someone runs their own server. */
 const DEFAULT_SERVER = 'https://beeduck.app';
-type ManifestFile = { path: string; size: number; sha256: string; type?: string; format?: string; live?: boolean };
+type ManifestFile = { path: string; size: number; sha256: string; type?: string; format?: string; live?: boolean; schema?: string };
 /** What a pulled file is, so the game can read it without guessing from its name. */
-type FileKind = { type: string; format: string; live: boolean };
+type FileKind = { type: string; format: string; live: boolean; schema?: string };
 type Manifest = { project: string; version: number; files: ManifestFile[] };
 type Lock = { server: string; project: string; version: number; snapshot: string | null; pulledAt: string; files: Record<string, string>; types?: Record<string, FileKind> };
 type Flags = Record<string, string | true>;
@@ -355,7 +355,7 @@ async function pull(cwd: string, flags: Flags, out: (line: string) => void): Pro
     pulledAt: new Date().toISOString(),
     files: Object.fromEntries(manifest.files.map((file) => [file.path, file.sha256]).sort(([a], [b]) => a.localeCompare(b))),
     types: Object.fromEntries(manifest.files
-      .map((file): [string, FileKind] => [file.path, { type: String(file.type ?? ''), format: file.format === 'json' || file.format === 'csv' ? file.format : '', live: file.live === true }])
+      .map((file): [string, FileKind] => [file.path, { type: String(file.type ?? ''), format: file.format === 'json' || file.format === 'csv' ? file.format : '', live: file.live === true, ...(typeof file.schema === 'string' && file.schema ? { schema: file.schema } : {}) }])
       .sort(([a], [b]) => a.localeCompare(b))),
   };
   await writeFile(join(cwd, LOCK_FILE), JSON.stringify(next, null, 2) + '\n');

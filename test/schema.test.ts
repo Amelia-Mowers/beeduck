@@ -21,6 +21,15 @@ const ENEMIES = {
     },
   },
 };
+test('schema: the cases the game\'s checker is also held to', async () => {
+  const { readFileSync } = await import('node:fs');
+  const cases = JSON.parse(readFileSync(new URL('./schema-cases.json', import.meta.url), 'utf8')) as { name: string; schema: unknown; json?: string; csv?: string; expect: string[] }[];
+  for (const entry of cases) {
+    const root = entry.csv !== undefined ? locateCsv(entry.csv) : locateJson(entry.json!);
+    assert.deepEqual(validate(root, entry.schema, { rows: entry.csv !== undefined }).map((problem) => problem.message), entry.expect, entry.name);
+  }
+});
+
 /** What is wrong, with the text each problem points at. */
 const said = (text: string, schema: unknown, rows = false): [string, string][] =>
   validate(rows ? locateCsv(text) : locateJson(text), schema, { rows }).map((problem) => [text.slice(problem.from, problem.to), problem.message]);

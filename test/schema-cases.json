@@ -1,0 +1,398 @@
+[
+ {
+  "name": "a file that fits",
+  "schema": {
+   "type": "object",
+   "additionalProperties": {
+    "$ref": "#/$defs/enemy"
+   },
+   "$defs": {
+    "enemy": {
+     "type": "object",
+     "required": [
+      "health",
+      "weapon"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "health": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 999
+      },
+      "weapon": {
+       "enum": [
+        "sword",
+        "maul",
+        "bow"
+       ]
+      },
+      "speed": {
+       "type": "number",
+       "exclusiveMinimum": 0
+      },
+      "name": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 20,
+       "pattern": "^[A-Z]"
+      },
+      "drops": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       },
+       "maxItems": 2,
+       "uniqueItems": true
+      }
+     }
+    }
+   }
+  },
+  "json": "{\"slime\":{\"health\":30,\"weapon\":\"sword\",\"speed\":0.5,\"name\":\"Slime\",\"drops\":[\"gel\"]}}",
+  "expect": []
+ },
+ {
+  "name": "an empty object",
+  "schema": {
+   "type": "object",
+   "additionalProperties": {
+    "$ref": "#/$defs/enemy"
+   },
+   "$defs": {
+    "enemy": {
+     "type": "object",
+     "required": [
+      "health",
+      "weapon"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "health": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 999
+      },
+      "weapon": {
+       "enum": [
+        "sword",
+        "maul",
+        "bow"
+       ]
+      },
+      "speed": {
+       "type": "number",
+       "exclusiveMinimum": 0
+      },
+      "name": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 20,
+       "pattern": "^[A-Z]"
+      },
+      "drops": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       },
+       "maxItems": 2,
+       "uniqueItems": true
+      }
+     }
+    }
+   }
+  },
+  "json": "{}",
+  "expect": []
+ },
+ {
+  "name": "every kind of problem",
+  "schema": {
+   "type": "object",
+   "additionalProperties": {
+    "$ref": "#/$defs/enemy"
+   },
+   "$defs": {
+    "enemy": {
+     "type": "object",
+     "required": [
+      "health",
+      "weapon"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "health": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 999
+      },
+      "weapon": {
+       "enum": [
+        "sword",
+        "maul",
+        "bow"
+       ]
+      },
+      "speed": {
+       "type": "number",
+       "exclusiveMinimum": 0
+      },
+      "name": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 20,
+       "pattern": "^[A-Z]"
+      },
+      "drops": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       },
+       "maxItems": 2,
+       "uniqueItems": true
+      }
+     }
+    }
+   }
+  },
+  "json": "{\n  \"slime\": { \"health\": 0, \"weapon\": \"spoon\", \"speed\": 0, \"name\": \"slime king of the green marsh\", \"drops\": [\"gel\", \"gel\", \"eye\"] },\n  \"bat\": { \"health\": 2.5, \"wings\": 2 },\n  \"boss\": \"big\"\n}",
+  "expect": [
+   "slime.health must be at least 1, but it is 0",
+   "slime.weapon must be one of \"sword\", \"maul\", \"bow\", but it is \"spoon\"",
+   "slime.speed must be more than 0, but it is 0",
+   "slime.name must be at most 20 characters long, but it is 29",
+   "slime.name does not match the pattern ^[A-Z]",
+   "slime.drops must have at most 2 entries, but it has 3",
+   "slime.drops[1] is the same as an earlier entry; entries must all differ",
+   "bat has no \"weapon\", which is required",
+   "bat.health must be a whole number, but it is not whole",
+   "bat has \"wings\", which the schema does not list",
+   "boss must be an object, but it is text"
+  ]
+ },
+ {
+  "name": "a table, row by row",
+  "schema": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": [
+     "id",
+     "damage"
+    ],
+    "properties": {
+     "id": {
+      "type": "string",
+      "minLength": 1
+     },
+     "damage": {
+      "type": "number",
+      "minimum": 0
+     },
+     "two_handed": {
+      "type": "boolean"
+     }
+    }
+   }
+  },
+  "csv": "id,name,damage,two_handed\nsword,Sword,7,false\nmaul,\"Maul, \"\"the big one\"\"\",-2,yes\n,Fist\n",
+  "expect": [
+   "Row 2, damage must be at least 0, but it is -2",
+   "Row 2, two_handed must be true or false, but it is text",
+   "Row 3 has no \"damage\", which is required",
+   "Row 3, id must not be empty"
+  ]
+ },
+ {
+  "name": "forms that fit",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "value": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "string",
+       "maxLength": 3
+      }
+     ]
+    },
+    "kids": {
+     "type": "array",
+     "items": {
+      "$ref": "#"
+     }
+    },
+    "kind": {
+     "const": "node"
+    },
+    "mode": {
+     "oneOf": [
+      {
+       "type": "number"
+      },
+      {
+       "minimum": 5
+      }
+     ]
+    },
+    "code": {
+     "allOf": [
+      {
+       "type": "string"
+      },
+      {
+       "not": {
+        "enum": [
+         "root"
+        ]
+       }
+      }
+     ]
+    }
+   }
+  },
+  "json": "{\"value\":\"abc\",\"kind\":\"node\",\"mode\":\"x\",\"code\":\"leaf\",\"kids\":[{\"value\":1,\"kids\":[]}]}",
+  "expect": []
+ },
+ {
+  "name": "forms that do not fit",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "value": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "string",
+       "maxLength": 3
+      }
+     ]
+    },
+    "kids": {
+     "type": "array",
+     "items": {
+      "$ref": "#"
+     }
+    },
+    "kind": {
+     "const": "node"
+    },
+    "mode": {
+     "oneOf": [
+      {
+       "type": "number"
+      },
+      {
+       "minimum": 5
+      }
+     ]
+    },
+    "code": {
+     "allOf": [
+      {
+       "type": "string"
+      },
+      {
+       "not": {
+        "enum": [
+         "root"
+        ]
+       }
+      }
+     ]
+    }
+   }
+  },
+  "json": "{\"value\":\"abcd\",\"kind\":\"leaf\",\"mode\":7,\"code\":\"root\",\"kids\":[{\"value\":true}]}",
+  "expect": [
+   "value fits none of the 2 forms the schema allows (nearest: value must be a number, but it is text)",
+   "kind must be \"node\"",
+   "mode fits 2 of the forms the schema allows, and must fit exactly one",
+   "code is a value the schema rules out",
+   "kids[0].value fits none of the 2 forms the schema allows (nearest: kids[0].value must be a number, but it is true or false)"
+  ]
+ },
+ {
+  "name": "nothing allowed",
+  "schema": false,
+  "json": "[1]",
+  "expect": [
+   "This file is not allowed here"
+  ]
+ },
+ {
+  "name": "anything allowed",
+  "schema": true,
+  "json": "[1]",
+  "expect": []
+ },
+ {
+  "name": "a schema that refers to itself forever",
+  "schema": {
+   "$ref": "#"
+  },
+  "json": "1",
+  "expect": []
+ },
+ {
+  "name": "numbers, lists and counts",
+  "schema": {
+   "type": "object",
+   "minProperties": 2,
+   "maxProperties": 3,
+   "patternProperties": {
+    "^n_": {
+     "type": "number",
+     "multipleOf": 0.5,
+     "maximum": 10,
+     "exclusiveMaximum": 10
+    }
+   },
+   "properties": {
+    "list": {
+     "minItems": 2,
+     "items": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "minLength": 2
+     }
+    },
+    "one": {
+     "const": 1
+    },
+    "flag": {
+     "enum": [
+      1,
+      "1",
+      null
+     ]
+    }
+   }
+  },
+  "json": "{\"n_a\":1.25,\"n_b\":10,\"list\":[null],\"one\":1.0,\"flag\":true}",
+  "expect": [
+   "This file must have at most 3 properties",
+   "n_a must be a multiple of 0.5, but it is 1.25",
+   "n_b must be less than 10, but it is 10",
+   "list must have at least 2 entries, but it has 1",
+   "flag must be one of 1, \"1\", null, but it is true"
+  ]
+ },
+ {
+  "name": "wrong type at the top",
+  "schema": {
+   "type": "array"
+  },
+  "json": "{\"a\":1}",
+  "expect": [
+   "This file must be a list, but it is an object"
+  ]
+ }
+]
