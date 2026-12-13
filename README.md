@@ -147,6 +147,29 @@ no grammar at all) are plain text until the custom grammar work is done.
 Tree-sitter grammars are forgiving, so some text a compiler rejects shows no
 error mark. That is why data files also get the strict check.
 
+## Schemas
+
+A data type (JSON or CSV) can name a schema: a JSON Schema file kept in the
+project, such as `schemas/enemy.schema.json`, set in the File types panel.
+Files of that type are checked against it as they are typed, in the text view
+and in the table, with messages like "slime.health must be at least 1, but it
+is 0" on the value at fault. The schema is a project file like any other: it
+syncs, has history, and is pulled with the content.
+
+- A CSV file is checked as a list of rows, each an object named by the header
+  row, with cells read the way a game reads them (numbers, `true`/`false`,
+  otherwise text).
+- Checked keywords: `type`, `enum`, `const`, `minimum`, `maximum`,
+  `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`, `minLength`,
+  `maxLength`, `pattern`, `items`, `minItems`, `maxItems`, `uniqueItems`,
+  `properties`, `required`, `additionalProperties`, `patternProperties`,
+  `minProperties`, `maxProperties`, `anyOf`, `oneOf`, `allOf`, `not`, and
+  `$ref` to `#` or `#/$defs/name` in the same file. Anything else (`format`,
+  `if`, references to other files) is ignored, and the schema file says so
+  with a warning on that keyword.
+- The check runs in the browser. It does not decide what a game receives:
+  the game's own report does that (below).
+
 ## Compile reports
 
 ```sh

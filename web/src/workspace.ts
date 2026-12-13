@@ -9,7 +9,7 @@ import { keymap } from '@codemirror/view';
 // Tab indents, as in any code editor. Escape and then Tab still leaves the editor, for people moving by keyboard.
 import { indentWithTab } from '@codemirror/commands';
 import { forceLinting, linter, lintGutter, type Diagnostic } from '@codemirror/lint';
-import { cleanType, cleanTypes, DEFAULT_TYPES, typeFor, validPattern, type FileType, type Settings } from '../../shared/filetypes.ts';
+import { cleanType, cleanTypes, DEFAULT_TYPES, typeFor, validPattern, validSchemaPath, type FileType, type Settings } from '../../shared/filetypes.ts';
 import { dataProblems } from './checks.ts';
 import { mountGrid, type Grid } from './grid.ts';
 import { fitsTable, MAX_TABLE_CELLS, readCsv } from '../../shared/csv.ts';
@@ -18,6 +18,7 @@ import { accountMenu, api, ApiError, colorFor, fileHash, PATH_RULES, validPath, 
 import { confirmButton, copyText, errorMessage, h, icon, iconButton, inlineForm, put, timeAgo, toast } from './ui.ts';
 import { editorTheme } from './themes.ts';
 import { lightFor } from '../../shared/presence.ts';
+import { locateJson, schemaCheck, schemaProblems, type Problem } from '../../shared/schema.ts';
 
 export type Workspace = { projectId: string; navigate: (path: string | null) => void; destroy: () => void };
 
@@ -74,7 +75,7 @@ function relint(view: EditorView): void {
  * highlights it and marks syntax errors, and a data format adds the strict
  * check a game would apply.
  */
-async function languageFor(type: FileType, engine: () => Diagnostic[] = () => []): Promise<Extension> {
+async function languageFor(type: FileType, engine: () => Diagnostic[] = () => [], extra: (text: string) => Diagnostic[] = () => []): Promise<Extension> {
   const extensions: Extension[] = [];
   if (type.grammar) {
     try {
@@ -92,7 +93,10 @@ async function languageFor(type: FileType, engine: () => Diagnostic[] = () => []
       const reported = engine().filter((mark) => mark.to <= length);
       // The strict check is exact about where data breaks, so it goes before the grammar's.
       const strict = dataProblems(type.format, view.state.doc.toString());
-      if (strict.length) return [...reported, ...strict];
+      if (strict.some((problem) => problem.severity === 'error')) return [...reported, ...strict];
+      // Well-formed data is then held to the project's schema, and a schema file to what the checker can apply.
+      const shaped = extra(view.state.doc.toString()).filter((mark) => mark.to <= length);
+      if (strict.length || shaped.length) return [...reported, ...strict, ...shaped];
       return [...reported, ...syntaxErrorsIn(view).map((mark): Diagnostic => {
         // An error can swallow many lines; mark where it starts.
         const from = Math.min(mark.from, length);
@@ -274,7 +278,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     }
     const turn = ++opening;
     const type = typeFor(path, settings());
-    const extensions = await languageFor(type, () => engineMarks);
+    const extensions = await languageFor(type, () => engineMarks, (content) => shapeProblems(path, content));
     if (turn !== opening) return;
     openPath = path;
     openType = JSON.stringify(type);
@@ -301,11 +305,12 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       view = null;
       grid?.destroy();
       put(stage);
-      grid = mountGrid(stage, text, !info.canEdit, { awareness: provider.awareness, path }, () => { if (openPath === path) void open(path); });
+      grid = mountGrid(stage, text, !info.canEdit, { awareness: provider.awareness, path }, () => { if (openPath === path) void open(path); }, (content) => shapeProblems(path, content));
     } else {
       mount(text.toString(), [keymap.of(yUndoManagerKeymap), language.of(extensions), yCollab(text, provider.awareness, { undoManager: new Y.UndoManager(text) }),
         ...(info.canEdit ? [] : [EditorState.readOnly.of(true)])]);
     }
+    watchSchema(path);
     shell.classList.remove('files-open');
     renderTree();
     void checkReports();
@@ -410,6 +415,45 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       engineMarks = [];
       if (view) relint(view);
     }
+  }
+
+  // ---- schemas ------------------------------------------------------------
+
+  /**
+   * What the project's schemas say about this text: a data file is held to the
+   * schema its type names, and a file that is some type's schema is checked
+   * for rules the checker cannot apply.
+   */
+  function shapeProblems(path: string, content: string): Problem[] {
+    const { types } = settings();
+    const type = typeFor(path, settings());
+    const found: Problem[] = [];
+    if (types.some((entry) => entry.schema === path)) {
+      try { JSON.parse(content); found.push(...schemaProblems(locateJson(content))); } catch { /* not JSON yet: the strict check says so */ }
+    }
+    if (type.format && type.schema && type.schema !== path) found.push(...schemaCheck(type.format, content, type.schema, files.get(type.schema)?.toString() ?? null));
+    return found;
+  }
+
+  /** Start a schema file for a type, with one rule to show the way, and open it. */
+  function createSchema(type: FileType): void {
+    if (!type.schema || files.has(type.schema) || !info.canEdit) return;
+    const one = { type: 'object', required: ['id'], properties: { id: { type: 'string', minLength: 1 } } };
+    const starter = type.format === 'csv'
+      ? { description: `What every row of a ${type.name} file must look like. Each row is an object named by the header row.`, type: 'array', items: one }
+      : { description: `What a ${type.name} file must look like.`, ...one };
+    replaceText(type.schema, JSON.stringify(starter, null, 2) + '\n');
+    goto(type.schema);
+  }
+
+  /** The schema of the open file changed under it: look at the open file again. */
+  let watchedSchema: Y.Text | null = null;
+  const schemaChanged = (): void => { if (view) relint(view); grid?.refresh(); };
+  function watchSchema(path: string | null): void {
+    watchedSchema?.unobserve(schemaChanged);
+    const type = path ? typeFor(path, settings()) : null;
+    watchedSchema = (type?.schema && files.get(type.schema)) || null;
+    watchedSchema?.observe(schemaChanged);
   }
 
   // ---- file types ---------------------------------------------------------
@@ -711,6 +755,11 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
         const format = h('select', { id: 'type-format', 'data-field': 'format', onchange: () => change(type.id, { format: format.value as FileType['format'] }) },
           h('option', { value: '' }, 'Text (not data)'), h('option', { value: 'json' }, 'JSON'), h('option', { value: 'csv' }, 'CSV'));
         format.value = type.format;
+        const schema = h('input', { id: 'type-schema', 'data-field': 'schema', value: type.schema ?? '', placeholder: 'schemas/enemy.schema.json', autocomplete: 'off', spellcheck: 'false', disabled: !type.format, onchange: () => {
+          const value = schema.value.trim();
+          if (value && !validSchemaPath(value)) return fail(PATH_RULES);
+          change(type.id, { schema: value || undefined });
+        } });
         const live = h('input', { type: 'checkbox', id: 'type-live', 'data-field': 'live', checked: type.live, onchange: () => change(type.id, { live: live.checked }) });
         const move = (by: number): void => {
           const next = [...settings().types];
@@ -730,6 +779,9 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
             h('label', { for: 'type-grammar' }, 'Highlighting'), grammar,
             h('label', { for: 'type-format' }, 'Stored as'), format,
             h('p', { class: 'field-hint' }, 'JSON and CSV files are checked as you type, and a game can read them as properties.'),
+            h('label', { for: 'type-schema' }, 'Schema'), schema,
+            h('p', { class: 'field-hint' }, type.format ? 'The path of a JSON Schema file in this project. Files of this type are checked against it: which properties they need, and what values are allowed. ' : 'Only JSON and CSV types can have a schema.',
+              type.format && type.schema && !files.has(type.schema) && info.canEdit && h('button', { type: 'button', class: 'link', onclick: () => createSchema(type) }, `Create ${type.schema}`)),
             h('label', { class: 'check' }, live, 'A running game takes changes to these files live'),
             error,
             h('p', { class: 'field-hint' }, `${count === 1 ? '1 file is' : `${count} files are`} this type now.`),
@@ -936,6 +988,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       document.removeEventListener('keydown', onKey);
       revealedToken = null;
       tokenAsk++;
+      watchSchema(null);
       view?.destroy();
       grid?.destroy();
       provider.destroy();

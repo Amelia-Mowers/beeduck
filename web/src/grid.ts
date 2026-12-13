@@ -6,7 +6,8 @@ import type { Awareness } from 'y-protocols/awareness';
 import { h, icon, put } from './ui.ts';
 import { colorFor } from '../../shared/presence.ts';
 
-export type Grid = { destroy: () => void };
+export type Grid = { destroy: () => void; /** Look again at what is wrong with the cells, as when the schema changed. */ refresh: () => void };
+type Mark = { from: number; to: number; message: string };
 
 const isNumber = (value: string): boolean => value.trim() !== '' && Number.isFinite(Number(value));
 
@@ -14,7 +15,7 @@ const isNumber = (value: string): boolean => value.trim() !== '' && Number.isFin
 export type Presence = { awareness: Awareness; path: string };
 type Place = { path: string; row: number; column: number };
 
-export function mountGrid(parent: HTMLElement, text: Y.Text, readOnly = false, presence?: Presence, tooLarge: () => void = () => {}): Grid {
+export function mountGrid(parent: HTMLElement, text: Y.Text, readOnly = false, presence?: Presence, tooLarge: () => void = () => {}, problems: (text: string) => Mark[] = () => []): Grid {
   const origin = {};
   const undo = new Y.UndoManager(text, { trackedOrigins: new Set([origin]) });
   const table = h('table', { class: 'grid' });
@@ -28,6 +29,25 @@ export function mountGrid(parent: HTMLElement, text: Y.Text, readOnly = false, p
         header?.select();
       } }, icon('plus'), 'Add column')));
   let shape = '';
+
+  /** Mark the cells the project's schema objects to, each with what is wrong on hover and for screen readers. */
+  function showProblems(rows: ReturnType<typeof readCsv>): void {
+    for (const marked of table.querySelectorAll<HTMLInputElement>('input.invalid')) {
+      marked.classList.remove('invalid');
+      marked.removeAttribute('title');
+      marked.removeAttribute('aria-invalid');
+    }
+    for (const mark of problems(text.toString())) {
+      const row = rows.findIndex((entry) => mark.from >= entry.from && mark.from <= entry.to);
+      if (row < 0) continue;
+      const column = Math.max(0, rows[row].cells.findIndex((cell) => mark.from >= cell.from && mark.from <= cell.to));
+      const field = input(row, column);
+      if (!field) continue;
+      field.classList.add('invalid');
+      field.setAttribute('aria-invalid', 'true');
+      field.title = field.title ? `${field.title}\n${mark.message}` : mark.message;
+    }
+  }
 
   /** Tell the others which cell this person is in, or that they have left the table. */
   function stand(place: { row: number; column: number } | null): void {
@@ -131,6 +151,7 @@ export function mountGrid(parent: HTMLElement, text: Y.Text, readOnly = false, p
         field.classList.toggle('missing', !row.cells[column]);
       }
     });
+    showProblems(rows);
     showOthers();
   }
 
@@ -138,5 +159,5 @@ export function mountGrid(parent: HTMLElement, text: Y.Text, readOnly = false, p
   render();
   showOthers();
   put(parent, wrap);
-  return { destroy: () => { text.unobserve(render); presence?.awareness.off('change', showOthers); stand(null); undo.destroy(); wrap.remove(); } };
+  return { refresh: () => showProblems(readCsv(text.toString())), destroy: () => { text.unobserve(render); presence?.awareness.off('change', showOthers); stand(null); undo.destroy(); wrap.remove(); } };
 }

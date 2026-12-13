@@ -18,6 +18,8 @@ export type FileType = {
   format: DataFormat;
   /** Whether a running game may take changes to files of this type. */
   live: boolean;
+  /** Path of a JSON Schema file in the project that data files of this type are checked against. */
+  schema?: string;
 };
 
 export type Settings = {
@@ -58,6 +60,11 @@ export function validPattern(pattern: unknown): pattern is string {
   return typeof pattern === 'string' && pattern.length > 0 && pattern.length <= 100 && !/[\u0000-\u001f\\]/.test(pattern) && pattern.trim() === pattern;
 }
 
+/** The same rule as for any file path in a project. */
+export function validSchemaPath(path: string): boolean {
+  return path.length <= 200 && !/[\u0000-\u001f\\]/.test(path) && path.split('/').every((part) => part !== '' && part !== '.' && part !== '..' && part.trim() === part);
+}
+
 /** A usable type from untrusted input, or null. */
 export function cleanType(value: unknown): FileType | null {
   if (typeof value !== 'object' || value === null) return null;
@@ -67,7 +74,10 @@ export function cleanType(value: unknown): FileType | null {
   if (!Array.isArray(raw.patterns) || raw.patterns.length > 16 || !raw.patterns.every(validPattern)) return null;
   const grammar = typeof raw.grammar === 'string' && GRAMMAR.test(raw.grammar) ? raw.grammar : '';
   const format: DataFormat = raw.format === 'json' || raw.format === 'csv' ? raw.format : '';
-  return { id: raw.id, name: raw.name.trim(), patterns: [...raw.patterns], grammar, format, live: raw.live === true };
+  const cleaned: FileType = { id: raw.id, name: raw.name.trim(), patterns: [...raw.patterns], grammar, format, live: raw.live === true };
+  // A schema is another file of the project, named by its path. Only data can be checked against one.
+  if (format && typeof raw.schema === 'string' && raw.schema !== '' && validSchemaPath(raw.schema)) cleaned.schema = raw.schema;
+  return cleaned;
 }
 
 /** The type table from untrusted input. Anything unusable falls back to the defaults. */
