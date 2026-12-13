@@ -30,6 +30,7 @@
       <tr><td><code>BeeDuck.open(path)</code></td><td>A <code>BeeDuckData</code> for a JSON or CSV file. Its contents read as properties: <code>enemies.slime.health</code>. The same object is returned for the same path.</td></tr>
       <tr><td><code>BeeDuck.get_text(path)</code></td><td>Any file as text.</td></tr>
       <tr><td><code>BeeDuck.get_data(path)</code></td><td>A data file as a Dictionary or Array.</td></tr>
+      <tr><td><code>BeeDuck.load_script(path)</code></td><td>A GDScript file of the project. See <a href="#scripts">Scripts</a>.</td></tr>
       <tr><td><code>BeeDuck.has_file(path)</code></td><td>Whether the file exists in the content in use.</td></tr>
     </table>
 <pre><code>var enemies := BeeDuck.open("data/enemies.json")
@@ -80,6 +81,7 @@ func _process(_delta: float) -> void:
 
     <h2>Mistakes and checks</h2>
     <p>Text that does not parse is not applied. The game keeps the last version that worked, and the app shows the problem on the file.</p>
+    <p>If the file’s type names a schema (the File types panel in the app), the game checks the file against it with the same rules as the app. A file that breaks its schema is held back in the same way.</p>
     <p>A game can add rules of its own. The callable gets the file’s parsed contents and returns a list of problems, empty when all is well:</p>
 <pre><code>func _ready() -> void:
     BeeDuck.add_check("data/enemies.json", func(enemies: Dictionary) -> Array:
@@ -93,7 +95,23 @@ func _process(_delta: float) -> void:
       <li>Content that breaks a rule is held back like content that does not parse.</li>
       <li><code>BeeDuck.errors</code> is a Dictionary of path to message for every file being held back.</li>
     </ul>
-    <p>A game on the cloud source tells the server whether each data file parsed and passed its checks. That is what the app shows on the file, and what the “last good” sources go by. Turn it off with the <code>beeduck/report</code> project setting.</p>
+    <p>A game on the cloud source tells the server whether each data file parsed and passed its checks. That is what the app shows on the file, and what the “last good” sources go by. When the game is run from the Godot editor inside a git repository, the report also carries the short id of the game’s commit and whether it had uncommitted changes. Turn reports off with the <code>beeduck/report</code> project setting.</p>
+
+    <h2 id="scripts">Scripts</h2>
+    <p><code>BeeDuck.load_script("scripts/abilities.gd")</code> returns a GDScript file of the project. Normally that is the copy in the project folder, loaded as Godot loads any script.</p>
+    <p>It is the cloud’s text, changing while the game runs, only when all of these hold:</p>
+    <ul>
+      <li>the project marks its GDScript type live, in the File types panel of the app;</li>
+      <li>you ticked <b>Run this project’s scripts live on this computer</b> in the BeeDuck tab and saved;</li>
+      <li>the game is a debug build.</li>
+    </ul>
+    <p>The tick is off by default and is kept in <code>.beeduck-token</code>, which is not committed, so nothing a teammate pushes can turn it on for you. With it on, anyone who can edit the project can run code on your computer whenever you play the game. Turn it on only for a team you trust.</p>
+    <ul>
+      <li>When a live script changes, the new text is compiled on its own first. If it compiles, the script you were given takes the new code, and objects already made from it keep their values.</li>
+      <li>If it does not compile, nothing changes in the game, and the app shows the compiler’s message on the line.</li>
+      <li>A live script can use anything in the game. It reaches another live script only through <code>BeeDuck.load_script()</code>, not <code>preload()</code> or a <code>class_name</code>.</li>
+      <li>C#, shaders, scenes and resources are never taken from the cloud while the game runs.</li>
+    </ul>
 
     <h2>State</h2>
     <table>
@@ -131,8 +149,9 @@ func _process(_delta: float) -> void:
       <tr><td><code>beeduck.json</code></td><td>Server, project ID and the folder of the local copy. Meant to be committed.</td></tr>
       <tr><td><code>beeduck/show_status</code></td><td>Project setting: show the status label.</td></tr>
       <tr><td><code>beeduck/report</code></td><td>Project setting: tell the server whether files parsed.</td></tr>
-      <tr><td><code>beeduck/poll_seconds</code></td><td>Project setting: how often to check for changes. 3 by default.</td></tr>
-      <tr><td><code>BEEDUCK_SERVER</code>, <code>BEEDUCK_PROJECT</code>, <code>BEEDUCK_TOKEN</code>, <code>BEEDUCK_SOURCE</code></td><td>Environment variables that take the place of the saved settings, for build machines.</td></tr>
+      <tr><td><code>beeduck/push</code></td><td>Project setting: keep one request open so the server can say at once when the project changes. On by default; the game then also checks every 30 seconds as a safety net.</td></tr>
+      <tr><td><code>beeduck/poll_seconds</code></td><td>Project setting: how often to check for changes when the server cannot say (push off, an older server, or a “last good” source). 3 by default.</td></tr>
+      <tr><td><code>BEEDUCK_SERVER</code>, <code>BEEDUCK_PROJECT</code>, <code>BEEDUCK_TOKEN</code>, <code>BEEDUCK_SOURCE</code>, <code>BEEDUCK_SCRIPTS</code></td><td>Environment variables that take the place of the saved settings, for build machines.</td></tr>
     </table>
   </main>
 

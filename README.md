@@ -307,7 +307,7 @@ Content comes from one of three sources:
 
 | Source | What the game loads | How to pick it |
 | --- | --- | --- |
-| `cloud` | The project's current version, checked every 3 seconds | The default when a token is present |
+| `cloud` | The project's current version; the server tells the game when it changes (`GET /raw/<project>/wait?after=<version>`), with a check every 30 seconds as a safety net | The default when a token is present |
 | `good` | The current project, with each file at the last version of it that passed a check | `-- --beeduck-source=good` |
 | `good-project` | The last project version that passed as a whole | `-- --beeduck-source=good-project` |
 | `snapshot:<name>` | A named snapshot, fetched once | `-- --beeduck-source=snapshot:playtest-1` |
@@ -410,11 +410,9 @@ of git once when the game is run from the Godot editor.
 
 ## Not built yet
 
-Sign-in for the command-line tool (it takes a token for now), reports from more than data files (the engine compiling
-scripts or dialogue), git commit labels on reports and filtering by label, a
-GitHub Action that reports from CI, the
-custom grammars and a dialogue format (a separate project; until then
-nothing here is specific to dialogue),
-uploading a grammar from the editor (grammars are added at build time for
-now), running the parser off the main thread, other people's cursors in the
-CSV table (they show in the text view), and a self-hosting package.
+Sign-in for the command-line tool through the browser (it takes a token for
+now), billing, filtering reports by their labels, a check run on demand from
+CI, custom grammars and a dialogue format (a separate project; until then
+nothing here is specific to dialogue), uploading a grammar from the editor
+(grammars are added at build time for now), and running the parser off the
+main thread.

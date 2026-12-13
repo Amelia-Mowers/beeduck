@@ -81,6 +81,11 @@ var _checks: Dictionary = {}     # path -> Array of Callable: the game's own rul
 var _http: HTTPRequest
 var _timer: Timer
 var _busy: bool = false
+var _waiter: HTTPRequest          # holds one request open until the server has a newer version
+var _waiting: bool = false
+var _poll_seconds: float = 3.0    # how often to ask when the server cannot tell us
+## How often to ask anyway while the server is telling us of changes: a net under a lost answer.
+const SAFETY_POLL_SECONDS := 30.0
 var _token_refusal: String = ""   # why the saved token was not used, when the server is not the one it was approved for
 var _setup_problem: String = ""   # why the game is on the local copy when it was not asked to be
 var _said: Dictionary = {}        # problems already reported, so one mistake is one error and not one a frame
@@ -118,7 +123,12 @@ func _ready() -> void:
 	_http.max_redirects = 0
 	add_child(_http)
 	_timer = Timer.new()
-	_timer.wait_time = maxf(0.2, float(_setting("BEEDUCK_POLL_SECONDS", "beeduck/poll_seconds", 3.0)))
+	_poll_seconds = maxf(0.2, float(_setting("BEEDUCK_POLL_SECONDS", "beeduck/poll_seconds", 3.0)))
+	_timer.wait_time = _poll_seconds
+	_waiter = HTTPRequest.new()
+	_waiter.timeout = 40.0  # longer than the server holds a waiting reader
+	_waiter.max_redirects = 0
+	add_child(_waiter)
 	_timer.timeout.connect(_poll)
 	add_child(_timer)
 	_timer.start()
@@ -374,6 +384,15 @@ func _setting(env: String, project_setting: String, fallback: Variant) -> Varian
 	return ProjectSettings.get_setting(project_setting, fallback)
 
 
+## A setting that is on unless it was turned off. From the environment it is
+## text, and "false", "0", "no" and "off" all mean off.
+func _on(env: String, project_setting: String) -> bool:
+	var value: Variant = _setting(env, project_setting, true)
+	if value is String:
+		return not ["false", "0", "no", "off"].has(value.strip_edges().to_lower())
+	return bool(value)
+
+
 func _load_config() -> void:
 	var config: Variant = null
 	if FileAccess.file_exists(CONFIG_PATH):
@@ -607,6 +626,41 @@ func _poll() -> void:
 		last_error = problem
 		stale = problem != "" and _remote_ready
 		status_changed.emit()
+	if problem == "":
+		_wait_for_change()
+
+
+## Leave one request open that the server answers the moment the project has
+## a newer version, so an edit reaches the game at once and the game need not
+## keep asking. Only for a game on the newest version: a snapshot never
+## changes, and "last good" moves with reports as well as edits. If the server
+## cannot do this (an older one, or too many waiting), the regular asking
+## carries on as before.
+func _wait_for_change() -> void:
+	if _waiting or source != "cloud" or good != "" or not _on("BEEDUCK_PUSH", "beeduck/push"):
+		return
+	_waiting = true
+	var asked_at: int = version
+	var url: String = "%s/raw/%s/wait?after=%d" % [_server, _project.uri_encode(), asked_at]
+	var heard: bool = false
+	if _waiter.request(url, ["Authorization: Bearer " + _token]) == OK:
+		var result: Array = await _waiter.request_completed
+		if result[0] == HTTPRequest.RESULT_SUCCESS and result[1] == 200:
+			var answer: Variant = JSON.parse_string((result[3] as PackedByteArray).get_string_from_utf8())
+			if answer is Dictionary and (answer.get("version") is float or answer.get("version") is int):
+				heard = true
+				if int(answer["version"]) > version:
+					await _poll()
+					if version == asked_at:
+						await get_tree().create_timer(0.3).timeout  # another sync was under way: do not ask in a tight loop
+	_waiting = false
+	# While the server tells us of changes, asking is only a safety net.
+	var wanted: float = maxf(_poll_seconds, SAFETY_POLL_SECONDS) if heard else _poll_seconds
+	if not is_equal_approx(_timer.wait_time, wanted):
+		_timer.wait_time = wanted
+		_timer.start()
+	if heard:
+		_wait_for_change()
 
 
 ## Fetch the project once, waiting for it, before any scene runs. Without
@@ -787,7 +841,7 @@ func _sync() -> String:
 ## exported game has no repository. Nothing but the short commit id and a
 ## yes or no leaves this computer, and only as part of a report.
 func _ask_git() -> void:
-	if source != "cloud" or not OS.has_feature("editor") or not bool(_setting("BEEDUCK_REPORT", "beeduck/report", true)):
+	if source != "cloud" or not OS.has_feature("editor") or not _on("BEEDUCK_REPORT", "beeduck/report"):
 		return
 	var folder: String = ProjectSettings.globalize_path("res://")
 	_git_thread = Thread.new()
@@ -897,7 +951,7 @@ static func _diagnostic(line: int, character: int, length: int, message: String)
 ## describe; the server never changes content because of one. Sent when this
 ## game takes the newest version, so not for snapshots or last-good readers.
 func _report(remote_version: int, paths: Array) -> void:
-	if source != "cloud" or good != "" or not bool(_setting("BEEDUCK_REPORT", "beeduck/report", true)):
+	if source != "cloud" or good != "" or not _on("BEEDUCK_REPORT", "beeduck/report"):
 		return
 	if _first != null:
 		_report_owed = paths  # the first load runs before the game can send anything; _ready() sends this

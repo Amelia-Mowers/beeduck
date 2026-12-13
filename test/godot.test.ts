@@ -380,6 +380,38 @@ test('scripts: live only where this computer allowed them; a change swaps in whi
   await sleep(200);
 });
 
+test('push: an edit reaches a game that asks only once a minute, because the server tells it', { skip: !hasGodot }, async () => {
+  await quit();
+  client = await helpers.connect(server.base, projectId, cookie);
+  client.write('data/enemies.json', '{"slime":{"health":61}}');
+  await sleep(150);
+  launch({ BEEDUCK_POLL_SECONDS: '60' });
+  await seen('the starting value', enemies((e) => e.health === 61));
+  await sleep(600);  // the game is now waiting on the server
+  let from = events.length;
+  let started = Date.now();
+  client.write('data/enemies.json', '{"slime":{"health":62}}');
+  await seen('the edit, pushed', enemies((e) => e.health === 62), from);
+  assert.ok(Date.now() - started < 3000, `arrived in ${Date.now() - started} ms without waiting for the next ask`);
+  // And again: after being told once, the game goes back to waiting.
+  from = events.length;
+  started = Date.now();
+  client.write('data/enemies.json', '{"slime":{"health":63}}');
+  await seen('the second edit, pushed', enemies((e) => e.health === 63), from);
+  assert.ok(Date.now() - started < 3000);
+  await quit();
+
+  // With push turned off the same game hears nothing until it asks.
+  launch({ BEEDUCK_POLL_SECONDS: '60', BEEDUCK_PUSH: 'false' });
+  await seen('the starting value again', enemies((e) => e.health === 63));
+  await sleep(600);
+  from = events.length;
+  client.write('data/enemies.json', '{"slime":{"health":45}}');
+  await sleep(2000);
+  assert.equal(events.slice(from).some(enemies((e) => e.health === 45)), false);
+  await quit();
+});
+
 async function explained(settings: Record<string, string>, path: string, key = ''): Promise<{ source: string; found: boolean; text: string }> {
   const env: Record<string, string | undefined> = { ...process.env, BEEDUCK_CACHE_DIR: mkdtempSync(join(tmpdir(), 'beeduck-explain-')), EXPLAIN_PATH: path, EXPLAIN_KEY: key };
   for (const name of ['BEEDUCK_TOKEN', 'BEEDUCK_SERVER', 'BEEDUCK_PROJECT', 'BEEDUCK_SOURCE']) delete env[name];

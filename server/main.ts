@@ -18,6 +18,7 @@ const app = await startApp({
   alertWebhook: process.env.BEEDUCK_ALERT_WEBHOOK || undefined,
   // A self-hosted server holds nobody to the free limits unless it is asked to.
   plans: process.env.BEEDUCK_PLANS === '1',
+  waitMs: process.env.BEEDUCK_WAIT_MS ? Number(process.env.BEEDUCK_WAIT_MS) : undefined,
   oauth: oauthFrom(process.env),
 }).catch((error: NodeJS.ErrnoException) => {
   if (error.code !== 'EADDRINUSE') throw error;

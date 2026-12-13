@@ -46,6 +46,7 @@ export class BeeDuckApp extends DurableObject {
       // Always HTTPS on Cloudflare; only a local test run says otherwise.
       secureCookies: env.BEEDUCK_INSECURE_COOKIES !== '1',
       flushMs: number('BEEDUCK_FLUSH_MS'),
+      waitMs: number('BEEDUCK_WAIT_MS'),
       rawRateLimit: number('BEEDUCK_RAW_RATE_LIMIT'),
       rateLimit: number('BEEDUCK_RATE_LIMIT'),
       plans: env.BEEDUCK_PLANS === '1',

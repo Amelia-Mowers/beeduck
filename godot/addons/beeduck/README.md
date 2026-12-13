@@ -51,7 +51,7 @@ its Path in the Inspector.
 | Source | What the game loads |
 | --- | --- |
 | Automatic | The cloud when a token is saved, otherwise the local copy |
-| Cloud | The project's current version, checked every 3 seconds |
+| Cloud | The project's current version; the server tells the game when it changes |
 | Last good | The newest version of each file that passed the game's checks |
 | Snapshot | A named snapshot, for a playtest build |
 | Local | The copy in the project folder, written by `beeduck pull` |
