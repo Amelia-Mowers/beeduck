@@ -1,5 +1,5 @@
 // Pieces every screen uses: the API client, the account menu, path rules.
-import { h, menuButton, toast, errorMessage } from './ui.ts';
+import { h, menuButton, toast, errorMessage, confirmButton } from './ui.ts';
 import { currentTheme, FAMILIES, setTheme, type Mode } from './themes.ts';
 
 export type User = { id: number; login: string };
@@ -67,6 +67,14 @@ export function accountMenu(user: User): HTMLElement {
           location.reload();
         } catch (e) { toast(errorMessage(e), { error: true }); }
       } }, 'Sign out'),
+      h('div', { class: 'menu-links' }, h('a', { href: '/privacy' }, 'Privacy'), h('a', { href: '/terms' }, 'Terms')),
+      h('div', { class: 'menu-danger' },
+        confirmButton('Delete account…', 'Delete account and my projects', async () => {
+          try {
+            await api('DELETE', '/me');
+            location.href = '/';
+          } catch (e) { toast(errorMessage(e), { error: true }); }
+        })),
     ];
   });
 }

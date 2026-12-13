@@ -39,7 +39,7 @@ if (import.meta.main) {
   });
   // The site is the root page; the app is the page at /app.
   await cp(join(web, 'app.html'), join(dist, 'app.html'));
-  for (const file of ['index.html', 'site.css', 'site.js', 'poster.jpg', 'trailer.mp4', 'docs']) await cp(join(web, 'site', file), join(dist, file), { recursive: true });
+  for (const file of ['index.html', 'privacy.html', 'terms.html', 'site.css', 'site.js', 'poster.jpg', 'trailer.mp4', 'docs']) await cp(join(web, 'site', file), join(dist, file), { recursive: true });
   // The Godot addon as a download: a zip holding addons/beeduck, ready to drop into a game's folder.
   const { zip } = await import('../server/zip.ts');
   const addon = join(web, '../godot/addons/beeduck');

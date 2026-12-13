@@ -81,6 +81,11 @@ input::placeholder { color: var(--muted); opacity: .8; }
 .choices button { min-height: 28px; padding: 2px 9px; }
 .choices button[aria-pressed="true"] { background: var(--tint); border-color: var(--accent); font-weight: 600; }
 .menu-item { justify-content: center; }
+.menu-links { display: flex; justify-content: center; gap: 16px; font-size: 13px; }
+.menu-links a { color: var(--muted); }
+.menu-danger { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; padding-top: 8px; border-top: 1px solid var(--line); }
+.menu-danger .confirm { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.menu-danger button { white-space: normal; min-width: 0; }
 
 /* Sign-in and project list */
 .welcome, .projects-page { max-width: 36rem; margin: 0 auto; padding: 12vh 20px 40px; display: grid; gap: 16px; align-content: start; }

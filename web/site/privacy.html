@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy · BeeDuck</title>
+  <meta name="description" content="What beeduck.app keeps about you, where it is kept, and how to delete it.">
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/site.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/"><img src="/logo.svg" alt="" width="34" height="34"><span>Bee<b>Duck</b></span></a>
+    <nav>
+      <a href="/docs/godot">Get started</a>
+      <a href="https://github.com/Amelia-Mowers/beeduck">GitHub</a>
+      <a class="button" href="/app">Open the app</a>
+    </nav>
+  </header>
+
+  <main class="doc">
+    <h1>Privacy</h1>
+    <p class="intro">What beeduck.app keeps about you, where it is kept, and how to delete it. Last changed 12 December 2026.</p>
+    <p>This page is about the service at beeduck.app. If you run the BeeDuck server yourself, nothing here applies: your data stays on your own machine.</p>
+
+    <h2>What is kept</h2>
+    <table>
+      <tr><th>What</th><th>Detail</th></tr>
+      <tr><td>Your account</td><td>A user name, which service you signed in with (GitHub or Google), and the ID that service gives your account. Nothing else from your profile.</td></tr>
+      <tr><td>Your work</td><td>The files in your projects, every earlier version of them, and the snapshots you tag.</td></tr>
+      <tr><td>Who edited</td><td>Each version of a project records the user names of the people who changed it.</td></tr>
+      <tr><td>Membership</td><td>Which projects you own or belong to.</td></tr>
+      <tr><td>Read tokens</td><td>For each token: the label you gave it, when it was made and when it was last used. The token itself is not kept, only a fingerprint that cannot be turned back into it.</td></tr>
+      <tr><td>Reports from games</td><td>When a game using a read token loads a file, it reports whether the file was valid, any error message, the engine version, and which commit of the game it was built from.</td></tr>
+    </table>
+
+    <h2>What is not kept</h2>
+    <ul>
+      <li><b>Your email address.</b> With Google, the part before the @ becomes your user name and the address is discarded. With GitHub, the address is never requested.</li>
+      <li><b>Your password.</b> You sign in at GitHub or Google. BeeDuck never sees it, and keeps no key to your account there.</li>
+      <li><b>Where your cursor is.</b> Other people in a project see your name and cursor while you are both there. This is passed along and not stored.</li>
+      <li><b>Tracking.</b> There are no analytics, no advertising, and nothing loaded from other companies’ sites.</li>
+    </ul>
+
+    <h2>In your browser</h2>
+    <table>
+      <tr><th>What</th><th>Purpose</th><th>Lasts</th></tr>
+      <tr><td>Sign-in cookie</td><td>Keeps you signed in.</td><td>30 days, or until you sign out</td></tr>
+      <tr><td>Sign-in check cookie</td><td>Confirms that the answer from GitHub or Google belongs to your sign-in.</td><td>10 minutes</td></tr>
+      <tr><td>Theme choice</td><td>Remembers the colours you picked. Stays in your browser and is not sent anywhere.</td><td>Until you clear it</td></tr>
+    </table>
+    <p>These are needed for the app to work. There are no others.</p>
+
+    <h2>Who else handles it</h2>
+    <ul>
+      <li><b>Cloudflare</b> hosts the service and stores the data. As with any website, it sees your IP address and browser details when you connect, and keeps short-lived request logs that are used to find faults.</li>
+      <li><b>GitHub or Google</b> learns that you signed in to BeeDuck, when you do.</li>
+    </ul>
+    <p>Nothing is sold or shared with anyone else.</p>
+
+    <h2>Who can see your work</h2>
+    <ul>
+      <li>The members of a project, and anyone holding one of its read tokens. A read token can read every file in the project and change none.</li>
+      <li>The person who runs beeduck.app can reach the stored data, and looks at it only to fix a fault or deal with abuse.</li>
+    </ul>
+
+    <h2>Deleting</h2>
+    <ul>
+      <li><b>A project.</b> The owner deletes it from the Access panel. Its files, history, snapshots and tokens go with it.</li>
+      <li><b>Your account.</b> Open the account menu at the top right of the app and choose <b>Delete account</b>. This deletes every project you own, removes you from other people’s projects, and deletes the account.</li>
+      <li><b>What stays.</b> Your user name remains in the history of other people’s projects that you edited, as the author of those changes.</li>
+      <li><b>Backups.</b> Cloudflare keeps the means to restore the data to any point in the previous 30 days. Deleted data leaves those within 30 days.</li>
+    </ul>
+
+    <h2>Questions and requests</h2>
+    <p>To ask what is held about you, or to have something corrected or removed that you cannot remove yourself, open an issue at <a href="https://github.com/Amelia-Mowers/beeduck/issues">github.com/Amelia-Mowers/beeduck/issues</a>. Do not put private details in the issue; say that you have a privacy request and you will be contacted.</p>
+
+    <h2>Changes</h2>
+    <p>If this page changes, the date at the top changes with it. Earlier versions are in the <a href="https://github.com/Amelia-Mowers/beeduck/commits/main/web/site/privacy.html">project’s history</a>.</p>
+  </main>
+
+  <footer><span>BeeDuck is open source.</span> <a href="https://github.com/Amelia-Mowers/beeduck">github.com/Amelia-Mowers/beeduck</a> <span class="legal"><a href="/privacy">Privacy</a><a href="/terms">Terms</a></span></footer>
+</body>
+</html>

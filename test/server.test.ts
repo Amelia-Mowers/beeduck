@@ -379,6 +379,29 @@ test('content survives a restart', async () => {
   assert.equal(res.data, '~ start\nNathan: Rewritten.\n');
 });
 
+test('deleting an account removes its projects, its memberships and its sessions', async () => {
+  const leaver = await helpers.signIn(base, 'leaver');
+  const owned = (await call('POST', '/api/projects', { cookie: leaver, body: { name: 'Leaving soon' } })).data.project.id;
+  const spare = (await call('POST', `/api/projects/${owned}/tokens`, { cookie: leaver, body: { label: 'game' } })).data.token;
+  await call('POST', `/api/projects/${owned}/members`, { cookie: leaver, body: { login: 'mia' } });
+  const shared = (await call('POST', '/api/projects', { cookie: mia, body: { name: 'Stays' } })).data.project.id;
+  await call('POST', `/api/projects/${shared}/members`, { cookie: mia, body: { login: 'leaver' } });
+  const live = await connect(shared, leaver);
+  const closed = new Promise<number>((resolve) => live.ws.on('close', (code: number) => resolve(code)));
+
+  assert.equal((await call('DELETE', '/api/me')).status, 401);
+  const gone = await call('DELETE', '/api/me', { cookie: leaver });
+  assert.deepEqual([gone.status, gone.data.projectsDeleted], [200, 1]);
+  assert.equal((await call('GET', '/api/me', { cookie: leaver })).data.user, null, 'the session no longer works');
+  assert.equal((await call('GET', `/api/projects/${owned}`, { cookie: mia })).status, 404, 'a project the account owned is gone, for its members too');
+  assert.equal((await call('GET', `/raw/${owned}/manifest`, { headers: { authorization: `Bearer ${spare}` } })).status, 401, 'and so are its tokens');
+  const stays = await call('GET', `/api/projects/${shared}`, { cookie: mia });
+  assert.equal(stays.status, 200, "someone else's project is untouched");
+  assert.equal(JSON.stringify(stays.data).includes('leaver'), false, 'but the account is no longer a member of it');
+  assert.equal(await closed, 1008, 'an open connection is closed');
+  await call('DELETE', `/api/projects/${shared}`, { cookie: mia });
+});
+
 test('raw requests are rate limited per token', async () => {
   const auth = { authorization: `Bearer ${token}` };
   const statuses = await Promise.all(Array.from({ length: 180 }, () => call('GET', `/raw/${projectId}/manifest`, { headers: auth }).then((r) => r.status)));

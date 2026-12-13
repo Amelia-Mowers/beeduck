@@ -38,7 +38,7 @@ function signInView(devLogin: boolean, providers: string[]): void {
       providers.length ? h('div', { class: 'providers' }, ...providers.map((name) => h('a', { class: `signin signin-${name}`, href: `/auth/${name}` }, brandMark(name), h('span', {}, `Continue with ${PROVIDER_NAMES[name] ?? name}`)))) : '',
       devLogin ? form : '',
       !devLogin && !providers.length ? h('p', {}, 'Sign-in with Google and GitHub is not set up on this server yet. To use it locally, start it with ', h('code', {}, 'npm run dev'), '.') : '',
-      providers.length ? h('p', { class: 'note' }, 'Your account is made the first time you sign in. BeeDuck keeps only a user name taken from that account.') : '')));
+      providers.length ? h('p', { class: 'note' }, 'Your account is made the first time you sign in. BeeDuck keeps only a user name taken from that account. By signing in you agree to the ', h('a', { href: '/terms' }, 'terms'), '; see also ', h('a', { href: '/privacy' }, 'privacy'), '.') : '')));
   if (devLogin) form.querySelector('input')?.focus();
 }
 

@@ -99,6 +99,14 @@ export function createCore(db: Db, options: Options) {
     return row ?? null;
   }
 
+  /** Remove a project and everything kept for it. Call inside a transaction. */
+  function wipeProject(id: string): void {
+    for (const table of ['members', 'tokens', 'doc_updates', 'versions', 'file_versions', 'settings_versions', 'reports', 'report_runs', 'snapshots']) {
+      db.prepare(`DELETE FROM ${table} WHERE project_id = ?`).run(id);
+    }
+    db.prepare('DELETE FROM projects WHERE id = ?').run(id);
+  }
+
   function requireUser(request: Request): User {
     const user = sessionUser(request);
     if (!user) throw new HttpError(401, 'Sign in first');
@@ -265,6 +273,22 @@ export function createCore(db: Db, options: Options) {
         return json(200, { user }, { 'set-cookie': sessionCookie(user) });
       }
 
+      // Delete the account: every project it owns, its place in other people's projects, its sessions, and the account itself.
+      case 'DELETE me': {
+        const user = requireUser(request);
+        const owned = db.prepare('SELECT id FROM projects WHERE owner_id = ?').all(user.id) as { id: string }[];
+        const joined = db.prepare('SELECT project_id AS id FROM members WHERE user_id = ?').all(user.id) as { id: string }[];
+        for (const project of owned) rooms.drop(project.id);
+        for (const project of joined) rooms.get(project.id)?.kick(user.login);
+        transaction(db, () => {
+          for (const project of owned) wipeProject(project.id);
+          db.prepare('DELETE FROM members WHERE user_id = ?').run(user.id);
+          db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id);
+          db.prepare('DELETE FROM users WHERE id = ?').run(user.id);
+        });
+        return json(200, { projectsDeleted: owned.length }, { 'set-cookie': `bd_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}` });
+      }
+
       case 'POST logout': {
         const token = cookieValue(request, 'bd_session');
         if (token) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(sha256(token));
@@ -312,12 +336,7 @@ export function createCore(db: Db, options: Options) {
       case 'DELETE projects/:id': {
         if (!isOwner) throw new HttpError(403, 'Only the owner can delete a project');
         rooms.drop(project.id);
-        transaction(db, () => {
-          for (const table of ['members', 'tokens', 'doc_updates', 'versions', 'file_versions', 'settings_versions', 'reports', 'report_runs', 'snapshots']) {
-            db.prepare(`DELETE FROM ${table} WHERE project_id = ?`).run(project.id);
-          }
-          db.prepare('DELETE FROM projects WHERE id = ?').run(project.id);
-        });
+        transaction(db, () => wipeProject(project.id));
         return json(200, {});
       }
 
