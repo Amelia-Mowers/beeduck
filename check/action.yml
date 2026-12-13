@@ -49,6 +49,12 @@ runs:
       env:
         PROJECT_PATH: ${{ inputs.project-path }}
       run: |
+        # Which commit this is, noted before the import rewrites anything, so the report is labelled with the tree as it was checked out.
+        note="$RUNNER_TEMP/beeduck-git-$(printf %s "$PROJECT_PATH" | sha1sum | cut -c1-12)"
+        if [ ! -f "$note" ] && commit=$(git -C "$PROJECT_PATH" rev-parse --short=12 HEAD 2>/dev/null); then
+          dirty=false; [ -z "$(git -C "$PROJECT_PATH" status --porcelain --untracked-files=no)" ] || dirty=true
+          printf '%s %s\n' "$commit" "$dirty" > "$note"
+        fi
         [ -f "$PROJECT_PATH/addons/beeduck/check.tscn" ] || { echo "::error::No BeeDuck addon with a check (0.3.0 or later) in $PROJECT_PATH/addons/beeduck. Is project-path the folder that holds project.godot?"; exit 2; }
         "$BEEDUCK_GODOT" --headless --path "$PROJECT_PATH" --import > "$RUNNER_TEMP/beeduck-import.log" 2>&1 \
           || { tail -40 "$RUNNER_TEMP/beeduck-import.log"; echo "::error::Godot could not import the project"; exit 2; }
@@ -65,4 +71,6 @@ runs:
         [ -z "$INPUT_SERVER" ] || export BEEDUCK_SERVER="$INPUT_SERVER"
         # Always the newest version, whatever the game is set to read day to day.
         export BEEDUCK_SOURCE=cloud
+        note="$RUNNER_TEMP/beeduck-git-$(printf %s "$PROJECT_PATH" | sha1sum | cut -c1-12)"
+        if [ -f "$note" ]; then read -r BEEDUCK_COMMIT BEEDUCK_DIRTY < "$note"; export BEEDUCK_COMMIT BEEDUCK_DIRTY; fi
         "$BEEDUCK_GODOT" --headless --path "$PROJECT_PATH" res://addons/beeduck/check.tscn

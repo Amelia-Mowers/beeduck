@@ -843,6 +843,13 @@ func _sync() -> String:
 func _ask_git() -> void:
 	if source != "cloud" or not OS.has_feature("editor") or not _on("BEEDUCK_REPORT", "beeduck/report"):
 		return
+	# A build machine can say which commit it checked out, noted before the
+	# engine's import touched any file, so its reports are not marked as modified.
+	var stated: String = OS.get_environment("BEEDUCK_COMMIT").strip_edges()
+	if stated != "":
+		if stated.is_valid_hex_number() and stated.length() <= 40:
+			_git = { "commit": stated.substr(0, 12), "dirty": OS.get_environment("BEEDUCK_DIRTY").to_lower() == "true" }
+		return
 	var folder: String = ProjectSettings.globalize_path("res://")
 	_git_thread = Thread.new()
 	_git_thread.start(func() -> void:

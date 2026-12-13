@@ -103,6 +103,7 @@ func _process(_delta: float) -> void:
     <ul>
       <li>It ends with 0 when every file is good, 1 when a file has a problem, and 2 when no check could be made (no token, or the server was not reached). Each problem is printed with its file and line.</li>
       <li>The read token comes from the <code>BEEDUCK_TOKEN</code> environment variable, because the saved token file is never committed.</li>
+      <li>The report is labelled with the game’s commit. Godot’s import can rewrite files and make a clean checkout look modified, so a build machine may state the commit itself, before importing, with <code>BEEDUCK_COMMIT</code> and <code>BEEDUCK_DIRTY</code> (<code>true</code> or <code>false</code>). The GitHub action does this for you.</li>
       <li>Rules added with <code>add_check</code> count if an autoload adds them. If a scene of yours adds them, call <code>await BeeDuck.check_all()</code> from that scene instead; it returns <code>{ error, version, files, reported }</code>.</li>
     </ul>
     <p>On GitHub, an action does the same with Godot fetched for you. Put a read token in a repository secret and add a workflow to your game’s repository:</p>

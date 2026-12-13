@@ -601,6 +601,12 @@ test('check: one headless run checks every file, reports it, and ends with a cod
   await helpers.eventually(async () => assert.ok(await versionNow() > version));
   const good = await checkOnce(cloud);
   assert.equal(good.code, 0, good.out);
+  // A build machine states the commit it checked out; the report carries that and not what git says after the import.
+  assert.equal((await checkOnce({ ...cloud, BEEDUCK_COMMIT: 'abcdef0123456789abcdef', BEEDUCK_DIRTY: 'false' })).code, 0);
+  const labelled = (await report('data/broken.json')).labels;
+  assert.deepEqual([labelled.commit, labelled.dirty], ['abcdef012345', false]);
+  assert.equal((await checkOnce({ ...cloud, BEEDUCK_COMMIT: 'not a commit; rm -rf' })).code, 0);
+  assert.equal('commit' in (await report('data/broken.json')).labels, false, 'a stated commit that is not one is left out');
   assert.doesNotMatch(good.out, /::error/, 'no GitHub lines outside GitHub');
   assert.equal((await report('data/broken.json')).ok, true);
 

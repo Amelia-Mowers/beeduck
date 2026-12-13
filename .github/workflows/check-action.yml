@@ -61,4 +61,5 @@ jobs:
           [ "$TOKENLESS" = failure ] || { echo "::error::a run with no token passed"; exit 1; }
           report() { curl -fsS -H "cookie: $BD_COOKIE" "$BD_SERVER/api/projects/$1/reports?path=data/enemies.json"; }
           report "$BD_GOOD_PROJECT" | tee /dev/stderr | grep -q '"ok":true'
+          report "$BD_GOOD_PROJECT" | grep -q "\"commit\":\"$(git rev-parse --short=12 HEAD)\",\"dirty\":false"
           report "$BD_BAD_PROJECT" | tee /dev/stderr | grep -q '"ok":false'
