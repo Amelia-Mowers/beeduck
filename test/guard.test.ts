@@ -17,7 +17,8 @@ const webhook = createServer(async (req, res) => {
   res.writeHead(204).end();
 });
 
-const server = helpers.testServer(150, {});
+const ADMIN_KEY = 'a-test-key-that-is-long-enough-to-count-0123';
+const server = helpers.testServer(150, { BEEDUCK_ADMIN_KEY: ADMIN_KEY });
 const call = (method: string, path: string, opts?: Parameters<typeof helpers.call>[3]) => helpers.call(server.base, method, path, opts);
 
 before(async () => {
@@ -106,4 +107,19 @@ test('a database from before member roles gains them, and its members stay edito
     assert.deepEqual({ ...(db.prepare('SELECT project_id, role FROM members').get() as object) }, { project_id: 'abc', role: 'editor' });
     db.close();
   }
+});
+
+test('recovery is for the holder of the admin key, on Cloudflare only', async () => {
+  const admin = (path: string, key: string | null, body: unknown = {}): Promise<Response> => fetch(`${server.base}/api/admin/${path}`, {
+    method: 'POST', headers: { 'content-type': 'application/json', origin: server.base, ...(key ? { authorization: `Bearer ${key}` } : {}) }, body: JSON.stringify(body) });
+  for (const key of [null, 'wrong', ADMIN_KEY.slice(0, -1)]) {
+    for (const path of ['bookmark', 'restore', 'check']) assert.notEqual((await admin(path, key, { text: 'x', time: Date.now() - 1000 })).status, 200, `${path} with ${key}`);
+  }
+  if (helpers.TARGET !== 'worker') return assert.notEqual((await admin('check', ADMIN_KEY)).status, 200, 'the Node server has no such routes');
+  assert.deepEqual(await (await admin('check', ADMIN_KEY, { text: 'one' })).json(), { marks: ['one'] });
+  assert.deepEqual(await (await admin('check', ADMIN_KEY)).json(), { marks: ['one'] });
+  assert.deepEqual(await (await admin('check', ADMIN_KEY, { text: null })).json(), { marks: [] });
+  assert.equal((await admin('restore', ADMIN_KEY, {})).status, 400);
+  assert.equal((await admin('restore', ADMIN_KEY, { time: Date.now() - 40 * 24 * 60 * 60 * 1000 })).status, 400);
+  assert.equal((await fetch(`${server.base}/api/admin/check`, { headers: { authorization: `Bearer ${ADMIN_KEY}` } })).status, 404, 'only POST');
 });

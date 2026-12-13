@@ -54,7 +54,52 @@ export class BeeDuckApp extends DurableObject {
     });
   }
 
+  /**
+   * Recovery, for whoever runs the service: Cloudflare keeps 30 days of this
+   * database and can put it back as it was at any moment in them. Every call
+   * needs the BEEDUCK_ADMIN_KEY secret; without one set, these do not exist.
+   *   POST /api/admin/bookmark            -> { bookmark } for the database as it is now
+   *   POST /api/admin/restore { bookmark } or { time } (milliseconds, or an ISO date)
+   *                                       -> { undo }: restoring to it takes the restore back
+   *   POST /api/admin/check { text? }     -> { marks }: notes kept in the database, to see a restore work
+   */
+  private async admin(request: Request, path: string): Promise<Response> {
+    const { env, ctx } = this as unknown as { env: Env; ctx: any };
+    const key = env.BEEDUCK_ADMIN_KEY;
+    const given = /^Bearer (.+)$/.exec(request.headers.get('authorization') ?? '')?.[1] ?? '';
+    const digest = async (text: string): Promise<string> => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))].join(',');
+    if (typeof key !== 'string' || key.length < 32 || request.method !== 'POST' || await digest(given) !== await digest(key)) return new Response('Not found', { status: 404 });
+    const body = await request.json().catch(() => ({})) as { bookmark?: unknown; time?: unknown; text?: unknown };
+    const storage = ctx.storage;
+    const reply = (value: unknown, status = 200): Response => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
+    if (path === 'bookmark') return reply({ bookmark: await storage.getCurrentBookmark() });
+    if (path === 'check') {
+      storage.sql.exec('CREATE TABLE IF NOT EXISTS restore_checks (text TEXT NOT NULL, at INTEGER NOT NULL)');
+      if (typeof body.text === 'string') storage.sql.exec('INSERT INTO restore_checks (text, at) VALUES (?, ?)', body.text.slice(0, 200), Date.now());
+      if (body.text === null) storage.sql.exec('DELETE FROM restore_checks');
+      return reply({ marks: storage.sql.exec('SELECT text FROM restore_checks ORDER BY at').toArray().map((row: { text: string }) => row.text) });
+    }
+    if (path === 'restore') {
+      let bookmark = body.bookmark;
+      if (bookmark === undefined && (typeof body.time === 'number' || typeof body.time === 'string')) {
+        const at = new Date(body.time).getTime();
+        if (!Number.isFinite(at) || at > Date.now() || at < Date.now() - 30 * 24 * 60 * 60 * 1000) return reply({ error: 'The time must be within the last 30 days' }, 400);
+        bookmark = await storage.getBookmarkForTime(at);
+      }
+      if (typeof bookmark !== 'string' || bookmark === '') return reply({ error: 'Give a bookmark or a time' }, 400);
+      // Write down what is live first, so the bookmark that undoes this restore holds all of it.
+      this.core.close();
+      const undo = await storage.onNextSessionRestoreBookmark(bookmark);
+      // The database goes back when this object restarts: answer, then restart.
+      setTimeout(() => ctx.abort('restoring the database'), 100);
+      return reply({ restoredTo: bookmark, undo });
+    }
+    return new Response('Not found', { status: 404 });
+  }
+
   async fetch(request: Request): Promise<Response> {
+    const path = new URL(request.url).pathname;
+    if (path.startsWith('/api/admin/')) return this.admin(request, path.slice('/api/admin/'.length));
     if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') return this.core.fetch(request);
     let who: ReturnType<Core['authorizeSync']>;
     try {
