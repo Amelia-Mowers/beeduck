@@ -2,6 +2,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import * as Y from 'yjs';
 import * as encoding from 'lib0/encoding';
 import * as awarenessProtocol from 'y-protocols/awareness';
 import { ranged } from '../server/range.ts';
@@ -359,11 +360,31 @@ test('a viewer reads everything and changes nothing', async () => {
   viewer.write('notes.txt', 'from the viewer');
   viewer.write('sneaked.txt', 'in');
   viewer.setTypes([]);
+  // The same changes sent by hand, with the message's numbers written every way the decoder accepts.
+  const widths = (n: number): number[][] => [[n], [0x80 | n, 0x00], [0x80 | n, 0x80, 0x00]];
+  let forged = 0;
+  for (const family of widths(0)) {
+    for (const operation of [...widths(1), ...widths(2)]) {
+      const scratch = new Y.Doc();
+      scratch.getMap('files').set(`forged-${forged++}.txt`, new Y.Text('in'));
+      const encoder = encoding.createEncoder();
+      for (const byte of [...family, ...operation]) encoding.writeUint8(encoder, byte);
+      encoding.writeVarUint8Array(encoder, Y.encodeStateAsUpdate(scratch));
+      viewer.ws.send(encoding.toUint8Array(encoder));
+    }
+  }
+  assert.equal(forged, 18);
   owner.write('second.txt', 'after the viewer tried');
   await eventually(async () => assert.deepEqual(await file('second.txt'), [200, 'after the viewer tried']));
   assert.deepEqual(await file('notes.txt'), [200, 'from the owner']);
   assert.equal((await file('sneaked.txt'))[0], 404);
   assert.equal(owner.files.has('sneaked.txt'), false);
+  assert.deepEqual([...owner.files.keys()].sort(), ['notes.txt', 'second.txt'], 'nothing forged arrived');
+  assert.equal(viewer.ws.readyState, 1, 'the viewer is still connected and reading');
+  const fresh = await connect(made, mia);
+  assert.deepEqual([...fresh.files.keys()].sort(), ['notes.txt', 'second.txt'], 'nothing forged was stored');
+  await fresh.close();
+  assert.equal((await file('forged-0.txt'))[0], 404);
   await eventually(() => assert.equal(viewer.files.get('second.txt')?.toString(), 'after the viewer tried'));
   const history = (await call('GET', `/api/projects/${made}/history`, { cookie: eve })).data;
   assert.ok(JSON.stringify(history).includes('mia') && !JSON.stringify(history).includes('eve'), 'the viewer is nobody\'s author');
@@ -385,6 +406,25 @@ test('a viewer reads everything and changes nothing', async () => {
   await eventually(async () => assert.deepEqual(await file('allowed.txt'), [200, 'now it counts']));
   assert.equal((await call('POST', `/api/projects/${made}/snapshots`, { cookie: eve, body: { name: 'mine' } })).status, 201);
   await Promise.all([owner.close(), editor.close()]);
+  await call('DELETE', `/api/projects/${made}`, { cookie: mia });
+});
+
+test('signing out ends that sign-in\'s live connections and no other', async () => {
+  const made = (await call('POST', '/api/projects', { cookie: mia, body: { name: 'Two tabs' } })).data.project.id;
+  const [laptop, phone] = [await signIn('mia'), await signIn('mia')];
+  const [a, b, watcher] = [await connect(made, laptop), await connect(made, phone), await connect(made, mia)];
+  const closed = new Promise<number>((resolve) => a.ws.on('close', (code: number) => resolve(code)));
+  assert.equal((await call('POST', '/api/logout', { cookie: laptop })).status, 200);
+  assert.equal(await closed, 1008);
+  // The other sign-in still sends and receives; the ended one does neither.
+  b.write('kept.txt', 'from the phone');
+  await eventually(() => assert.equal(watcher.files.get('kept.txt')?.toString(), 'from the phone'));
+  watcher.write('later.txt', 'after the sign-out');
+  await eventually(() => assert.equal(b.files.get('later.txt')?.toString(), 'after the sign-out'));
+  assert.equal(a.files.has('kept.txt') || a.files.has('later.txt'), false);
+  assert.equal(b.ws.readyState, 1);
+  await assert.rejects(connect(made, laptop), /refused 401/);
+  await Promise.all([b.close(), watcher.close()]);
   await call('DELETE', `/api/projects/${made}`, { cookie: mia });
 });
 

@@ -123,3 +123,52 @@ test('recovery is for the holder of the admin key, on Cloudflare only', async ()
   assert.equal((await admin('restore', ADMIN_KEY, { time: Date.now() - 40 * 24 * 60 * 60 * 1000 })).status, 400);
   assert.equal((await fetch(`${server.base}/api/admin/check`, { headers: { authorization: `Bearer ${ADMIN_KEY}` } })).status, 404, 'only POST');
 });
+
+test('a live connection stops sending and receiving when its sign-in runs out', async () => {
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const Y = await import('yjs');
+  const encoding = await import('lib0/encoding');
+  const syncProtocol = await import('y-protocols/sync');
+  const { openDb } = await import('../server/node-db.ts');
+  const { Room } = await import('../server/sync.ts');
+  const db = openDb(join(mkdtempSync(join(tmpdir(), 'beeduck-room-')), 'room.db'));
+  db.exec("INSERT INTO users VALUES (1, 'dev', '1', 'mia', 0); INSERT INTO projects VALUES ('abc', 'P', 1, 0, 0);");
+  const room = new Room(db, 'abc', 10_000);
+  const socket = () => {
+    const state = { sent: 0, closed: '' };
+    return { state, send: () => { state.sent++; }, close: (_code?: number, reason?: string) => { state.closed = reason ?? 'closed'; }, get open() { return state.closed === ''; } };
+  };
+  const change = (path: string): Uint8Array => {
+    const scratch = new Y.Doc();
+    scratch.getMap('files').set(path, new Y.Text('x'));
+    const encoder = encoding.createEncoder();
+    encoding.writeVarUint(encoder, 0);
+    syncProtocol.writeUpdate(encoder, Y.encodeStateAsUpdate(scratch));
+    return encoding.toUint8Array(encoder);
+  };
+  const [short, long] = [socket(), socket()];
+  const shortReceive = room.connect(short, { login: 'mia', canEdit: true, session: 'short', expiresAt: Date.now() + 150 });
+  const longReceive = room.connect(long, { login: 'mia', canEdit: true, session: 'long', expiresAt: Date.now() + 60_000 });
+  shortReceive(change('while-good.txt'));
+  assert.equal(room.currentFiles().has('while-good.txt'), true);
+  await sleep(200);
+  // Receiving: a change by someone else is not sent to it, and it is closed.
+  const before = short.state.sent;
+  longReceive(change('from-long.txt'));
+  assert.deepEqual([short.state.sent, short.state.closed], [before, 'session ended']);
+  // Sending: what it sends after that changes nothing.
+  shortReceive(change('too-late.txt'));
+  assert.deepEqual([...room.currentFiles().keys()].sort(), ['from-long.txt', 'while-good.txt']);
+  assert.equal(long.state.closed, '');
+
+  // And one that only ever sends: its first message after the time is refused.
+  const quiet = socket();
+  const quietReceive = room.connect(quiet, { login: 'mia', canEdit: true, session: 'quiet', expiresAt: Date.now() + 50 });
+  await sleep(80);
+  quietReceive(change('quiet-late.txt'));
+  assert.deepEqual([room.currentFiles().has('quiet-late.txt'), quiet.state.closed], [false, 'session ended']);
+  room.close();
+  db.close();
+});

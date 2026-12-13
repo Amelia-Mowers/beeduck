@@ -23,7 +23,9 @@ export type Socket = { send(data: Uint8Array): void; close(code?: number, reason
 /** Total text a project may hold. Larger states are synced but not versioned. */
 export const MAX_PROJECT_BYTES = 5 * 1024 * 1024;
 
-type Conn = { login: string; clientIds: Set<number>; canEdit: boolean };
+/** `session` is the sign-in this connection was let in under; it ends when that sign-in is signed out or runs out. */
+type Conn = { login: string; clientIds: Set<number>; canEdit: boolean; session: string; expiresAt: number };
+export type Who = { login: string; canEdit: boolean; session: string; expiresAt: number };
 
 export class Room {
   readonly doc = new Y.Doc();
@@ -90,7 +92,9 @@ export class Room {
   }
 
   private broadcast(message: Uint8Array, except: unknown): void {
-    for (const ws of this.conns.keys()) {
+    const now = Date.now();
+    for (const [ws, conn] of [...this.conns]) {
+      if (now >= conn.expiresAt) { this.end(ws, 'session ended'); continue; }
       if (ws !== except && ws.open) ws.send(message);
     }
   }
@@ -173,21 +177,34 @@ export class Room {
   }
 
   /** Add a connection. Returns the function to hand each message that arrives on it. */
-  connect(ws: Socket, login: string, canEdit = true): (data: Uint8Array) => void {
-    this.conns.set(ws, { login, clientIds: new Set(), canEdit });
+  connect(ws: Socket, who: Who): (data: Uint8Array) => void {
+    const conn: Conn = { ...who, clientIds: new Set() };
+    this.conns.set(ws, conn);
     const receive = (data: Uint8Array): void => {
+      // A connection that was signed out, removed or closed gets nothing more done for it.
+      if (this.conns.get(ws) !== conn) return;
+      if (Date.now() >= conn.expiresAt) return this.end(ws, 'session ended');
       try {
         const decoder = decoding.createDecoder(data);
         const encoder = encoding.createEncoder();
         const type = decoding.readVarUint(decoder);
         if (type === MESSAGE_SYNC) {
-          // Reading stays possible in a full project (a first byte of 0 here asks for the document); writing does not.
-          // A viewer may ask for the document and nothing else: anything they send to change it is dropped.
-          if (data[1] !== 0 && !canEdit) return;
-          if (data[1] !== 0 && this.storedBytes + data.byteLength > MAX_DOC_BYTES) return ws.close(1009, 'project is full');
-          encoding.writeVarUint(encoder, MESSAGE_SYNC);
-          syncProtocol.readSyncMessage(decoder, encoder, this.doc, ws);
-          if (encoding.length(encoder) > 1) ws.send(encoding.toUint8Array(encoder));
+          // The operation is read once, here, and each kind is handled by name: what is
+          // checked is exactly what is carried out, however the bytes were written.
+          const operation = decoding.readVarUint(decoder);
+          if (operation === syncProtocol.messageYjsSyncStep1) {
+            // Asking for the document: allowed to everyone, in a full project too. It cannot change anything.
+            encoding.writeVarUint(encoder, MESSAGE_SYNC);
+            syncProtocol.readSyncStep1(decoder, encoder, this.doc);
+            ws.send(encoding.toUint8Array(encoder));
+          } else if (operation === syncProtocol.messageYjsSyncStep2 || operation === syncProtocol.messageYjsUpdate) {
+            // A change. A viewer's is dropped; nobody's is taken once the project is full.
+            if (!conn.canEdit) return;
+            if (this.storedBytes + data.byteLength > MAX_DOC_BYTES) return ws.close(1009, 'project is full');
+            syncProtocol.readSyncStep2(decoder, this.doc, ws);
+          } else {
+            throw new Error('unknown operation');
+          }
         } else if (type === MESSAGE_AWARENESS) {
           if (data.byteLength > 16 * 1024) return ws.close(1009, 'presence too large');
           awarenessProtocol.applyAwarenessUpdate(this.awareness, decoding.readVarUint8Array(decoder), ws);
@@ -216,6 +233,16 @@ export class Room {
     if (!conn) return;
     awarenessProtocol.removeAwarenessStates(this.awareness, [...conn.clientIds], null);
     this.conns.delete(ws);
+  }
+
+  private end(ws: Socket, reason: string): void {
+    this.disconnect(ws);
+    ws.close(1008, reason);
+  }
+
+  /** End every connection made under one sign-in, as when it is signed out. */
+  kickSession(session: string): void {
+    for (const [ws, conn] of [...this.conns]) if (conn.session === session) this.end(ws, 'signed out');
   }
 
   /** End every connection of one member, as when they are removed from the project. */
@@ -254,6 +281,11 @@ export class Rooms {
 
   get(projectId: string): Room | undefined {
     return this.rooms.get(projectId);
+  }
+
+  /** End every live connection made under one sign-in, in whatever project. */
+  kickSession(session: string): void {
+    for (const room of this.rooms.values()) room.kickSession(session);
   }
 
   /** Drop a connection, and the room with it once nobody is left. */

@@ -7,7 +7,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { type Db, fileAt, filesAt, settingsAt, transaction, validPath } from './db.ts';
 import { typeFor } from '../shared/filetypes.ts';
 import { contentVersion, fileStatus, goodFileVersion, goodProjectVersion, recordReport, ReportError } from './reports.ts';
-import { MAX_CONNECTIONS, Rooms, type Socket } from './sync.ts';
+import { MAX_CONNECTIONS, Rooms, type Socket, type Who } from './sync.ts';
 import { zip } from './zip.ts';
 
 /** What a sign-in provider needs. The addresses default to the real service; tests point them at a stand-in. */
@@ -35,6 +35,8 @@ export type Options = {
 
 type User = { id: number; login: string };
 type Role = 'editor' | 'viewer';
+/** What a live connection was let in as. */
+type SyncPass = Who & { projectId: string };
 type Project = { id: string; name: string; owner_id: number; version: number; role: Role };
 
 const SESSION_DAYS = 30;
@@ -107,13 +109,19 @@ export function createCore(db: Db, options: Options) {
     throw new HttpError(400, 'Expected a JSON object');
   }
 
-  function sessionUser(request: Request): User | null {
+  /** The sign-in a request comes with, if it is still good: who, which session, and when it runs out. */
+  function sessionOf(request: Request): { user: User; session: string; expiresAt: number } | null {
     const token = cookieValue(request, 'bd_session');
     if (!token) return null;
+    const session = sha256(token);
     const row = db.prepare(`
-      SELECT u.id, u.login FROM sessions s JOIN users u ON u.id = s.user_id
-      WHERE s.token_hash = ? AND s.expires_at > ?`).get(sha256(token), Date.now()) as User | undefined;
-    return row ?? null;
+      SELECT u.id, u.login, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id
+      WHERE s.token_hash = ? AND s.expires_at > ?`).get(session, Date.now()) as (User & { expires_at: number }) | undefined;
+    return row ? { user: { id: row.id, login: row.login }, session, expiresAt: row.expires_at } : null;
+  }
+
+  function sessionUser(request: Request): User | null {
+    return sessionOf(request)?.user ?? null;
   }
 
   /** Remove a project and everything kept for it. Call inside a transaction. */
@@ -318,7 +326,11 @@ export function createCore(db: Db, options: Options) {
 
       case 'POST logout': {
         const token = cookieValue(request, 'bd_session');
-        if (token) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(sha256(token));
+        if (token) {
+          db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(sha256(token));
+          // Tabs still open under this sign-in stop receiving and sending at once.
+          rooms.kickSession(sha256(token));
+        }
         return json(200, {}, { 'set-cookie': `bd_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}` });
       }
 
@@ -572,21 +584,22 @@ export function createCore(db: Db, options: Options) {
   // ---- live sync ---------------------------------------------------------
 
   /** Who is asking to join which project's live document. Throws an HttpError when they may not. */
-  function authorizeSync(request: Request): { projectId: string; login: string; canEdit: boolean } {
+  function authorizeSync(request: Request): SyncPass {
     if (!everything.allow(clientOf(request))) throw tooMany();
     const match = /^\/sync\/([a-f0-9]+)$/.exec(new URL(request.url).pathname);
     if (!match) throw new HttpError(404, 'Not found');
     if (!sameOrigin(request)) throw new HttpError(403, 'Cross-site request refused');
-    const user = sessionUser(request);
-    if (!user) throw new HttpError(401, 'Sign in first');
+    const signedIn = sessionOf(request);
+    if (!signedIn) throw new HttpError(401, 'Sign in first');
+    const user = signedIn.user;
     const project = memberProject(user, match[1]);
     if ((rooms.get(project.id)?.conns.size ?? 0) >= MAX_CONNECTIONS) throw new HttpError(503, 'Too many people are connected to this project');
-    return { projectId: project.id, login: user.login, canEdit: project.owner_id === user.id || project.role !== 'viewer' };
+    return { projectId: project.id, login: user.login, canEdit: project.owner_id === user.id || project.role !== 'viewer', session: signedIn.session, expiresAt: signedIn.expiresAt };
   }
 
   /** Put an accepted connection in its project's room. `receive` takes each message; `leave` ends it. */
-  function join(who: { projectId: string; login: string; canEdit: boolean }, socket: Socket): { receive: (data: Uint8Array) => void; leave: () => void } {
-    const receive = rooms.open(who.projectId).connect(socket, who.login, who.canEdit);
+  function join(who: SyncPass, socket: Socket): { receive: (data: Uint8Array) => void; leave: () => void } {
+    const receive = rooms.open(who.projectId).connect(socket, who);
     return { receive, leave: () => rooms.leave(who.projectId, socket) };
   }
 
