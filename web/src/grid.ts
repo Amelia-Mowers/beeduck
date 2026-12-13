@@ -2,13 +2,18 @@
 // text as the code view: each change touches only the characters of one cell.
 import * as Y from 'yjs';
 import { addColumn, addRow, readCsv, removeRow, setCell, type TextEdit } from '../../shared/csv.ts';
+import type { Awareness } from 'y-protocols/awareness';
 import { h, icon, put } from './ui.ts';
 
 export type Grid = { destroy: () => void };
 
 const isNumber = (value: string): boolean => value.trim() !== '' && Number.isFinite(Number(value));
 
-export function mountGrid(parent: HTMLElement, text: Y.Text, readOnly = false): Grid {
+/** Who is where: the shared presence of the project, and the file this table shows. */
+export type Presence = { awareness: Awareness; path: string };
+type Place = { path: string; row: number; column: number };
+
+export function mountGrid(parent: HTMLElement, text: Y.Text, readOnly = false, presence?: Presence): Grid {
   const origin = {};
   const undo = new Y.UndoManager(text, { trackedOrigins: new Set([origin]) });
   const table = h('table', { class: 'grid' });
@@ -22,6 +27,36 @@ export function mountGrid(parent: HTMLElement, text: Y.Text, readOnly = false): 
         header?.select();
       } }, icon('plus'), 'Add column')));
   let shape = '';
+
+  /** Tell the others which cell this person is in, or that they have left the table. */
+  function stand(place: { row: number; column: number } | null): void {
+    presence?.awareness.setLocalStateField('cell', place && { path: presence.path, ...place });
+  }
+  table.addEventListener('focusin', (event) => {
+    const field = event.target as HTMLElement;
+    if (field instanceof HTMLInputElement && field.dataset.row) stand({ row: Number(field.dataset.row), column: Number(field.dataset.column) });
+  });
+  table.addEventListener('focusout', (event) => { if (!table.contains(event.relatedTarget as Node | null)) stand(null); });
+
+  /** Mark the cells other people are in, each in that person's colour with their name. */
+  function showOthers(): void {
+    for (const marked of table.querySelectorAll('.peer')) {
+      marked.classList.remove('peer');
+      marked.querySelector('.peer-name')?.remove();
+    }
+    if (!presence) return;
+    for (const [clientId, state] of presence.awareness.getStates()) {
+      const cell = state.cell as Place | null | undefined;
+      const user = state.user as { name?: unknown; color?: unknown } | undefined;
+      if (clientId === presence.awareness.clientID || !cell || cell.path !== presence.path || typeof user?.name !== 'string') continue;
+      const holder = input(Number(cell.row), Number(cell.column))?.parentElement;
+      if (!holder || holder.classList.contains('peer')) continue;
+      holder.classList.add('peer');
+      holder.style.setProperty('--peer', typeof user.color === 'string' ? user.color : 'currentColor');
+      holder.append(h('span', { class: 'peer-name' }, user.name));
+    }
+  }
+  presence?.awareness.on('change', showOthers);
 
   /** `step` makes the change its own undo step, not part of the typing around it. */
   function apply(edits: (TextEdit | null)[], step = false): void {
@@ -91,10 +126,12 @@ export function mountGrid(parent: HTMLElement, text: Y.Text, readOnly = false): 
         field.classList.toggle('missing', !row.cells[column]);
       }
     });
+    showOthers();
   }
 
   text.observe(render);
   render();
+  showOthers();
   put(parent, wrap);
-  return { destroy: () => { text.unobserve(render); undo.destroy(); wrap.remove(); } };
+  return { destroy: () => { text.unobserve(render); presence?.awareness.off('change', showOthers); stand(null); undo.destroy(); wrap.remove(); } };
 }

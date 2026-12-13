@@ -291,7 +291,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       view = null;
       grid?.destroy();
       put(stage);
-      grid = mountGrid(stage, text, !info.canEdit);
+      grid = mountGrid(stage, text, !info.canEdit, { awareness: provider.awareness, path });
     } else {
       mount(text.toString(), [keymap.of(yUndoManagerKeymap), language.of(extensions), yCollab(text, provider.awareness, { undoManager: new Y.UndoManager(text) }),
         ...(info.canEdit ? [] : [EditorState.readOnly.of(true)])]);
