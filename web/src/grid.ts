@@ -8,12 +8,12 @@ export type Grid = { destroy: () => void };
 
 const isNumber = (value: string): boolean => value.trim() !== '' && Number.isFinite(Number(value));
 
-export function mountGrid(parent: HTMLElement, text: Y.Text): Grid {
+export function mountGrid(parent: HTMLElement, text: Y.Text, readOnly = false): Grid {
   const origin = {};
   const undo = new Y.UndoManager(text, { trackedOrigins: new Set([origin]) });
   const table = h('table', { class: 'grid' });
   const wrap = h('div', { class: 'grid-wrap' }, table,
-    h('div', { class: 'grid-actions' },
+    !readOnly && h('div', { class: 'grid-actions' },
       h('button', { type: 'button', onclick: () => { apply([addRow(text.toString())], true); focusCell(readCsv(text.toString()).length - 1, 0); } }, icon('plus'), 'Add row'),
       h('button', { type: 'button', onclick: () => {
         const width = readCsv(text.toString())[0]?.cells.length ?? 0;
@@ -55,7 +55,7 @@ export function mountGrid(parent: HTMLElement, text: Y.Text): Grid {
       const held = active && { row: Number(active.dataset.row), column: Number(active.dataset.column), start: active.selectionStart, end: active.selectionEnd };
       shape = next;
       const cell = (row: number, column: number): HTMLInputElement => h('input', {
-        'data-row': String(row), 'data-column': String(column), spellcheck: 'false', autocomplete: 'off', autocapitalize: 'off',
+        'data-row': String(row), 'data-column': String(column), readOnly, spellcheck: 'false', autocomplete: 'off', autocapitalize: 'off',
         'aria-label': row === 0 ? `Column ${column + 1} name` : `Row ${row}, ${rows[0]?.cells[column]?.value || `column ${column + 1}`}`,
         oninput: (event: Event) => apply([setCell(text.toString(), row, column, (event.target as HTMLInputElement).value)]),
         onkeydown: (event: KeyboardEvent) => {
@@ -70,7 +70,7 @@ export function mountGrid(parent: HTMLElement, text: Y.Text): Grid {
         h('thead', {}, h('tr', {}, ...Array.from({ length: width }, (_, column) => h('th', {}, cell(0, column))), h('th', { class: 'grid-end' }))),
         h('tbody', {}, ...rows.slice(1).map((_, index) => h('tr', {},
           ...Array.from({ length: width }, (_, column) => h('td', {}, cell(index + 1, column))),
-          h('td', { class: 'grid-end' }, h('button', { type: 'button', class: 'quiet', title: 'Remove this row', 'aria-label': `Remove row ${index + 1}`, onclick: () => apply([removeRow(text.toString(), index + 1)], true) }, icon('close')))))));
+          h('td', { class: 'grid-end' }, !readOnly && h('button', { type: 'button', class: 'quiet', title: 'Remove this row', 'aria-label': `Remove row ${index + 1}`, onclick: () => apply([removeRow(text.toString(), index + 1)], true) }, icon('close')))))));
       if (held) {
         const again = input(Math.min(held.row, rows.length - 1), Math.min(held.column, width - 1));
         again?.focus();

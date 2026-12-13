@@ -9,7 +9,7 @@
 // step to take when one object is no longer enough.
 import { DurableObject } from 'cloudflare:workers';
 import { createCore, HttpError, type Core } from '../server/core.ts';
-import { type Db, SCHEMA } from '../server/db.ts';
+import { type Db, setUp } from '../server/db.ts';
 import { oauthFrom } from '../server/env.ts';
 import { CLIENT_HEADER } from '../server/guard.ts';
 import { ranged } from '../server/range.ts';
@@ -39,7 +39,7 @@ export class BeeDuckApp extends DurableObject {
   constructor(ctx: any, env: Env) {
     super(ctx, env);
     const db = storageDb(ctx.storage.sql, (fn) => ctx.storage.transactionSync(fn));
-    db.exec(SCHEMA);
+    setUp(db);
     const number = (name: string): number | undefined => (typeof env[name] === 'string' && env[name] !== '' ? Number(env[name]) : undefined);
     this.core = createCore(db, {
       devLogin: env.BEEDUCK_DEV_LOGIN === '1',

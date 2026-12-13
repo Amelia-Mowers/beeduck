@@ -119,6 +119,8 @@ let nextId = 0;
  */
 export function inlineForm(options: {
   label: string; placeholder?: string; action: string; submit: (value: string) => Promise<void> | void; hint?: string;
+  /** Another control to sit between the field and the button, such as a choice that goes with the value. */
+  extra?: HTMLElement;
 }): HTMLFormElement {
   const id = `field-${++nextId}`;
   const input = h('input', { id, placeholder: options.placeholder, autocomplete: 'off', spellcheck: 'false' });
@@ -142,7 +144,7 @@ export function inlineForm(options: {
     }
   } },
     h('label', { for: id }, options.label),
-    h('div', { class: 'field-row' }, input, button),
+    h('div', { class: 'field-row' }, input, options.extra, button),
     options.hint && h('p', { class: 'field-hint' }, options.hint),
     error);
 }

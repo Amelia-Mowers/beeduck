@@ -41,6 +41,8 @@ CREATE TABLE IF NOT EXISTS projects (
 CREATE TABLE IF NOT EXISTS members (
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  -- 'editor' can change the project; 'viewer' can only read it.
+  role TEXT NOT NULL DEFAULT 'editor',
   PRIMARY KEY (project_id, user_id)
 );
 
@@ -119,6 +121,13 @@ CREATE TABLE IF NOT EXISTS snapshots (
   PRIMARY KEY (project_id, name)
 );
 `;
+
+/** Create the tables, and bring a database made by an older version up to date. */
+export function setUp(db: { exec(sql: string): void }): void {
+  db.exec(SCHEMA);
+  // Added after the first release: databases from before then have no role column.
+  try { db.exec("ALTER TABLE members ADD COLUMN role TEXT NOT NULL DEFAULT 'editor'"); } catch { /* already there */ }
+}
 
 export function transaction<T>(db: Db, fn: () => T): T {
   return db.transaction(fn);

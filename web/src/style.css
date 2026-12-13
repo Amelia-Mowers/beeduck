@@ -148,7 +148,9 @@ input::placeholder { color: var(--muted); opacity: .8; }
 button.item { display: grid; gap: 0; justify-content: stretch; }
 .item strong, .item small { display: block; }
 .item[aria-current="true"] { border-color: var(--accent); background: var(--tint); }
-.person { display: inline-flex; align-items: center; gap: 8px; }
+.person { display: inline-flex; align-items: center; gap: 8px; margin-right: auto; min-width: 0; }
+.field-row select { flex: 0 0 auto; }
+.field-row:has(select) input { flex-basis: 5rem; }
 .reveal { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--accent); border-radius: 8px; background: var(--tint); }
 .secret { display: block; padding: 8px; background: var(--bg); word-break: break-all; user-select: all; }
 .reveal pre { margin: 0; padding: 8px; background: var(--bg); border-radius: 4px; white-space: pre-wrap; word-break: break-all; }

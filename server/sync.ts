@@ -23,7 +23,7 @@ export type Socket = { send(data: Uint8Array): void; close(code?: number, reason
 /** Total text a project may hold. Larger states are synced but not versioned. */
 export const MAX_PROJECT_BYTES = 5 * 1024 * 1024;
 
-type Conn = { login: string; clientIds: Set<number> };
+type Conn = { login: string; clientIds: Set<number>; canEdit: boolean };
 
 export class Room {
   readonly doc = new Y.Doc();
@@ -173,8 +173,8 @@ export class Room {
   }
 
   /** Add a connection. Returns the function to hand each message that arrives on it. */
-  connect(ws: Socket, login: string): (data: Uint8Array) => void {
-    this.conns.set(ws, { login, clientIds: new Set() });
+  connect(ws: Socket, login: string, canEdit = true): (data: Uint8Array) => void {
+    this.conns.set(ws, { login, clientIds: new Set(), canEdit });
     const receive = (data: Uint8Array): void => {
       try {
         const decoder = decoding.createDecoder(data);
@@ -182,6 +182,8 @@ export class Room {
         const type = decoding.readVarUint(decoder);
         if (type === MESSAGE_SYNC) {
           // Reading stays possible in a full project (a first byte of 0 here asks for the document); writing does not.
+          // A viewer may ask for the document and nothing else: anything they send to change it is dropped.
+          if (data[1] !== 0 && !canEdit) return;
           if (data[1] !== 0 && this.storedBytes + data.byteLength > MAX_DOC_BYTES) return ws.close(1009, 'project is full');
           encoding.writeVarUint(encoder, MESSAGE_SYNC);
           syncProtocol.readSyncMessage(decoder, encoder, this.doc, ws);
@@ -217,11 +219,11 @@ export class Room {
   }
 
   /** End every connection of one member, as when they are removed from the project. */
-  kick(login: string): void {
+  kick(login: string, reason = 'removed from the project'): void {
     for (const [ws, conn] of [...this.conns]) {
       if (conn.login !== login) continue;
       this.disconnect(ws);
-      ws.close(1008, 'removed from the project');
+      ws.close(1008, reason);
     }
   }
 

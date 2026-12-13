@@ -63,8 +63,10 @@ a local copy of Cloudflare's runtime. `npm run test:all` does both.
 
 ## What works
 
-- Projects are private. The owner adds members by login; editing always needs
-  an account.
+- Projects are private. The owner adds members by login, each as someone who
+  can edit or someone who can only view, and can rename the project. A viewer
+  sees every file, the history and the snapshots; the server drops anything
+  they send that would change the project. Editing always needs an account.
 - A project is a folder tree of text files, synced live between everyone who
   has it open, with shared cursors.
 - File types are a project setting, not something read off the file name. A
@@ -287,9 +289,7 @@ The logo is in `assets/`.
 
 ## Not built yet
 
-Sign-in for the command-line tool (it takes a token for now), buttons in the
-editor for removing members and deleting a project (the API has both), read-only
-members, reports from more than data files (the engine compiling
+Sign-in for the command-line tool (it takes a token for now), reports from more than data files (the engine compiling
 scripts or dialogue), git commit labels on reports and filtering by label, a
 GitHub Action that reports from CI, the
 trust prompt for live engine scripts, custom grammars and a dialogue format (a separate project; until then

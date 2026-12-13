@@ -336,6 +336,58 @@ test('members can be removed, and lose their live connection', async () => {
   assert.equal((await call('POST', `/api/projects/${projectId}/members`, { cookie: mia, body: { login: 'sam' } })).status, 200);
 });
 
+test('a viewer reads everything and changes nothing', async () => {
+  const made = (await call('POST', '/api/projects', { cookie: mia, body: { name: 'Look, do not touch' } })).data.project.id;
+  const spare = (await call('POST', `/api/projects/${made}/tokens`, { cookie: mia, body: { label: 'game' } })).data.token;
+  const file = async (path: string): Promise<[number, string]> => {
+    const got = await fetch(`${base}/raw/${made}/files/${path}`, { headers: { authorization: `Bearer ${spare}` } });
+    return [got.status, await got.text()];
+  };
+  assert.equal((await call('POST', `/api/projects/${made}/members`, { cookie: mia, body: { login: 'eve', role: 'boss' } })).status, 400);
+  assert.equal((await call('POST', `/api/projects/${made}/members`, { cookie: mia, body: { login: 'eve', role: 'viewer' } })).status, 200);
+  const seen = (await call('GET', `/api/projects/${made}`, { cookie: eve })).data;
+  assert.deepEqual([seen.canEdit, seen.isOwner, seen.members.find((m: { login: string }) => m.login === 'eve').role], [false, false, 'viewer']);
+  assert.equal((await call('GET', `/api/projects/${made}`, { cookie: mia })).data.canEdit, true);
+
+  const owner = await connect(made, mia);
+  owner.write('notes.txt', 'from the owner');
+  await eventually(async () => assert.deepEqual(await file('notes.txt'), [200, 'from the owner']));
+
+  // The viewer receives the files and later edits, but what they write stays on their side.
+  const viewer = await connect(made, eve);
+  assert.equal(viewer.files.get('notes.txt')?.toString(), 'from the owner');
+  viewer.write('notes.txt', 'from the viewer');
+  viewer.write('sneaked.txt', 'in');
+  viewer.setTypes([]);
+  owner.write('second.txt', 'after the viewer tried');
+  await eventually(async () => assert.deepEqual(await file('second.txt'), [200, 'after the viewer tried']));
+  assert.deepEqual(await file('notes.txt'), [200, 'from the owner']);
+  assert.equal((await file('sneaked.txt'))[0], 404);
+  assert.equal(owner.files.has('sneaked.txt'), false);
+  await eventually(() => assert.equal(viewer.files.get('second.txt')?.toString(), 'after the viewer tried'));
+  const history = (await call('GET', `/api/projects/${made}/history`, { cookie: eve })).data;
+  assert.ok(JSON.stringify(history).includes('mia') && !JSON.stringify(history).includes('eve'), 'the viewer is nobody\'s author');
+
+  // Reading through the site works; the things that change the project do not.
+  assert.equal((await call('GET', `/api/projects/${made}/file?path=notes.txt`, { cookie: eve })).status, 200);
+  assert.equal((await call('POST', `/api/projects/${made}/snapshots`, { cookie: eve, body: { name: 'mine' } })).status, 403);
+  assert.equal((await call('PATCH', `/api/projects/${made}/members/eve`, { cookie: eve, body: { role: 'editor' } })).status, 403);
+  assert.equal((await call('PATCH', `/api/projects/${made}`, { cookie: eve, body: { name: 'Mine' } })).status, 403);
+
+  // Made an editor, their open connection ends, and the next one can write.
+  const closed = new Promise<number>((resolve) => viewer.ws.on('close', (code: number) => resolve(code)));
+  assert.equal((await call('PATCH', `/api/projects/${made}/members/eve`, { cookie: mia, body: {} })).status, 400);
+  assert.equal((await call('PATCH', `/api/projects/${made}/members/mia`, { cookie: mia, body: { role: 'viewer' } })).status, 400, 'the owner always edits');
+  assert.equal((await call('PATCH', `/api/projects/${made}/members/eve`, { cookie: mia, body: { role: 'editor' } })).status, 200);
+  assert.equal(await closed, 1008);
+  const editor = await connect(made, eve);
+  editor.write('allowed.txt', 'now it counts');
+  await eventually(async () => assert.deepEqual(await file('allowed.txt'), [200, 'now it counts']));
+  assert.equal((await call('POST', `/api/projects/${made}/snapshots`, { cookie: eve, body: { name: 'mine' } })).status, 201);
+  await Promise.all([owner.close(), editor.close()]);
+  await call('DELETE', `/api/projects/${made}`, { cookie: mia });
+});
+
 test('the owner can rename a project; the ID and tokens stay as they were', async () => {
   const made = (await call('POST', '/api/projects', { cookie: mia, body: { name: 'Working title' } })).data.project.id;
   await call('POST', `/api/projects/${made}/members`, { cookie: mia, body: { login: 'sam' } });

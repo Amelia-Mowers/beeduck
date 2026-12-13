@@ -22,7 +22,9 @@ export type Workspace = { projectId: string; navigate: (path: string | null) => 
 type ProjectInfo = {
   project: { id: string; name: string; version: number };
   isOwner: boolean;
-  members: { login: string; owner: number }[];
+  members: { login: string; owner: number; role: 'editor' | 'viewer' }[];
+  /** False for a viewer: they see everything and change nothing. */
+  canEdit: boolean;
   snapshots: { name: string; version: number; created_at: number }[];
 };
 type HistoryEntry = { version: number; authors: string[]; created_at: number; deleted: number };
@@ -39,6 +41,7 @@ type FileStatus = {
 type Folder = { path: string; folders: Map<string, Folder>; files: string[] };
 type Edit = { kind: 'new' } | { kind: 'rename'; path: string };
 
+const VIEW_ONLY = 'You can view this project but not change it.';
 const STARTERS = ['data/enemies.json', 'data/items.csv', 'notes.txt'];
 
 const readGrammar: Reader = async (file) => {
@@ -165,7 +168,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   const crumb = h('span', { class: 'crumb' });
   const saved = h('span', { class: 'saved' });
   const typePick = h('select', { class: 'type-pick', 'aria-label': 'File type', title: 'What this file is: how it is highlighted and whether a game reads it as data', onchange: () => {
-    if (!openPath) return;
+    if (!openPath || !info.canEdit) return;
     if (typePick.value === '') fileTypes.delete(openPath);
     else fileTypes.set(openPath, typePick.value);
   } });
@@ -191,7 +194,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       h('a', { class: 'brand', href: '#/', title: 'All projects' }, h('img', { src: '/logo.svg', alt: 'BeeDuck', width: '22', height: '22' }), h('span', { class: 'brand-name' }, 'BeeDuck')),
       h('span', { class: 'sep', 'aria-hidden': 'true' }, '/'),
       projectTitle,
-      status, peers, h('span', { class: 'spacer' }),
+      status, !info.canEdit && h('span', { class: 'pill', title: 'You can read this project. The owner decides who can change it.' }, 'View only'), peers, h('span', { class: 'spacer' }),
       tabButton('history', 'clock', 'History'), tabButton('snapshots', 'tag', 'Snapshots'), tabButton('types', 'braces', 'File types'), tabButton('access', 'people', 'Access'),
       accountMenu(user)),
     h('div', { class: 'scrim', onclick: () => shell.classList.remove('files-open') }),
@@ -243,6 +246,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       return empty(h('h2', {}, 'No file open'), h('p', {}, 'Choose a file from the list to start editing.'),
         h('button', { type: 'button', class: 'only-narrow', onclick: () => shell.classList.add('files-open') }, 'Show files'));
     }
+    if (!info.canEdit) return empty(h('h2', {}, 'No files yet'), h('p', {}, 'This project is empty. Files appear here as soon as someone adds them.'));
     empty(h('h2', {}, 'Add the first file'),
       h('p', {}, 'Files are plain text. Everyone in the project sees edits as they happen, and each file gets a URL your engine can read.'),
       inlineForm({ label: 'File path', placeholder: STARTERS[0], action: 'Create file', submit: (path) => createFile(path) }),
@@ -287,9 +291,10 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       view = null;
       grid?.destroy();
       put(stage);
-      grid = mountGrid(stage, text);
+      grid = mountGrid(stage, text, !info.canEdit);
     } else {
-      mount(text.toString(), [keymap.of(yUndoManagerKeymap), language.of(extensions), yCollab(text, provider.awareness, { undoManager: new Y.UndoManager(text) })]);
+      mount(text.toString(), [keymap.of(yUndoManagerKeymap), language.of(extensions), yCollab(text, provider.awareness, { undoManager: new Y.UndoManager(text) }),
+        ...(info.canEdit ? [] : [EditorState.readOnly.of(true)])]);
     }
     shell.classList.remove('files-open');
     renderTree();
@@ -299,6 +304,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   }
 
   function replaceText(path: string, content: string): void {
+    if (!info.canEdit) return;
     doc.transact(() => {
       let text = files.get(path);
       if (!text) files.set(path, text = new Y.Text());
@@ -324,7 +330,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     put(banner,
       h('span', {}, entry.deleted ? `In version ${entry.version} this file was deleted.` : `Viewing version ${entry.version} from ${timeAgo(entry.created_at)}. Read-only.`),
       h('span', { class: 'spacer' }),
-      !entry.deleted && h('button', { type: 'button', class: 'primary', onclick: () => {
+      !entry.deleted && info.canEdit && h('button', { type: 'button', class: 'primary', onclick: () => {
         const before = files.get(path)?.toString() ?? '';
         replaceText(path, content);
         void open(path);
@@ -407,6 +413,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       h('option', { value: '', selected: chosen === '' }, `${byName.name} (from the file name)`),
       ...types.map((type) => h('option', { value: type.id, selected: chosen === type.id }, type.name)));
     typePick.value = chosen;
+    typePick.disabled = !info.canEdit;
   }
 
   /** Types or a file's choice changed, here or for a collaborator: bring the open editor in line. */
@@ -427,6 +434,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   }
 
   function saveTypes(types: FileType[]): void {
+    if (!info.canEdit) return void toast(VIEW_ONLY, { error: true });
     settingsMap.set('types', JSON.stringify(types));
   }
 
@@ -446,12 +454,14 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   }
 
   function createFile(path: string): void {
+    if (!info.canEdit) throw new Error(VIEW_ONLY);
     if (!validPath(path)) throw new Error(PATH_RULES);
     if (!files.has(path)) files.set(path, new Y.Text());
     goto(path);
   }
 
   function renameFile(from: string, to: string): void {
+    if (!info.canEdit) throw new Error(VIEW_ONLY);
     if (to === from) return;
     if (!validPath(to)) throw new Error(PATH_RULES);
     if (files.has(to)) throw new Error(`${to} already exists.`);
@@ -473,6 +483,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   }
 
   function deleteFile(path: string): void {
+    if (!info.canEdit) return;
     const content = files.get(path)?.toString() ?? '';
     const chosen = fileTypes.get(path);
     selfChange = 'delete';
@@ -551,7 +562,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
           if (isOpen) collapsed.add(child.path); else collapsed.delete(child.path);
           renderTree();
         } }, icon('chevron'), h('span', { class: 'name' }, name)),
-        h('span', { class: 'row-actions' }, iconButton('plus', `New file in ${child.path}`, () => { collapsed.delete(child.path); startEdit({ kind: 'new' }, child.path); }))));
+        info.canEdit && h('span', { class: 'row-actions' }, iconButton('plus', `New file in ${child.path}`, () => { collapsed.delete(child.path); startEdit({ kind: 'new' }, child.path); }))));
       if (isOpen) rows.push(...renderFolder(child, depth + 1));
     }
     for (const path of folder.files) {
@@ -563,10 +574,11 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
         h('a', { class: 'row-main', style: indent, href: fileHash(projectId, path), title: path, 'aria-current': path === openPath ? 'page' : undefined,
           onclick: () => { if (path === openPath) navigate(path); },
           onkeydown: (event: KeyboardEvent) => {
+            if (!info.canEdit) return;
             if (event.key === 'F2') startEdit({ kind: 'rename', path }, path);
             if (event.key === 'Delete') deleteFile(path);
           } }, icon('file'), h('span', { class: 'name' }, path.split('/').at(-1)!)),
-        h('span', { class: 'row-actions' },
+        info.canEdit && h('span', { class: 'row-actions' },
           iconButton('pencil', `Rename or move ${path}`, () => startEdit({ kind: 'rename', path }, path)),
           iconButton('trash', `Delete ${path}`, () => deleteFile(path)))));
     }
@@ -579,7 +591,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     const rows = renderFolder(folderTree(), 0);
     put(tree,
       h('div', { class: 'tree-head' }, h('span', {}, 'Files'),
-        h('button', { type: 'button', class: 'quiet', onclick: () => startEdit({ kind: 'new' }, openPath?.includes('/') ? openPath.slice(0, openPath.lastIndexOf('/') + 1) : '') }, icon('plus'), 'New file')),
+        info.canEdit && h('button', { type: 'button', class: 'quiet', onclick: () => startEdit({ kind: 'new' }, openPath?.includes('/') ? openPath.slice(0, openPath.lastIndexOf('/') + 1) : '') }, icon('plus'), 'New file')),
       edit?.kind === 'new' && h('div', { class: 'row editing' }, editInput),
       edit?.kind === 'new' && editError,
       ...rows,
@@ -630,7 +642,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       if (tab !== showing) return;
       panelFrame('Snapshots',
         h('p', { class: 'note' }, 'A snapshot names the project as it is right now, so a playtest or build can load exactly that state later.'),
-        inlineForm({ label: 'Snapshot name', placeholder: 'playtest-1', action: 'Create', hint: 'Letters, digits, dots, dashes and underscores.', submit: async (name) => {
+        info.canEdit && inlineForm({ label: 'Snapshot name', placeholder: 'playtest-1', action: 'Create', hint: 'Letters, digits, dots, dashes and underscores.', submit: async (name) => {
           const made = await api('POST', `/projects/${projectId}/snapshots`, { name });
           toast(`Snapshot ${made.name} created at version ${made.version}.`);
           await renderPanel();
@@ -723,7 +735,8 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
 
       panelFrame('File types',
         h('p', { class: 'note' }, 'A file type says how files are highlighted, whether a game can read them as data, and whether a running game takes changes to them. The first type in the list that matches a file wins. One file can also be given a type from the bar above the editor.'),
-        h('div', { class: 'field-row' },
+        !info.canEdit && h('p', { class: 'note' }, 'You can look at the file types. Only people who can edit the project can change them.'),
+        info.canEdit && h('div', { class: 'field-row' },
           h('button', { type: 'button', class: 'primary', onclick: () => {
             const before = settings().types;
             if (before.length >= 64) return toast('A project can have at most 64 file types.', { error: true });
@@ -744,6 +757,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
           } }, 'Reset to defaults')),
         h('ol', { class: 'list' }, ...types.map(card)),
         !types.length && h('p', { class: 'note' }, 'No types: every file is plain text.'));
+      if (!info.canEdit) for (const field of panel.querySelectorAll<HTMLInputElement>('.panel-body input, .panel-body select, .panel-body textarea')) field.disabled = true;
     } else if (showing === 'access') {
       let tokens: Token[] = [];
       try {
@@ -752,12 +766,23 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       } catch { /* show what we have */ }
       if (tab !== showing) return;
       const owner = info.members.find((m) => m.owner)?.login;
+      const newRole = h('select', { 'aria-label': 'What they can do' }, h('option', { value: 'editor' }, 'Can edit'), h('option', { value: 'viewer' }, 'Can view'));
       const example = revealedToken && `curl -H "Authorization: Bearer ${revealedToken}" \\\n  ${location.origin}/raw/${projectId}/manifest`;
       panelFrame('Access',
         h('h3', {}, 'People'),
         h('ul', { class: 'list' }, ...info.members.map((m) => h('li', { class: 'item static' },
           h('span', { class: 'person' }, h('span', { class: 'avatar', style: `background:${colorFor(m.login)}` }, m.login[0].toUpperCase()), m.login),
           m.owner ? h('small', {}, 'Owner')
+            : info.isOwner ? h('select', { class: 'role-pick', 'aria-label': `What ${m.login} can do`, onchange: async (event: Event) => {
+                const role = (event.currentTarget as HTMLSelectElement).value;
+                try {
+                  await api('PATCH', `/projects/${projectId}/members/${encodeURIComponent(m.login)}`, { role });
+                  toast(role === 'viewer' ? `${m.login} can now only view this project.` : `${m.login} can now edit this project.`);
+                } catch (e) { toast(errorMessage(e), { error: true }); }
+                await renderPanel();
+              } }, h('option', { value: 'editor', selected: m.role !== 'viewer' }, 'Can edit'), h('option', { value: 'viewer', selected: m.role === 'viewer' }, 'Can view'))
+            : h('small', {}, m.role === 'viewer' ? 'Can view' : 'Can edit'),
+          m.owner ? null
             : info.isOwner || m.login === user.login ? confirmButton(m.login === user.login ? 'Leave' : 'Remove', m.login === user.login ? 'Leave project' : `Remove ${m.login}`, async () => {
                 try {
                   await api('DELETE', `/projects/${projectId}/members/${encodeURIComponent(m.login)}`);
@@ -768,9 +793,10 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
               })
             : null))),
         info.isOwner
-          ? inlineForm({ label: 'Add a person', placeholder: 'their login', action: 'Add', hint: 'They need to have signed in to this server once. Members can edit every file.', submit: async (login) => {
-              await api('POST', `/projects/${projectId}/members`, { login: login.toLowerCase() });
-              toast(`${login} can now edit this project.`);
+          ? inlineForm({ label: 'Add a person', placeholder: 'their login', action: 'Add', extra: newRole, hint: 'They need to have signed in to this server once. "Can edit" lets them change every file; "Can view" lets them read everything and change nothing.', submit: async (login) => {
+              const role = newRole.value;
+              await api('POST', `/projects/${projectId}/members`, { login: login.toLowerCase(), role });
+              toast(role === 'viewer' ? `${login} can now view this project.` : `${login} can now edit this project.`);
               await renderPanel();
             } })
           : h('p', { class: 'note' }, `Only the owner${owner ? ` (${owner})` : ''} can add people and create tokens.`),
@@ -836,12 +862,16 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   fileTypes.observe(() => void typesChanged());
 
   let everConnected = false;
+  let wasConnected = false;
   provider.on('status', ({ status: state }: { status: string }) => {
     const live = state === 'connected';
     everConnected ||= live;
     status.textContent = live ? 'Live' : everConnected ? 'Offline' : 'Connecting…';
     status.className = `pill ${live ? 'ok' : everConnected ? 'bad' : ''}`;
     offline.hidden = live || !everConnected;
+    // The owner may have changed what this person can do while they were away: start again under the new role.
+    if (live && wasConnected) void api<ProjectInfo>('GET', `/projects/${projectId}`).then((now) => { if (now.canEdit !== info.canEdit) location.reload(); }, () => {});
+    wasConnected ||= live;
   });
   provider.on('sync', (synced: boolean) => { if (synced && !openPath) navigate(wantedPath); });
   provider.awareness.on('change', () => {

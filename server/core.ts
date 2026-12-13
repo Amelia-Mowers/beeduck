@@ -34,7 +34,8 @@ export type Options = {
 };
 
 type User = { id: number; login: string };
-type Project = { id: string; name: string; owner_id: number; version: number };
+type Role = 'editor' | 'viewer';
+type Project = { id: string; name: string; owner_id: number; version: number; role: Role };
 
 const SESSION_DAYS = 30;
 /** Sign-in attempts allowed per client address per minute. */
@@ -143,7 +144,7 @@ export function createCore(db: Db, options: Options) {
   /** The project, if it exists and the user is a member. Otherwise 404, so IDs do not leak. */
   function memberProject(user: User, projectId: string): Project {
     const project = db.prepare(`
-      SELECT p.id, p.name, p.owner_id, p.version FROM projects p
+      SELECT p.id, p.name, p.owner_id, p.version, m.role FROM projects p
       JOIN members m ON m.project_id = p.id AND m.user_id = ?
       WHERE p.id = ?`).get(user.id, projectId) as Project | undefined;
     if (!project) throw new HttpError(404, 'No such project');
@@ -274,9 +275,9 @@ export function createCore(db: Db, options: Options) {
     const route = `${method} ${parts[0] ?? ''}${parts.length > 1 ? '/:id' : ''}${parts[2] ? `/${parts[2]}` : ''}${parts[3] ? '/:sub' : ''}`;
 
     switch (route) {
-      // For uptime checks: answers only if the database does.
+      // For uptime checks: answers only if the database does, and has every column this version reads.
       case 'GET health':
-        db.prepare('SELECT 1 AS ok').get();
+        db.prepare('SELECT role FROM members LIMIT 1').get();
         return json(200, { ok: true });
 
       // A deliberate failure, so tests and a first set-up can see an alert arrive. Development sign-in only.
@@ -348,15 +349,21 @@ export function createCore(db: Db, options: Options) {
     const user = requireUser(request);
     const project = memberProject(user, parts[1]);
     const isOwner = project.owner_id === user.id;
+    const canEdit = isOwner || project.role !== 'viewer';
+    const roleFrom = (value: unknown): Role => {
+      if (value === undefined || value === 'editor') return 'editor';
+      if (value === 'viewer') return 'viewer';
+      throw new HttpError(400, 'A member can be an editor or a viewer');
+    };
 
     switch (route) {
       case 'GET projects/:id': {
         const members = db.prepare(`
-          SELECT u.login, u.id = p.owner_id AS owner FROM members m
+          SELECT u.login, u.id = p.owner_id AS owner, m.role FROM members m
           JOIN users u ON u.id = m.user_id JOIN projects p ON p.id = m.project_id
           WHERE m.project_id = ? ORDER BY u.login`).all(project.id);
         const snapshots = db.prepare('SELECT name, version, created_at FROM snapshots WHERE project_id = ? ORDER BY created_at DESC').all(project.id);
-        return json(200, { project: { id: project.id, name: project.name, version: currentVersion(project) }, isOwner, members, snapshots });
+        return json(200, { project: { id: project.id, name: project.name, version: currentVersion(project) }, isOwner, canEdit, members, snapshots });
       }
 
       case 'PATCH projects/:id': {
@@ -376,11 +383,25 @@ export function createCore(db: Db, options: Options) {
 
       case 'POST projects/:id/members': {
         if (!isOwner) throw new HttpError(403, 'Only the owner can add members');
-        const { login } = await readBody(request);
+        const { login, role } = await readBody(request);
+        const as = roleFrom(role);
         const other = db.prepare('SELECT id FROM users WHERE login = ?').get(String(login)) as { id: number } | undefined;
         if (!other) throw new HttpError(404, 'No account with that login. They need to sign in once first.');
         if (count('SELECT COUNT(*) AS n FROM members WHERE project_id = ?', project.id) >= MAX_MEMBERS) throw new HttpError(403, `A project can have ${MAX_MEMBERS} members`);
-        db.prepare('INSERT OR IGNORE INTO members (project_id, user_id) VALUES (?, ?)').run(project.id, other.id);
+        db.prepare('INSERT OR IGNORE INTO members (project_id, user_id, role) VALUES (?, ?, ?)').run(project.id, other.id, as);
+        return json(200, {});
+      }
+
+      case 'PATCH projects/:id/members/:sub': {
+        if (!isOwner) throw new HttpError(403, 'Only the owner can change what a member may do');
+        const { role } = await readBody(request);
+        const other = db.prepare('SELECT id, login FROM users WHERE login = ?').get(parts[3]) as User | undefined;
+        if (!other) throw new HttpError(404, 'No such member');
+        if (other.id === project.owner_id) throw new HttpError(400, 'The owner can always edit');
+        const as = roleFrom(role ?? null);
+        db.prepare('UPDATE members SET role = ? WHERE project_id = ? AND user_id = ?').run(as, project.id, other.id);
+        // Their open connections were let in under the old role; they reconnect under the new one.
+        rooms.get(project.id)?.kick(other.login, 'role changed');
         return json(200, {});
       }
 
@@ -418,6 +439,7 @@ export function createCore(db: Db, options: Options) {
       }
 
       case 'POST projects/:id/snapshots': {
+        if (!canEdit) throw new HttpError(403, 'Viewers cannot create snapshots');
         const { name } = await readBody(request);
         if (typeof name !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name)) {
           throw new HttpError(400, 'Snapshot names use letters, digits, dot, dash and underscore');
@@ -550,7 +572,7 @@ export function createCore(db: Db, options: Options) {
   // ---- live sync ---------------------------------------------------------
 
   /** Who is asking to join which project's live document. Throws an HttpError when they may not. */
-  function authorizeSync(request: Request): { projectId: string; login: string } {
+  function authorizeSync(request: Request): { projectId: string; login: string; canEdit: boolean } {
     if (!everything.allow(clientOf(request))) throw tooMany();
     const match = /^\/sync\/([a-f0-9]+)$/.exec(new URL(request.url).pathname);
     if (!match) throw new HttpError(404, 'Not found');
@@ -559,12 +581,12 @@ export function createCore(db: Db, options: Options) {
     if (!user) throw new HttpError(401, 'Sign in first');
     const project = memberProject(user, match[1]);
     if ((rooms.get(project.id)?.conns.size ?? 0) >= MAX_CONNECTIONS) throw new HttpError(503, 'Too many people are connected to this project');
-    return { projectId: project.id, login: user.login };
+    return { projectId: project.id, login: user.login, canEdit: project.owner_id === user.id || project.role !== 'viewer' };
   }
 
   /** Put an accepted connection in its project's room. `receive` takes each message; `leave` ends it. */
-  function join(who: { projectId: string; login: string }, socket: Socket): { receive: (data: Uint8Array) => void; leave: () => void } {
-    const receive = rooms.open(who.projectId).connect(socket, who.login);
+  function join(who: { projectId: string; login: string; canEdit: boolean }, socket: Socket): { receive: (data: Uint8Array) => void; leave: () => void } {
+    const receive = rooms.open(who.projectId).connect(socket, who.login, who.canEdit);
     return { receive, leave: () => rooms.leave(who.projectId, socket) };
   }
 

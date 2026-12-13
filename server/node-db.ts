@@ -1,11 +1,11 @@
 // The Node server's database: one SQLite file on disk.
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
-import { type Db, SCHEMA } from './db.ts';
+import { type Db, setUp } from './db.ts';
 
 export function openDb(path: string): Db {
   const sqlite = new DatabaseSync(path);
   sqlite.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
-  sqlite.exec(SCHEMA);
+  setUp(sqlite);
   const prepared = new Map<string, StatementSync>();
   return {
     prepare: (sql) => {

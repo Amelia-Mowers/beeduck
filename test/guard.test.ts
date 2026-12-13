@@ -84,3 +84,26 @@ test('one address is limited, sign-in sooner than the rest, and cannot name itse
   assert.deepEqual([refused.status, refused.headers.get('retry-after')], [429, '60']);
   await assert.rejects(helpers.connect(server.base, 'abcdef', null), /refused 429/, 'joining a live document counts too');
 });
+
+test('a database from before member roles gains them, and its members stay editors', async () => {
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { DatabaseSync } = await import('node:sqlite');
+  const { openDb } = await import('../server/node-db.ts');
+  const path = join(mkdtempSync(join(tmpdir(), 'beeduck-old-')), 'old.db');
+  const old = new DatabaseSync(path);
+  old.exec(`
+    CREATE TABLE users (id INTEGER PRIMARY KEY, provider TEXT NOT NULL, provider_id TEXT NOT NULL, login TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, UNIQUE (provider, provider_id));
+    CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT NOT NULL, owner_id INTEGER NOT NULL REFERENCES users(id), version INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+    CREATE TABLE members (project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, PRIMARY KEY (project_id, user_id));
+    INSERT INTO users VALUES (1, 'dev', '1', 'mia', 0);
+    INSERT INTO projects VALUES ('abc', 'Old', 1, 0, 0);
+    INSERT INTO members VALUES ('abc', 1);`);
+  old.close();
+  for (let opened = 0; opened < 2; opened++) {
+    const db = openDb(path);
+    assert.deepEqual({ ...(db.prepare('SELECT project_id, role FROM members').get() as object) }, { project_id: 'abc', role: 'editor' });
+    db.close();
+  }
+});
