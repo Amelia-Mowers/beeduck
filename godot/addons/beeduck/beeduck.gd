@@ -308,6 +308,11 @@ func _load_config() -> void:
 	_token = OS.get_environment("BEEDUCK_TOKEN").strip_edges()
 	if _token == "" and FileAccess.file_exists(TOKEN_PATH):
 		_token = FileAccess.get_file_as_string(TOKEN_PATH).strip_edges()
+	# A read token names its project (bd_<project>_<secret>), so a token alone is enough to connect.
+	if _project == "":
+		var parts: PackedStringArray = _token.split("_")
+		if parts.size() == 3 and parts[0] == "bd":
+			_project = parts[1]
 
 
 func _choose_source() -> void:
@@ -347,7 +352,7 @@ func _choose_source() -> void:
 	elif _token == "":
 		_setup_problem = "This game is set to BeeDuck project %s, but no read token is saved on this computer. Tokens are not committed, so everyone pastes their own. %s" % [_project, tab]
 	elif _project == "":
-		_setup_problem = "A read token is saved but no project ID. In the Godot editor, open the BeeDuck tab and choose Save again."
+		_setup_problem = "The saved read token does not look like a BeeDuck token (bd_<project>_<secret>), and no project ID is saved. In the Godot editor, open the BeeDuck tab, paste the token again and choose Save."
 	if source == "local":
 		if asked == "local":
 			_setup_problem = ""  # the local copy was asked for by name

@@ -30,12 +30,17 @@ func _ready() -> void:
 	dock.token_edit.text = token
 	dock.token_edit.text_changed.emit(token)
 	_say("filled", { "project": dock.project_edit.text })
-	_say("unsaved", { "message": await dock.test_connection() })
+	_say("unsaved", { "message": await dock.test_connection(), "note": dock._unsaved_note.visible })
 	dock.source_option.select(2)
-	_say("saved", { "message": dock.save(), "field": dock.token_edit.text, "source": ProjectSettings.get_setting("beeduck/source") })
+	_say("saved", { "message": dock.save(), "field": dock.token_edit.text, "source": ProjectSettings.get_setting("beeduck/source"), "note": dock._unsaved_note.visible })
 
 	dock.load_form()
 	_say("reloaded", { "server": dock.server_edit.text, "project": dock.project_edit.text, "field": dock.token_edit.text, "message": await dock.test_connection() })
+
+	dock.server_edit.text = "https://example.invalid"
+	dock.server_edit.text_changed.emit(dock.server_edit.text)
+	_say("edited", { "note": dock._unsaved_note.visible })
+	dock.load_form()
 
 	dock.forget_token()
 	_say("forgotten", { "message": await dock.test_connection() })

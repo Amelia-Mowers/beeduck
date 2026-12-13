@@ -293,6 +293,7 @@ test('every way a value can be missing gets its own explanation', { skip: !hasGo
   client.write('data/enemies.json', '{"slime":{"health":40},"bat":{"health":12}}');
   client.write('data/broken.json', '{"oops": ');
   client.write('notes/readme.md', 'hello');
+  client.write('scripts/not_pulled.gd', 'extends Node\n');
   await sleep(200);
   await helpers.call(server.base, 'POST', `/api/projects/${projectId}/snapshots`, { cookie, body: { name: 'explained' } });
 
@@ -306,6 +307,10 @@ test('every way a value can be missing gets its own explanation', { skip: !hasGo
   assert.match((await explained({ BEEDUCK_PROJECT: projectId }, 'data/missing.json', 'slime')).text, new RegExp(`set to BeeDuck project ${projectId}, but no read token is saved on this computer`));
   assert.match((await explained({ BEEDUCK_SOURCE: 'local' }, 'data/missing.json', 'slime')).text, /content source is the local copy.*beeduck pull/);
 
+  // A token names its project, so a token with no project ID saved still connects.
+  assert.deepEqual(await explained({ BEEDUCK_SERVER: server.base, BEEDUCK_TOKEN: token }, 'data/enemies.json', 'slime'), { source: 'cloud', found: true, text: '' });
+  assert.match((await explained({ BEEDUCK_SERVER: server.base, BEEDUCK_TOKEN: 'pasted-the-wrong-thing' }, 'data/missing.json', 'slime')).text, /does not look like a BeeDuck token/);
+
   // Set up, but the server cannot be used.
   assert.match((await explained({ ...cloud, BEEDUCK_SERVER: 'http://127.0.0.1:9' }, 'data/enemies2.json', 'slime')).text, /could not reach http:\/\/127\.0\.0\.1:9, and nothing was fetched earlier/);
   assert.match((await explained({ ...cloud, BEEDUCK_TOKEN: `bd_${projectId}_${'0'.repeat(48)}` }, 'data/enemies2.json', 'slime')).text, /refused the read token.*Make a new one in the app's Access panel/);
@@ -318,6 +323,8 @@ test('every way a value can be missing gets its own explanation', { skip: !hasGo
   assert.match((await explained(cloud, 'data/broken.json', 'oops')).text, /cannot use data\/broken\.json: line \d+.*No earlier version of it worked/);
   assert.match((await explained(cloud, 'notes/readme.md', 'title')).text, /is not a data file.*BeeDuck\.get_text\(\)/);
   assert.match((await explained(cloud, '', 'slime')).text, /has no path/);
+  // In the project, but a kind of file that never loads live (engine code): the game reads the local copy.
+  assert.match((await explained(cloud, 'scripts/not_pulled.gd')).text, /It is in the project, but it is not a file that loads live.*beeduck pull/);
 });
 
 test('editor panel: checks the form, tests the connection, and saves the token outside project.godot', { skip: !hasGodot }, async () => {
@@ -341,6 +348,7 @@ test('editor panel: checks the form, tests the connection, and saves the token o
     assert.equal(steps['filled'].project, projectId);
     assert.match(steps['unsaved'].message, /^Connected\. Version \d+, \d+ file\(s\)\..*Not saved yet/);
     assert.match(steps['saved'].message, /^$/);
+    assert.deepEqual([steps['unsaved'].note, steps['saved'].note, steps['edited'].note], [true, false, true], 'the page says "Not saved" exactly while the form differs from what is on disk');
     assert.equal(steps['saved'].field, '', 'the token is cleared from the form after saving');
     assert.equal(steps['saved'].source, 'cloud');
     assert.deepEqual([steps['reloaded'].server, steps['reloaded'].project, steps['reloaded'].field], [server.base, projectId, '']);

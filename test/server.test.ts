@@ -1,6 +1,5 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import * as encoding from 'lib0/encoding';
@@ -45,6 +44,19 @@ const signIn = (login: string) => helpers.signIn(base, login);
 const connect = (projectId: string, cookie: string | null, headers?: Record<string, string>) => helpers.connect(base, projectId, cookie, headers);
 
 let mia: string, sam: string, eve: string, projectId: string, token: string;
+const { eventually } = helpers;
+let waitToken = '';
+/** Wait until the server serves `path` with this text (null: until it serves no such file). */
+async function served(path: string, text: string | null): Promise<void> {
+  waitToken ||= (await call('POST', `/api/projects/${projectId}/tokens`, { cookie: mia, body: { label: 'test waits' } })).data.token;
+  await eventually(async () => {
+    // Read as text: a JSON file must match to the letter, not as a parsed value.
+    const got = await fetch(`${base}/raw/${projectId}/files/${path}`, { headers: { authorization: `Bearer ${waitToken}` } });
+    const body = await got.text();
+    if (text === null) assert.equal(got.status, 404, `${path} is still served`);
+    else assert.deepEqual([got.status, body], [200, text]);
+  });
+}
 
 test('accounts and projects', async () => {
   assert.equal((await call('GET', '/api/projects')).status, 401);
@@ -74,18 +86,19 @@ test('two people edit one project live', async () => {
   const a = await connect(projectId, mia);
   const b = await connect(projectId, sam);
   a.write('dialogue/intro.txt', '~ start\nNathan: Hello.\n');
-  await sleep(50);
-  assert.equal(b.files.get('dialogue/intro.txt')?.toString(), '~ start\nNathan: Hello.\n');
+  await eventually(() => assert.equal(b.files.get('dialogue/intro.txt')?.toString(), '~ start\nNathan: Hello.\n'));
   // Concurrent edits to the same file merge.
   a.files.get('dialogue/intro.txt')!.insert(0, '# from mia\n');
   const theirs = b.files.get('dialogue/intro.txt')!;
   theirs.insert(theirs.length, 'Coco: Hi from sam.\n');
   b.write('data/enemies.json', '{"slime":{"health":30}}');
   b.write('../escape.txt', 'nope');
-  await sleep(100);
   const merged = '# from mia\n~ start\nNathan: Hello.\nCoco: Hi from sam.\n';
-  assert.equal(a.files.get('dialogue/intro.txt')?.toString(), merged);
-  assert.equal(b.files.get('dialogue/intro.txt')?.toString(), merged);
+  await eventually(() => {
+    assert.equal(a.files.get('dialogue/intro.txt')?.toString(), merged);
+    assert.equal(b.files.get('dialogue/intro.txt')?.toString(), merged);
+  });
+  await served('data/enemies.json', '{"slime":{"health":30}}');
   await a.close();
   await b.close();
 });
@@ -125,9 +138,10 @@ test('history, authors, snapshots and old versions', async () => {
   const a = await connect(projectId, mia);
   a.write('dialogue/intro.txt', '~ start\nNathan: Rewritten.\n');
   a.files.delete('data/enemies.json');
-  await sleep(100);
   const auth = { authorization: `Bearer ${token}` };
   const path = `/raw/${projectId}/files/dialogue/intro.txt`;
+  await served('dialogue/intro.txt', '~ start\nNathan: Rewritten.\n');
+  await served('data/enemies.json', null);
   assert.equal((await call('GET', path, { headers: auth })).data, '~ start\nNathan: Rewritten.\n');
   assert.match((await call('GET', `${path}?snapshot=playtest-1`, { headers: auth })).data, /Coco: Hi from sam/);
   assert.equal((await call('GET', `${path}?version=${first}`, { headers: auth })).data, '~ start\nNathan: Hello.\n');
@@ -147,7 +161,7 @@ test('file types are a project setting, versioned, and travel in the manifest', 
   client.write('bosses/final.enemy', '{"health": 900}');
   client.write('scripts/player.gd', 'extends Node\n');
   client.write('data/stats.json', '{}');
-  await sleep(80);
+  await served('data/stats.json', '{}');
   const before = (await call('GET', `/api/projects/${projectId}`, { cookie: mia })).data.project.version;
   assert.deepEqual(await kinds(), {
     'bosses/final.enemy': ['', '', false], // nothing matches: plain text, not live
@@ -159,8 +173,7 @@ test('file types are a project setting, versioned, and travel in the manifest', 
   // A custom type: JSON underneath, whatever the file is called.
   const { DEFAULT_TYPES } = await import('../shared/filetypes.ts');
   client.setTypes([{ id: 'enemy', name: 'Enemy stats', patterns: ['*.enemy'], grammar: 'json', format: 'json', live: true }, ...DEFAULT_TYPES]);
-  await sleep(80);
-  assert.deepEqual((await kinds())['bosses/final.enemy'], ['enemy', 'json', true]);
+  await eventually(async () => assert.deepEqual((await kinds())['bosses/final.enemy'], ['enemy', 'json', true]));
   const after = (await call('GET', `/api/projects/${projectId}`, { cookie: mia })).data.project.version;
   assert.equal(after, before + 1, 'changing types makes a new version');
   assert.deepEqual((await kinds(`?version=${before}`))['bosses/final.enemy'], ['', '', false], 'old versions keep their types');
@@ -169,21 +182,19 @@ test('file types are a project setting, versioned, and travel in the manifest', 
   client.setFileType('dialogue/intro.txt', 'markdown');
   client.setFileType('nope.txt', 'json');
   client.setFileType('data/stats.json', 'no-such-type');
-  await sleep(80);
-  assert.deepEqual((await kinds())['dialogue/intro.txt'], ['markdown', '', true]);
+  await eventually(async () => assert.deepEqual((await kinds())['dialogue/intro.txt'], ['markdown', '', true]));
   assert.deepEqual((await kinds())['data/stats.json'], ['json', 'json', true], 'a choice of an unknown type is ignored');
 
   // A table that does not validate counts as the defaults.
   client.setTypes([{ id: 'Bad Id', name: 'x', patterns: ['*'], grammar: '', format: 'json', live: true }]);
-  await sleep(80);
-  assert.deepEqual((await kinds())['bosses/final.enemy'], ['', '', false]);
+  await eventually(async () => assert.deepEqual((await kinds())['bosses/final.enemy'], ['', '', false]));
   assert.deepEqual((await kinds())['data/stats.json'], ['json', 'json', true]);
   client.doc.getMap('settings').delete('types');
   client.setFileType('dialogue/intro.txt', null);
   client.files.delete('bosses/final.enemy');
   client.files.delete('scripts/player.gd');
   client.files.delete('data/stats.json');
-  await sleep(80);
+  await served('data/stats.json', null);
   await client.close();
 });
 
@@ -214,7 +225,7 @@ test('compile reports mark a file and decide the last good version', async () =>
   const status = async (): Promise<any> => (await call('GET', `/api/projects/${projectId}/reports?path=data/stats.json`, { cookie: mia })).data;
 
   client.write('data/stats.json', '{"a": 1}');
-  await sleep(80);
+  await served('data/stats.json', '{"a": 1}');
   const good = await versionNow();
   assert.deepEqual(await status(), { current: good, report: null, lastGood: null }, 'nothing reported yet');
   assert.equal((await entry('?good=file')).version, good, 'a file nobody reported on is served as it is');
@@ -227,7 +238,7 @@ test('compile reports mark a file and decide the last good version', async () =>
   assert.deepEqual([now.report.ok, now.report.labels, now.lastGood], [true, { engine: 'Godot 4.6', dirty: false }, good]);
 
   client.write('data/stats.json', '{"a": ');
-  await sleep(80);
+  await served('data/stats.json', '{"a": ');
   const bad = await versionNow();
   assert.equal((await status()).report, null, 'the new text has no report yet');
   assert.equal((await entry('?good=file')).version, good, 'unreported text is not served while a passed version exists');
@@ -249,7 +260,7 @@ test('compile reports mark a file and decide the last good version', async () =>
   await report(bad, true);
   assert.equal((await entry('?good=file')).version, bad);
   client.files.delete('data/stats.json');
-  await sleep(80);
+  await served('data/stats.json', null);
   await client.close();
 });
 
@@ -331,8 +342,7 @@ test('only the owner can delete a project, and nothing of it is left', async () 
   const spare = (await call('POST', `/api/projects/${made}/tokens`, { cookie: mia, body: { label: 'game' } })).data.token;
   const live = await connect(made, mia);
   live.write('notes.txt', 'soon gone');
-  await sleep(150);
-  assert.equal((await call('GET', `/raw/${made}/files/notes.txt`, { headers: { authorization: `Bearer ${spare}` } })).status, 200);
+  await eventually(async () => assert.equal((await call('GET', `/raw/${made}/files/notes.txt`, { headers: { authorization: `Bearer ${spare}` } })).status, 200));
   assert.equal((await call('DELETE', `/api/projects/${made}`, { cookie: sam })).status, 403);
   assert.equal((await call('DELETE', `/api/projects/${made}`, { cookie: mia })).status, 200);
   assert.equal((await call('GET', `/api/projects/${made}`, { cookie: mia })).status, 404);
@@ -371,6 +381,6 @@ test('content survives a restart', async () => {
 
 test('raw requests are rate limited per token', async () => {
   const auth = { authorization: `Bearer ${token}` };
-  const statuses = await Promise.all(Array.from({ length: 60 }, () => call('GET', `/raw/${projectId}/manifest`, { headers: auth }).then((r) => r.status)));
+  const statuses = await Promise.all(Array.from({ length: 180 }, () => call('GET', `/raw/${projectId}/manifest`, { headers: auth }).then((r) => r.status)));
   assert.ok(statuses.includes(429));
 });

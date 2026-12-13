@@ -47,7 +47,7 @@ async function startWorker(dir: string, port: number, settings: Record<string, s
  * `rawRateLimit` is token requests a minute: low by default so the limit itself can be tested quickly.
  * `settings` are extra environment-style values, such as the sign-in provider a test stands in for.
  */
-export function testServer(rawRateLimit = 50, settings: Record<string, string> = {}) {
+export function testServer(rawRateLimit = 150, settings: Record<string, string> = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'beeduck-test-'));
   const state = { dir, app: null as unknown as App, base: '', settings };
   return Object.assign(state, {
@@ -134,3 +134,19 @@ export async function connect(base: string, projectId: string, cookie: string | 
   return { doc, ws, files, write, setTypes, setFileType, close };
 }
 
+
+/**
+ * Wait for something that happens shortly after a write: run `check` until it
+ * stops throwing, or give up and let its last failure stand. Tests use this
+ * where they would otherwise guess how long the server takes.
+ */
+export async function eventually<T>(check: () => T | Promise<T>, timeout = 5000): Promise<T> {
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    try { return await check(); }
+    catch (error) {
+      if (Date.now() > deadline) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+  }
+}
