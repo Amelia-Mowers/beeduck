@@ -77,9 +77,12 @@ export type Core = ReturnType<typeof createCore>;
 export function createCore(db: Db, options: Options) {
   /** The limits of one account, by id. */
   const limitsFor = (userId: number): Limits & { plan: PlanName } => {
-    const plan: PlanName = options.plans && (db.prepare('SELECT plan FROM users WHERE id = ?').get(userId) as { plan: string } | undefined)?.plan !== 'paid' ? 'free' : 'paid';
+    const account = db.prepare('SELECT plan, admin FROM users WHERE id = ?').get(userId) as { plan: string; admin: number } | undefined;
+    // The people who run the server are not held to the free limits.
+    const plan: PlanName = options.plans && account?.plan !== 'paid' && !account?.admin ? 'free' : 'paid';
     return { ...PLANS[plan], plan };
   };
+  const isAdmin = (userId: number): boolean => Boolean((db.prepare('SELECT admin FROM users WHERE id = ?').get(userId) as { admin: number } | undefined)?.admin);
   const ownerLimits = (projectId: string): Limits & { plan: PlanName } =>
     limitsFor((db.prepare('SELECT owner_id FROM projects WHERE id = ?').get(projectId) as { owner_id: number } | undefined)?.owner_id ?? 0);
   const rooms = new Rooms(db, options.flushMs ?? 2000, ownerLimits);
@@ -299,6 +302,35 @@ export function createCore(db: Db, options: Options) {
         return json(200, { ok: true });
 
       // A deliberate failure, so tests and a first set-up can see an alert arrive. Development sign-in only.
+      // The admin page: every account, for the people who run the server. To anyone else these routes do not exist.
+      case 'GET accounts': {
+        if (!isAdmin(requireUser(request).id)) throw new HttpError(404, 'Not found');
+        const accounts = db.prepare(`
+          SELECT u.login, u.provider, u.plan, u.admin, u.created_at,
+            (SELECT COUNT(*) FROM projects p WHERE p.owner_id = u.id) AS projects
+          FROM users u ORDER BY u.created_at DESC LIMIT 1000`).all();
+        return json(200, { accounts, total: count('SELECT COUNT(*) AS n FROM users'), plans: Boolean(options.plans) });
+      }
+
+      case 'PATCH accounts/:id': {
+        const me = requireUser(request);
+        if (!isAdmin(me.id)) throw new HttpError(404, 'Not found');
+        const other = db.prepare('SELECT id FROM users WHERE login = ?').get(parts[1]) as { id: number } | undefined;
+        if (!other) throw new HttpError(404, 'No such account');
+        const { plan, admin } = await readBody(request);
+        if (plan !== undefined) {
+          if (plan !== 'paid' && plan !== 'free') throw new HttpError(400, 'A plan is "paid" or "free"');
+          db.prepare('UPDATE users SET plan = ? WHERE id = ?').run(plan, other.id);
+        }
+        if (admin !== undefined) {
+          if (typeof admin !== 'boolean') throw new HttpError(400, 'admin is true or false');
+          // Nobody removes their own rights, so a server is never left with no admin by a slip.
+          if (!admin && other.id === me.id) throw new HttpError(400, 'You cannot remove your own admin rights. Another admin can.');
+          db.prepare('UPDATE users SET admin = ? WHERE id = ?').run(admin ? 1 : 0, other.id);
+        }
+        return json(200, {});
+      }
+
       // Development sign-in only: mark the signed-in account paid or free, so tests and a first set-up can try both.
       case 'POST dev-plan': {
         if (!options.devLogin) throw new HttpError(404, 'Not found');
@@ -312,7 +344,7 @@ export function createCore(db: Db, options: Options) {
         throw new Error('A test failure, asked for on purpose');
 
       case 'GET me':
-        return json(200, { user: sessionUser(request), limits: sessionUser(request) ? limitsFor(sessionUser(request)!.id) : undefined, devLogin: Boolean(options.devLogin), providers: (['github', 'google'] as const).filter((name) => options.oauth?.[name]) });
+        return json(200, { user: sessionUser(request), admin: sessionUser(request) ? isAdmin(sessionUser(request)!.id) : undefined, limits: sessionUser(request) ? limitsFor(sessionUser(request)!.id) : undefined, devLogin: Boolean(options.devLogin), providers: (['github', 'google'] as const).filter((name) => options.oauth?.[name]) });
 
       case 'POST dev-login': {
         if (!options.devLogin) throw new HttpError(404, 'Not found');

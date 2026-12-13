@@ -81,6 +81,7 @@ input::placeholder { color: var(--muted); opacity: .8; }
 .choices button { min-height: 28px; padding: 2px 9px; }
 .choices button[aria-pressed="true"] { background: var(--tint); border-color: var(--accent); font-weight: 600; }
 .menu-item { justify-content: center; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .menu-links { display: flex; justify-content: center; gap: 16px; font-size: 13px; }
 .menu-links a { color: var(--muted); }
 .menu-danger { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; padding-top: 8px; border-top: 1px solid var(--line); }
@@ -90,6 +91,17 @@ input::placeholder { color: var(--muted); opacity: .8; }
 /* Sign-in and project list */
 .welcome, .projects-page { max-width: 36rem; margin: 0 auto; padding: 12vh 20px 40px; display: grid; gap: 16px; align-content: start; }
 .projects-page { padding-top: 40px; }
+.admin-page { max-width: 52rem; margin: 0 auto; padding: 32px 20px 40px; display: grid; gap: 14px; align-content: start; }
+.admin-page input[type=search] { max-width: 20rem; }
+.table-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.accounts { width: 100%; border-collapse: collapse; }
+.accounts th, .accounts td { padding: 8px 14px; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--line); font-weight: 400; }
+.accounts thead th { color: var(--muted); font-size: 13px; }
+.accounts tbody tr:last-child > * { border-bottom: 0; }
+.accounts tbody th { font-weight: 600; }
+.accounts tbody th .pill { margin-left: 8px; font-weight: 400; }
+.accounts .num { text-align: right; font-variant-numeric: tabular-nums; }
+.accounts select { min-height: 0; padding: 3px 8px; }
 .lede { color: var(--muted); font-size: 16px; }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
 .empty-note { color: var(--muted); }

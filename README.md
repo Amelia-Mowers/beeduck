@@ -68,9 +68,11 @@ set they do not exist.
 - `POST /api/admin/restore` with `{ "bookmark": … }` or `{ "time": … }`
   (milliseconds or an ISO date) restores it and answers `{ undo }`, a bookmark
   that takes the restore back.
+- `POST /api/admin/grant` with `{ "login": …, "admin": true | false }` makes an
+  account an admin or takes that away. This is how the first admin is named.
 - `POST /api/admin/plan` with `{ "login": …, "plan": "paid" | "free" }` sets
-  which limits an account has. There is no billing yet; this is the only way an
-  account becomes paid.
+  which limits an account has. There is no billing yet, so an account becomes
+  paid here or on the admin page.
 - `POST /api/admin/check` with `{ "text": … }` keeps a note in the database, to
   see a restore work; `{ "text": null }` clears the notes.
 
@@ -97,6 +99,19 @@ anything, and games keep receiving the last recorded version: it only stops
 growth. That is also all that happens when a paid account goes back to free:
 no new projects, files or editors until it is under the limit, and while a
 project is over its size, changes that make it larger are not recorded.
+
+## Admins
+
+An admin is an account that runs the server. Admins get an Accounts page (the
+account menu, or `/app#/admin`) listing every account with how it signs in,
+when it joined and how many projects it owns, and can set each account's plan
+and make other accounts admins. An admin always has the paid limits, and
+cannot remove their own admin rights. To everyone else the page and its
+routes (`GET /api/accounts`, `PATCH /api/accounts/<login>`) answer 404.
+
+The first admin is named from outside the site: on Cloudflare with the
+`grant` route above; on a server of your own, after signing in once, with
+`sqlite3 beeduck.db "UPDATE users SET admin = 1 WHERE login = 'you'"`.
 
 ## What works
 

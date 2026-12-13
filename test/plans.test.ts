@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import * as helpers from './helpers.ts';
 import { PLANS } from '../shared/plans.ts';
 
-const server = helpers.testServer(150, { BEEDUCK_PLANS: '1' });
+const ADMIN_KEY = 'a-test-key-that-is-long-enough-to-count-0123';
+const server = helpers.testServer(150, { BEEDUCK_PLANS: '1', BEEDUCK_ADMIN_KEY: ADMIN_KEY });
 const call = (method: string, path: string, opts?: Parameters<typeof helpers.call>[3]) => helpers.call(server.base, method, path, opts);
 before(() => server.start());
 after(server.stop);
@@ -124,4 +125,52 @@ test('plans: a paid project that lapses over the limit keeps every file, takes e
 
 test('plans: the switch for marking an account paid is not there without development sign-in rights', async () => {
   assert.equal((await call('POST', '/api/dev-plan', { body: { plan: 'paid' } })).status, 401);
+});
+
+test('plans: an admin sees every account, sets plans and admins, and is never held to the free limits', async () => {
+  const boss = await helpers.signIn(server.base, 'boss');
+  const fay = await helpers.signIn(server.base, 'fay');
+  // To anyone who is not an admin, the routes do not exist.
+  assert.equal((await call('GET', '/api/accounts')).status, 401);
+  assert.equal((await call('GET', '/api/accounts', { cookie: fay })).status, 404);
+  assert.equal((await call('PATCH', '/api/accounts/fay', { cookie: fay, body: { plan: 'paid' } })).status, 404);
+  assert.equal((await call('PATCH', '/api/accounts/fay', { cookie: fay, body: { admin: true } })).status, 404);
+  assert.equal((await call('GET', '/api/me', { cookie: fay })).data.admin, false);
+
+  // The first admin is made outside the site: by the key holder on Cloudflare, in the database on a server of your own.
+  if (helpers.TARGET === 'worker') {
+    const keyed = (path: string, body: unknown): Promise<Response> => fetch(`${server.base}/api/admin/${path}`, {
+      method: 'POST', headers: { 'content-type': 'application/json', origin: server.base, authorization: `Bearer ${ADMIN_KEY}` }, body: JSON.stringify(body) });
+    assert.equal((await keyed('grant', { login: 'boss', admin: 'yes' })).status, 400);
+    assert.deepEqual(await (await keyed('grant', { login: 'nobody', admin: true })).json(), { accounts: [] });
+    assert.deepEqual(await (await keyed('plan', { login: 'fay', plan: 'paid' })).json(), { accounts: [{ login: 'fay', plan: 'paid' }] });
+    assert.deepEqual(await (await keyed('plan', { login: 'fay', plan: 'free' })).json(), { accounts: [{ login: 'fay', plan: 'free' }] });
+    assert.deepEqual(await (await keyed('grant', { login: 'boss', admin: true })).json(), { accounts: [{ login: 'boss', admin: 1 }] });
+  } else {
+    const { DatabaseSync } = await import('node:sqlite');
+    const { join } = await import('node:path');
+    const db = new DatabaseSync(join(server.dir, 'test.db'));
+    db.exec("UPDATE users SET admin = 1 WHERE login = 'boss'");
+    db.close();
+  }
+
+  const me = (await call('GET', '/api/me', { cookie: boss })).data;
+  assert.equal(me.admin, true);
+  assert.equal(me.limits.plan, 'paid', 'an admin has the paid limits without being marked paid');
+  for (let n = 1; n <= 6; n++) assert.equal((await call('POST', '/api/projects', { cookie: boss, body: { name: `Game ${n}` } })).status, 201);
+
+  const listed = (await call('GET', '/api/accounts', { cookie: boss })).data;
+  assert.equal(listed.total, listed.accounts.length);
+  assert.deepEqual(listed.accounts.find((a: { login: string }) => a.login === 'boss') && { ...listed.accounts.find((a: { login: string }) => a.login === 'boss'), created_at: 0 },
+    { login: 'boss', provider: 'dev', plan: 'free', admin: 1, created_at: 0, projects: 6 });
+
+  assert.equal((await call('PATCH', '/api/accounts/fay', { cookie: boss, body: { plan: 'paid' } })).status, 200);
+  assert.equal((await call('GET', '/api/me', { cookie: fay })).data.limits.plan, 'paid');
+  assert.equal((await call('PATCH', '/api/accounts/fay', { cookie: boss, body: { plan: 'gold' } })).status, 400);
+  assert.equal((await call('PATCH', '/api/accounts/nobody', { cookie: boss, body: { plan: 'paid' } })).status, 404);
+  assert.equal((await call('PATCH', '/api/accounts/boss', { cookie: boss, body: { admin: false } })).status, 400, 'nobody removes their own rights');
+  assert.equal((await call('PATCH', '/api/accounts/fay', { cookie: boss, body: { admin: true } })).status, 200);
+  assert.equal((await call('GET', '/api/accounts', { cookie: fay })).status, 200);
+  assert.equal((await call('PATCH', '/api/accounts/boss', { cookie: fay, body: { admin: false } })).status, 200, 'another admin can');
+  assert.equal((await call('GET', '/api/accounts', { cookie: boss })).status, 404);
 });

@@ -23,6 +23,8 @@ CREATE TABLE IF NOT EXISTS users (
   created_at INTEGER NOT NULL,
   -- 'free' or 'paid': which limits apply to the projects this account owns.
   plan TEXT NOT NULL DEFAULT 'free',
+  -- 1 for someone who runs this server: sees every account, sets plans, and is never held to the free limits.
+  admin INTEGER NOT NULL DEFAULT 0,
   UNIQUE (provider, provider_id)
 );
 
@@ -130,6 +132,7 @@ export function setUp(db: { exec(sql: string): void }): void {
   // Added after the first release: databases from before then have no role column.
   try { db.exec("ALTER TABLE members ADD COLUMN role TEXT NOT NULL DEFAULT 'editor'"); } catch { /* already there */ }
   try { db.exec("ALTER TABLE users ADD COLUMN plan TEXT NOT NULL DEFAULT 'free'"); } catch { /* already there */ }
+  try { db.exec('ALTER TABLE users ADD COLUMN admin INTEGER NOT NULL DEFAULT 0'); } catch { /* already there */ }
 }
 
 export function transaction<T>(db: Db, fn: () => T): T {

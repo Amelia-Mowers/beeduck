@@ -73,6 +73,47 @@ async function projectsView(user: User, limits?: { projects: number; plan: strin
   if (!projects.length) create.querySelector('input')?.focus();
 }
 
+type Account = { login: string; provider: string; plan: 'free' | 'paid'; admin: number; created_at: number; projects: number };
+
+/** The admin page: every account on this server, and what each is allowed. */
+async function adminView(user: User): Promise<void> {
+  const { accounts, total, plans } = await api<{ accounts: Account[]; total: number; plans: boolean }>('GET', '/accounts');
+  const error = h('p', { class: 'field-error', role: 'alert', hidden: true });
+  const change = async (login: string, body: { plan?: string; admin?: boolean }): Promise<void> => {
+    try { await api('PATCH', `/accounts/${encodeURIComponent(login)}`, body); await adminView(user); }
+    catch (e) { error.textContent = (e as Error).message; error.hidden = false; }
+  };
+  const filter = h('input', { type: 'search', id: 'account-filter', placeholder: 'Find a login', autocomplete: 'off', spellcheck: 'false', oninput: () => {
+    for (const row of body.children) (row as HTMLElement).hidden = !(row as HTMLElement).dataset.login!.includes(filter.value.trim().toLowerCase());
+  } });
+  const body = h('tbody', {}, ...accounts.map((account) => {
+    const plan = h('select', { 'aria-label': `Plan for ${account.login}`, disabled: Boolean(account.admin), title: account.admin ? 'Admins always have the paid limits' : '', onchange: () => void change(account.login, { plan: plan.value }) },
+      h('option', { value: 'free' }, 'Free'), h('option', { value: 'paid' }, 'Paid'));
+    plan.value = account.admin ? 'paid' : account.plan;
+    const admin = h('input', { type: 'checkbox', 'aria-label': `${account.login} is an admin`, checked: Boolean(account.admin), disabled: account.login === user.login,
+      title: account.login === user.login ? 'You cannot remove your own admin rights' : '', onchange: () => void change(account.login, { admin: admin.checked }) });
+    return h('tr', { 'data-login': account.login.toLowerCase() },
+      h('th', { scope: 'row' }, account.login, account.login === user.login ? h('span', { class: 'pill' }, 'you') : ''),
+      h('td', {}, PROVIDER_NAMES[account.provider] ?? account.provider),
+      h('td', {}, new Date(account.created_at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })),
+      h('td', { class: 'num' }, String(account.projects)),
+      h('td', {}, plan), h('td', {}, admin));
+  }));
+  page(
+    h('header', { class: 'topbar' }, h('a', { class: 'brand', href: '#/' }, h('img', { src: '/logo.svg', alt: '', width: '22', height: '22' }), 'BeeDuck'), h('span', { class: 'spacer' }), accountMenu(user)),
+    h('main', { class: 'admin-page' },
+      h('p', {}, h('a', { href: '#/' }, 'Projects'), ' / Accounts'),
+      h('h1', {}, 'Accounts'),
+      h('p', { class: 'note' }, `${total === 1 ? '1 account' : `${total} accounts`}, ${accounts.filter((a) => a.plan === 'paid' && !a.admin).length} paid, ${accounts.filter((a) => a.admin).length} admin.`,
+        plans ? ' Admins always have the paid limits.' : ' This server does not hold accounts to the free limits, so plans change nothing here.',
+        total > accounts.length ? ` Showing the newest ${accounts.length}.` : ''),
+      h('label', { for: 'account-filter', class: 'sr-only' }, 'Find a login'), filter,
+      error,
+      h('div', { class: 'table-scroll' }, h('table', { class: 'accounts' },
+        h('thead', {}, h('tr', {}, ...['Login', 'Signs in with', 'Joined', 'Projects', 'Plan', 'Admin'].map((name) => h('th', { scope: 'col', class: name === 'Projects' ? 'num' : '' }, name)))),
+        body))));
+}
+
 /** Take everything private off the screen and start again from who is signed in now. */
 function startOver(): void {
   shownFor = null;
@@ -112,7 +153,7 @@ async function route(): Promise<void> {
   // Moving between files of the open project must not rebuild the workspace.
   if (match && workspace?.projectId === match[1]) return workspace.navigate(path);
 
-  let me: { user: User | null; devLogin: boolean; providers?: string[]; limits?: { projects: number; plan: string } };
+  let me: { user: User | null; admin?: boolean; devLogin: boolean; providers?: string[]; limits?: { projects: number; plan: string } };
   try {
     me = await api('GET', '/me');
   } catch (e) {
@@ -122,6 +163,9 @@ async function route(): Promise<void> {
   if (turn !== routing) return;
   shownFor = me.user?.id ?? null;
   if (!me.user) return signInView(me.devLogin, me.providers ?? []);
+  me.user.admin = Boolean(me.admin);
+  // The admin page exists only for admins; for anyone else the address is just the project list.
+  if (location.hash === '#/admin' && me.admin) return adminView(me.user);
   if (!match) return projectsView(me.user, me.limits);
 
   page(h('main', { class: 'welcome' }, h('p', { class: 'lede' }, 'Opening project…')));

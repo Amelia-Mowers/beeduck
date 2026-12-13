@@ -114,7 +114,7 @@ test('recovery is for the holder of the admin key, on Cloudflare only', async ()
   const admin = (path: string, key: string | null, body: unknown = {}): Promise<Response> => fetch(`${server.base}/api/admin/${path}`, {
     method: 'POST', headers: { 'content-type': 'application/json', origin: server.base, ...(key ? { authorization: `Bearer ${key}` } : {}) }, body: JSON.stringify(body) });
   for (const key of [null, 'wrong', ADMIN_KEY.slice(0, -1)]) {
-    for (const path of ['bookmark', 'restore', 'check']) assert.notEqual((await admin(path, key, { text: 'x', time: Date.now() - 1000 })).status, 200, `${path} with ${key}`);
+    for (const path of ['bookmark', 'restore', 'check', 'plan', 'grant']) assert.notEqual((await admin(path, key, { text: 'x', time: Date.now() - 1000, login: 'x', plan: 'paid', admin: true })).status, 200, `${path} with ${key}`);
   }
   if (helpers.TARGET !== 'worker') return assert.notEqual((await admin('check', ADMIN_KEY)).status, 200, 'the Node server has no such routes');
   assert.deepEqual(await (await admin('check', ADMIN_KEY, { text: 'one' })).json(), { marks: ['one'] });
@@ -135,7 +135,7 @@ test('a live connection stops sending and receiving when its sign-in runs out', 
   const { openDb } = await import('../server/node-db.ts');
   const { Room } = await import('../server/sync.ts');
   const db = openDb(join(mkdtempSync(join(tmpdir(), 'beeduck-room-')), 'room.db'));
-  db.exec("INSERT INTO users VALUES (1, 'dev', '1', 'mia', 0, 'free'); INSERT INTO projects VALUES ('abc', 'P', 1, 0, 0);");
+  db.exec("INSERT INTO users (id, provider, provider_id, login, created_at) VALUES (1, 'dev', '1', 'mia', 0); INSERT INTO projects VALUES ('abc', 'P', 1, 0, 0);");
   const room = new Room(db, 'abc', 10_000);
   const socket = () => {
     const state = { sent: 0, closed: '' };
