@@ -259,6 +259,23 @@ test('cloud: the project\'s schema holds back content in the game, and loosening
   await sleep(200);
 });
 
+test('cloud: a report says which commit of the game made it, and the addon states one version everywhere', { skip: !hasGodot }, async () => {
+  const git = (...args: string[]): string => spawnSync('git', ['-C', project, ...args], { encoding: 'utf8' }).stdout.trim();
+  client.write('data/enemies.json', '{"slime":{"health":47}}');
+  const report = await helpers.eventually(async () => {
+    const found = (await helpers.call(server.base, 'GET', `/api/projects/${projectId}/reports?path=data/enemies.json`, { cookie })).data.report;
+    assert.equal(found?.ok, true);
+    assert.equal(typeof found.labels.commit, 'string');
+    return found;
+  }, 10_000);
+  assert.equal(report.labels.commit, git('rev-parse', '--short=12', 'HEAD'));
+  assert.equal(report.labels.dirty, git('status', '--porcelain', '--untracked-files=no') !== '');
+  const version = /version="([^"]+)"/.exec(readFileSync(join(project, 'addons/beeduck/plugin.cfg'), 'utf8'))![1];
+  assert.equal(report.labels.plugin, version);
+  client.write('data/enemies.json', '{"slime":{"health":45}}');
+  await seen('the value put back', enemies((e) => e.health === 45), events.length);
+});
+
 test('offline: the game keeps the last version and says it is stale', { skip: !hasGodot }, async () => {
   let from = events.length;
   await client.close();

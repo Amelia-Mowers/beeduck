@@ -35,7 +35,7 @@ const Schema := preload("res://addons/beeduck/schema.gd")
 ## How long the game may wait at startup for the project before carrying on without it.
 const FIRST_LOAD_MSEC := 4000
 const LOCK_PATH := "res://beeduck.lock"
-const PLUGIN_VERSION := "0.0.1"
+const PLUGIN_VERSION := "0.2.0"  # the same as plugin.cfg; a test holds them together
 ## What a file is comes from the project's file types: the server says, for
 ## each file, how its contents are stored ("json", "csv" or "") and whether it
 ## may update live. These lists are only the fallback for a file nothing has
@@ -88,6 +88,8 @@ var _first: HTTPClient = null     # set only while the first load is running
 var _first_deadline: int = 0
 var _first_tried: bool = false
 var _report_owed: Array = []      # files of the first load, reported once the game is running
+var _git: Dictionary = {}         # { commit, dirty } of the game's own repository, for reports
+var _git_thread: Thread = null    # set while git is being asked
 
 
 ## Settings and the disk cache are read here, not in _ready(): scenes are
@@ -117,6 +119,7 @@ func _ready() -> void:
 	add_child(_timer)
 	_timer.start()
 	status_changed.emit()
+	_ask_git()
 	if not _report_owed.is_empty():
 		_report(version, _report_owed)
 		_report_owed = []
@@ -682,6 +685,36 @@ func _sync() -> String:
 
 # ---- reporting: tell the server how this version went ----------------------
 
+## Which commit of the game this is, and whether it has uncommitted changes,
+## so a report says what game code the content was checked by. Asked of git
+## once, off the main thread, and only when run from the Godot editor: an
+## exported game has no repository. Nothing but the short commit id and a
+## yes or no leaves this computer, and only as part of a report.
+func _ask_git() -> void:
+	if source != "cloud" or not OS.has_feature("editor") or not bool(_setting("BEEDUCK_REPORT", "beeduck/report", true)):
+		return
+	var folder: String = ProjectSettings.globalize_path("res://")
+	_git_thread = Thread.new()
+	_git_thread.start(func() -> void:
+		var commit: Array = []
+		if OS.execute("git", ["-C", folder, "rev-parse", "--short=12", "HEAD"], commit) != 0 or commit.is_empty():
+			return  # no git, or not a repository
+		var id: String = str(commit[0]).strip_edges()
+		if not id.is_valid_hex_number() or id.length() > 40:
+			return
+		var found: Dictionary = { "commit": id }
+		var changes: Array = []
+		if OS.execute("git", ["-C", folder, "status", "--porcelain", "--untracked-files=no"], changes) == 0 and not changes.is_empty():
+			found["dirty"] = str(changes[0]).strip_edges() != ""
+		_git = found)
+
+
+func _exit_tree() -> void:
+	if _git_thread != null:
+		_git_thread.wait_to_finish()
+		_git_thread = null
+
+
 ## The game's own rules for a file, applied to freshly parsed contents.
 ## Returns the problems as { message, find?, line? }.
 func _broken_rules(path: String, parsed: Variant) -> Array:
@@ -781,12 +814,15 @@ func _report(remote_version: int, paths: Array) -> void:
 		files.append({ "path": path, "ok": diagnostics.is_empty(), "diagnostics": diagnostics })
 	if files.is_empty():
 		return
+	while _git_thread != null and _git_thread.is_alive():
+		await get_tree().process_frame
+	if _git_thread != null:
+		_git_thread.wait_to_finish()
+		_git_thread = null
 	var engine: Dictionary = Engine.get_version_info()
-	var body: String = JSON.stringify({
-		"version": remote_version,
-		"labels": { "engine": "Godot %s" % engine.get("string", ""), "plugin": PLUGIN_VERSION, "source": source },
-		"files": files,
-	})
+	var labels: Dictionary = { "engine": "Godot %s" % engine.get("string", ""), "plugin": PLUGIN_VERSION, "source": source }
+	labels.merge(_git)
+	var body: String = JSON.stringify({ "version": remote_version, "labels": labels, "files": files })
 	var request := HTTPRequest.new()
 	request.max_redirects = 0
 	request.timeout = 10.0
