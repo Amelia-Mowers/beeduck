@@ -131,7 +131,10 @@ test('billing: a lapse or an end puts the account back on free and takes nothing
   const lapsed = await cleo.billing();
   assert.deepEqual([lapsed.plan, lapsed.subscribed, lapsed.limits.projects], ['free', false, 5]);
   assert.equal((await call('GET', '/api/projects', { cookie: cleo.cookie })).data.projects.length, 7, 'every project is still there');
-  assert.equal((await call('POST', '/api/projects', { cookie: cleo.cookie, body: { name: 'Game 8' } })).status, 403, 'and no more can be added');
+  const refused = await call('POST', '/api/projects', { cookie: cleo.cookie, body: { name: 'Game 8' } });
+  assert.equal(refused.status, 403, 'and no more can be added');
+  assert.match(refused.data.error, /see Plan in the account menu/, 'the refusal says where more room comes from');
+  assert.equal((await call('GET', '/api/me', { cookie: cleo.cookie })).data.sells, true);
 
   // Subscribing again later, an old subscription's late ending does not undo the new one.
   const again = subscription('sub_cleo_2', cleo.id);
@@ -193,6 +196,7 @@ test('billing: with a sandbox key only admins see or reach the checkout', async 
     const cookie = await helpers.signIn(sandbox.base, 'visitor');
     const shown = (await helpers.call(sandbox.base, 'GET', '/api/billing', { cookie })).data;
     assert.deepEqual([shown.available, shown.test], [false, true]);
+    assert.equal((await helpers.call(sandbox.base, 'GET', '/api/me', { cookie })).data.sells, false, 'a sandbox sells nothing, so no message points to a plan');
     assert.equal((await helpers.call(sandbox.base, 'POST', '/api/billing-checkout', { cookie, body: { period: 'monthly' } })).status, 404);
   } finally { await sandbox.stop(); }
 });

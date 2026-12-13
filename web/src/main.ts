@@ -46,7 +46,7 @@ function signInView(devLogin: boolean, providers: string[]): void {
   if (devLogin) form.querySelector('input')?.focus();
 }
 
-async function projectsView(user: User, limits?: { projects: number; plan: string }): Promise<void> {
+async function projectsView(user: User, limits?: { projects: number; plan: string }, sells = false): Promise<void> {
   const { projects } = await api<{ projects: { id: string; name: string; version: number; mine: number }[] }>('GET', '/projects');
   const owned = projects.filter((p) => p.mine).length;
   const create = inlineForm({
@@ -69,7 +69,8 @@ async function projectsView(user: User, limits?: { projects: number; plan: strin
         : h('p', { class: 'empty-note' }, 'You have no projects yet. A project holds the files one game shares: dialogue, data, scripts.'),
       // Owned projects are what the limit counts; the list also holds projects shared with this person.
       limits && owned >= limits.projects
-        ? h('p', { class: 'note' }, `You own ${owned} projects, the most ${limits.plan === 'free' ? 'a free account' : 'an account'} allows. Delete one to make another.`)
+        ? h('p', { class: 'note' }, `You own ${owned} projects, the most ${limits.plan === 'free' ? 'a free account' : 'an account'} allows. Delete one to make another.`,
+            ...(limits.plan === 'free' && sells ? [' ', h('a', { href: '#/plan' }, `The paid plan allows ${PLANS.paid.projects}.`)] : []))
         : h('section', { class: 'card' }, create)));
   if (!projects.length) create.querySelector('input')?.focus();
 }
@@ -262,7 +263,7 @@ async function route(): Promise<void> {
   // Moving between files of the open project must not rebuild the workspace.
   if (match && workspace?.projectId === match[1]) return workspace.navigate(path);
 
-  let me: { user: User | null; admin?: boolean; devLogin: boolean; providers?: string[]; limits?: { projects: number; plan: string } };
+  let me: { user: User | null; sells?: boolean; admin?: boolean; devLogin: boolean; providers?: string[]; limits?: { projects: number; plan: string } };
   try {
     me = await api('GET', '/me');
   } catch (e) {
@@ -287,7 +288,7 @@ async function route(): Promise<void> {
   if (location.hash === '#/plan' || location.hash === '#/plan/thanks') return planView(me.user, location.hash.endsWith('thanks'));
   // The admin page exists only for admins; for anyone else the address is just the project list.
   if (location.hash === '#/admin' && me.admin) return adminView(me.user);
-  if (!match) return projectsView(me.user, me.limits);
+  if (!match) return projectsView(me.user, me.limits, Boolean(me.sells));
 
   page(h('main', { class: 'welcome' }, h('p', { class: 'lede' }, 'Opening project…')));
   // The workspace calls back when the server says this person may no longer have the project open.

@@ -32,6 +32,8 @@ type ProjectInfo = {
   snapshots: { name: string; version: number; created_at: number }[];
   /** What the owner's account allows this project to hold. */
   limits: Limits & { plan: 'free' | 'paid' };
+  /** Whether a paid plan can be bought on this server. */
+  sells?: boolean;
 };
 type HistoryEntry = { version: number; authors: string[]; created_at: number; deleted: number };
 type Token = { id: number; label: string; created_at: number; last_used_at: number | null };
@@ -179,6 +181,8 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   /** Shown while the project holds more than its owner's account allows. Nothing is lost; it only cannot grow. */
   const full = h('div', { class: 'notice warn', hidden: true });
   const allowance = (): string => (info.limits.plan === 'free' ? 'a free account' : 'this account');
+  /** Where more room comes from, when it can be bought: a project's limits are its owner's. */
+  const upgrade = (): string => (info.limits.plan !== 'free' || !info.sells ? '' : info.isOwner ? ' The paid plan allows more: see Plan in the account menu.' : ' The project’s owner can raise this with the paid plan.');
   let fullTimer: ReturnType<typeof setTimeout> | undefined;
   function showFull(): void {
     const encoder = new TextEncoder();
@@ -188,7 +192,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     if (files.size > info.limits.files) said.push(`This project has ${files.size} files, and ${allowance()} allows ${info.limits.files}. New files cannot be added until some are deleted.`);
     if (bytes > info.limits.bytes) said.push(`This project holds ${megabytes(bytes)} of text, and ${allowance()} allows ${megabytes(info.limits.bytes)}. You can still edit and delete, but changes that make it larger are not saved or sent to games until it is smaller.`);
     full.hidden = said.length === 0;
-    full.textContent = said.join(' ');
+    put(full, said.join(' '), ...(said.length && upgrade() ? [' ', info.isOwner ? h('a', { href: '#/plan' }, 'See the paid plan.') : upgrade()] : []));
   }
   doc.on('update', () => { clearTimeout(fullTimer); fullTimer = setTimeout(showFull, 1500); });
   const crumb = h('span', { class: 'crumb' });
@@ -458,7 +462,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   /** Start a schema file for a type, with one rule to show the way, and open it. */
   function createSchema(type: FileType): void {
     if (!type.schema || files.has(type.schema) || !info.canEdit) return;
-    if (files.size >= info.limits.files) return void toast(`This project has ${files.size} files, and ${allowance()} allows ${info.limits.files}. Delete a file to add another.`, { error: true });
+    if (files.size >= info.limits.files) return void toast(`This project has ${files.size} files, and ${allowance()} allows ${info.limits.files}. Delete a file to add another.${upgrade()}`, { error: true });
     const one = { type: 'object', required: ['id'], properties: { id: { type: 'string', minLength: 1 } } };
     const starter = type.format === 'csv'
       ? { description: `What every row of a ${type.name} file must look like. Each row is an object named by the header row.`, type: 'array', items: one }
@@ -530,7 +534,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
 
   function createFile(path: string): void {
     if (!info.canEdit) throw new Error(VIEW_ONLY);
-    if (!files.has(path) && files.size >= info.limits.files) throw new Error(`This project has ${files.size} files, and ${allowance()} allows ${info.limits.files}. Delete a file to add another.`);
+    if (!files.has(path) && files.size >= info.limits.files) throw new Error(`This project has ${files.size} files, and ${allowance()} allows ${info.limits.files}. Delete a file to add another.${upgrade()}`);
     if (!validPath(path)) throw new Error(PATH_RULES);
     if (!files.has(path)) files.set(path, new Y.Text());
     goto(path);

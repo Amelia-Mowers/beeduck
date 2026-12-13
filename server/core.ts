@@ -94,6 +94,8 @@ export function createCore(db: Db, options: Options) {
     return { ...PLANS[plan], plan };
   };
   const billing = options.stripe ? createBilling(db, options.stripe) : null;
+  /** Whether a paid plan can be bought here, so a message about a limit may point to it. */
+  const sells = Boolean(billing && !billing.test);
   const isAdmin = (userId: number): boolean => Boolean((db.prepare('SELECT admin FROM users WHERE id = ?').get(userId) as { admin: number } | undefined)?.admin);
   const ownerLimits = (projectId: string): Limits & { plan: PlanName } =>
     limitsFor((db.prepare('SELECT owner_id FROM projects WHERE id = ?').get(projectId) as { owner_id: number } | undefined)?.owner_id ?? 0);
@@ -367,7 +369,7 @@ export function createCore(db: Db, options: Options) {
         throw new Error('A test failure, asked for on purpose');
 
       case 'GET me':
-        return json(200, { user: sessionUser(request), admin: sessionUser(request) ? isAdmin(sessionUser(request)!.id) : undefined, limits: sessionUser(request) ? limitsFor(sessionUser(request)!.id) : undefined, devLogin: Boolean(options.devLogin), providers: (['github', 'google'] as const).filter((name) => options.oauth?.[name]) });
+        return json(200, { user: sessionUser(request), sells, admin: sessionUser(request) ? isAdmin(sessionUser(request)!.id) : undefined, limits: sessionUser(request) ? limitsFor(sessionUser(request)!.id) : undefined, devLogin: Boolean(options.devLogin), providers: (['github', 'google'] as const).filter((name) => options.oauth?.[name]) });
 
       // ---- paying ----------------------------------------------------------
       case 'GET billing': {
@@ -499,7 +501,7 @@ export function createCore(db: Db, options: Options) {
         if (typeof name !== 'string' || name.trim().length === 0 || name.length > 80) throw new HttpError(400, 'Name must be 1-80 characters');
         const mine = limitsFor(user.id);
         if (count('SELECT COUNT(*) AS n FROM projects WHERE owner_id = ?', user.id) >= mine.projects) {
-          throw new HttpError(403, `${mine.plan === 'free' ? 'A free account' : 'An account'} can own ${mine.projects} projects. Delete one to make another.`);
+          throw new HttpError(403, `${mine.plan === 'free' ? 'A free account' : 'An account'} can own ${mine.projects} projects. Delete one to make another${mine.plan === 'free' && sells ? ', or see Plan in the account menu: the paid plan allows more' : ''}.`);
         }
         const id = randomId(6);
         transaction(db, () => {
@@ -521,7 +523,7 @@ export function createCore(db: Db, options: Options) {
       const limits = ownerLimits(project.id);
       const editors = count("SELECT COUNT(*) AS n FROM members WHERE project_id = ? AND user_id != ? AND (role = 'editor' OR user_id = ?)", project.id, joining, project.owner_id);
       if (editors >= limits.editors) {
-        throw new HttpError(403, `${limits.plan === 'free' ? 'A project on a free account' : 'A project'} can have ${limits.editors} people who can edit, the owner included. Add them with "Can view" instead; viewers are not counted.`);
+        throw new HttpError(403, `${limits.plan === 'free' ? 'A project on a free account' : 'A project'} can have ${limits.editors} people who can edit, the owner included. Add them with "Can view" instead; viewers are not counted.${limits.plan === 'free' && sells ? ' The paid plan allows more: see Plan in the account menu.' : ''}`);
       }
     };
     const roleFrom = (value: unknown): Role => {
@@ -537,7 +539,7 @@ export function createCore(db: Db, options: Options) {
           JOIN users u ON u.id = m.user_id JOIN projects p ON p.id = m.project_id
           WHERE m.project_id = ? ORDER BY u.login`).all(project.id);
         const snapshots = db.prepare('SELECT name, version, created_at FROM snapshots WHERE project_id = ? ORDER BY created_at DESC').all(project.id);
-        return json(200, { project: { id: project.id, name: project.name, version: currentVersion(project) }, isOwner, canEdit, members, snapshots, limits: ownerLimits(project.id) });
+        return json(200, { project: { id: project.id, name: project.name, version: currentVersion(project) }, isOwner, canEdit, members, snapshots, limits: ownerLimits(project.id), sells });
       }
 
       case 'PATCH projects/:id': {
