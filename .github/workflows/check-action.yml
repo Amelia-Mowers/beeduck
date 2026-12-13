@@ -1,0 +1,63 @@
+# Runs the check action (check/action.yml) for real: against a BeeDuck server
+# started on the runner, once on good content and once on broken content.
+name: Check action
+on:
+  workflow_dispatch:
+  push:
+    paths: ['check/**', 'godot/addons/beeduck/**', 'test/action-server.ts', '.github/workflows/check-action.yml']
+permissions:
+  contents: read
+jobs:
+  action:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: A server with a good project and a broken one
+        run: |
+          node test/action-server.ts > "$RUNNER_TEMP/server.log" 2>&1 &
+          for _ in $(seq 60); do grep -q '^ready$' "$RUNNER_TEMP/server.log" && exit 0; sleep 1; done
+          cat "$RUNNER_TEMP/server.log"; exit 1
+      - name: Good content
+        uses: ./check
+        with:
+          token: ${{ env.BD_GOOD_TOKEN }}
+          godot-version: 4.7.2-stable
+          project-path: godot
+          project: ${{ env.BD_GOOD_PROJECT }}
+          server: ${{ env.BD_SERVER }}
+      - name: Broken content
+        id: broken
+        continue-on-error: true
+        uses: ./check
+        with:
+          token: ${{ env.BD_BAD_TOKEN }}
+          godot-version: 4.7.2-stable
+          project-path: godot
+          project: ${{ env.BD_BAD_PROJECT }}
+          server: ${{ env.BD_SERVER }}
+          cache: 'false'
+      - name: No token
+        id: tokenless
+        continue-on-error: true
+        uses: ./check
+        with:
+          token: ''
+          godot-version: 4.7.2-stable
+          project-path: godot
+          cache: 'false'
+      - name: The broken one failed, and both were reported
+        env:
+          BROKEN: ${{ steps.broken.outcome }}
+          TOKENLESS: ${{ steps.tokenless.outcome }}
+        run: |
+          [ "$BROKEN" = failure ] || { echo "::error::broken content passed the check"; exit 1; }
+          [ "$TOKENLESS" = failure ] || { echo "::error::a run with no token passed"; exit 1; }
+          report() { curl -fsS -H "cookie: $BD_COOKIE" "$BD_SERVER/api/projects/$1/reports?path=data/enemies.json"; }
+          report "$BD_GOOD_PROJECT" | tee /dev/stderr | grep -q '"ok":true'
+          report "$BD_BAD_PROJECT" | tee /dev/stderr | grep -q '"ok":false'

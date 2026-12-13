@@ -563,3 +563,54 @@ test('a token is sent only to the server it was approved for, and only encrypted
   assert.equal(refused.source, 'local');
   assert.match(refused.text, /http:\/\/content\.example is not HTTPS/);
 });
+
+/** Run the addon's check scene once, as a build machine would, and collect what it said and how it ended. */
+function checkOnce(settings: Record<string, string>): Promise<{ code: number | null; out: string }> {
+  const env: Record<string, string | undefined> = { ...process.env, BEEDUCK_CACHE_DIR: mkdtempSync(join(tmpdir(), 'beeduck-check-')) };
+  for (const name of ['BEEDUCK_TOKEN', 'BEEDUCK_SERVER', 'BEEDUCK_PROJECT', 'BEEDUCK_SOURCE', 'GITHUB_ACTIONS']) delete env[name];
+  const child = spawn('godot', ['--headless', '--path', project, 'res://addons/beeduck/check.tscn'], { env: { ...env, ...settings }, stdio: ['ignore', 'pipe', 'ignore'], timeout: 60_000 });
+  let out = '';
+  child.stdout!.on('data', (chunk) => { out += chunk; });
+  return new Promise((resolve) => child.on('close', (code) => { rmSync(env.BEEDUCK_CACHE_DIR!, { recursive: true, force: true }); resolve({ code, out }); }));
+}
+
+test('check: one headless run checks every file, reports it, and ends with a code a build can act on', { skip: !hasGodot }, async () => {
+  await quit();
+  const cloud = { BEEDUCK_SERVER: server.base, BEEDUCK_PROJECT: projectId, BEEDUCK_TOKEN: token };
+  const report = async (path: string): Promise<any> => (await helpers.call(server.base, 'GET', `/api/projects/${projectId}/reports?path=${path}`, { cookie })).data.report;
+  const versionNow = async (): Promise<number> => (await helpers.call(server.base, 'GET', `/api/projects/${projectId}`, { cookie })).data.project.version;
+
+  client.write('data/enemies.json', '{"slime":{"health":40}}');
+  client.write('data/items.csv', 'id,name\nsword,Sword\n');
+  client.write('schemas/enemy.schema.json', '{"type":"object"}'); // an earlier test leaves this one broken
+  client.write('data/broken.json', '{\n  "bat": {\n    "health": \n}');
+  await helpers.eventually(async () => assert.equal((await helpers.call(server.base, 'GET', `/api/projects/${projectId}/file?path=data/broken.json`, { cookie })).status, 200));
+  const version = await versionNow();
+
+  const bad = await checkOnce({ ...cloud, GITHUB_ACTIONS: 'true' });
+  assert.equal(bad.code, 1, bad.out);
+  assert.match(bad.out, /^data\/broken\.json:\d+: /m, 'the problem, with its file and line');
+  assert.match(bad.out, new RegExp(`^::error title=data/broken\\.json \\(version ${version}\\),line=\\d+::`, 'm'), 'and in the shape GitHub shows on the run');
+  assert.match(bad.out, new RegExp(`BeeDuck check: version ${version}, \\d+ of \\d+ checked files good\\.`));
+  assert.doesNotMatch(bad.out, /not reported/);
+  const said = await report('data/broken.json');
+  assert.deepEqual([said.ok, said.version, said.labels.plugin], [false, version, '0.3.0']);
+  assert.equal((await report('data/enemies.json')).ok, true, 'files that did not change are reported too: the check is of everything');
+
+  client.write('data/broken.json', '{"bat":{"health":12}}');
+  await helpers.eventually(async () => assert.ok(await versionNow() > version));
+  const good = await checkOnce(cloud);
+  assert.equal(good.code, 0, good.out);
+  assert.doesNotMatch(good.out, /::error/, 'no GitHub lines outside GitHub');
+  assert.equal((await report('data/broken.json')).ok, true);
+
+  // No check could be made: a different ending from "checked and found problems".
+  const noToken = await checkOnce({ BEEDUCK_SERVER: server.base, BEEDUCK_PROJECT: projectId });
+  assert.equal(noToken.code, 2, noToken.out);
+  assert.match(noToken.out, /BeeDuck check could not run: .*token/);
+  const wrongToken = await checkOnce({ ...cloud, BEEDUCK_TOKEN: `bd_${projectId}_${'0'.repeat(48)}`, GITHUB_ACTIONS: 'true' });
+  assert.equal(wrongToken.code, 2, wrongToken.out);
+  assert.match(wrongToken.out, /::error title=BeeDuck check could not run::.*refused the token/);
+  const unreachable = await checkOnce({ ...cloud, BEEDUCK_SERVER: 'http://127.0.0.1:9' });
+  assert.equal(unreachable.code, 2, unreachable.out);
+});

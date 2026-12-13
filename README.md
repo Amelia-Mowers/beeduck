@@ -264,6 +264,19 @@ the version of the file's text it was made against. When reports disagree, the
 latest one about that text stands. Each file in a manifest carries the
 `version` its text is from, which is the version to ask `/files/` for.
 
+### A check with nobody's game open
+
+`godot --headless --path . res://addons/beeduck/check.tscn` with
+`BEEDUCK_TOKEN` set takes the newest version, checks every file once, posts
+the report and quits: 0 for all good, 1 for a problem, 2 when no check could
+be made. `check/action.yml` is a GitHub action that fetches Godot and runs
+it, used as `Amelia-Mowers/beeduck/check@main` from a game's own repository,
+on the team's own Actions minutes. It is started from GitHub (by hand, on
+push or on a schedule); BeeDuck holds no permission to start it.
+`.github/workflows/check-action.yml` runs the action for real against a
+server on the runner. A run measured about twenty seconds and one billed
+minute for a small project.
+
 ## Pulling content into a game repo
 
 The command-line tool copies a project into a folder of your game repo. In the

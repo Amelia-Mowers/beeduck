@@ -97,6 +97,34 @@ func _process(_delta: float) -> void:
     </ul>
     <p>A game on the cloud source tells the server whether each data file parsed and passed its checks. That is what the app shows on the file, and what the “last good” sources go by. When the game is run from the Godot editor inside a git repository, the report also carries the short id of the game’s commit and whether it had uncommitted changes. Turn reports off with the <code>beeduck/report</code> project setting.</p>
 
+    <h2 id="check">Checking on a build machine</h2>
+    <p>Nobody needs to have the game open for its content to be checked. The addon has a scene that takes the newest version, checks every file once with your game’s engine, reports the result to BeeDuck, and quits:</p>
+<pre><code>BEEDUCK_TOKEN=bd_... godot --headless --path . res://addons/beeduck/check.tscn</code></pre>
+    <ul>
+      <li>It ends with 0 when every file is good, 1 when a file has a problem, and 2 when no check could be made (no token, or the server was not reached). Each problem is printed with its file and line.</li>
+      <li>The read token comes from the <code>BEEDUCK_TOKEN</code> environment variable, because the saved token file is never committed.</li>
+      <li>Rules added with <code>add_check</code> count if an autoload adds them. If a scene of yours adds them, call <code>await BeeDuck.check_all()</code> from that scene instead; it returns <code>{ error, version, files, reported }</code>.</li>
+    </ul>
+    <p>On GitHub, an action does the same with Godot fetched for you. Put a read token in a repository secret and add a workflow to your game’s repository:</p>
+<pre><code>name: Check content
+on:
+  workflow_dispatch:   # the "Run workflow" button on the Actions tab
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Amelia-Mowers/beeduck/check@main
+        with:
+          token: ${{ secrets.BEEDUCK_TOKEN }}
+          godot-version: 4.7.2-stable   # the Godot your game uses</code></pre>
+    <ul>
+      <li>Start it from the Actions tab when you want a check, or add <code>push:</code> or <code>schedule:</code> under <code>on:</code>.</li>
+      <li>A run takes about twenty seconds for a small project and counts as one minute of your Actions time. A game with a lot of art takes longer the first time; the action keeps Godot’s import between runs.</li>
+      <li><code>project-path</code> names the folder that holds <code>project.godot</code> when it is not the top of the repository.</li>
+      <li>The result shows in the app on each file, like a report from a running game, labelled with the commit that was checked.</li>
+    </ul>
+
     <h2 id="scripts">Scripts</h2>
     <p><code>BeeDuck.load_script("scripts/abilities.gd")</code> returns a GDScript file of the project. Normally that is the copy in the project folder, loaded as Godot loads any script.</p>
     <p>It is the cloud’s text, changing while the game runs, only when all of these hold:</p>

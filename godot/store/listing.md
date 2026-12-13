@@ -64,6 +64,6 @@ The addon's code, its documentation and this listing were written with an AI cod
 
 | Field | Value |
 | --- | --- |
-| Version name | 0.2.0 |
+| Version name | 0.3.0 |
 | Minimum Godot version | 4.6 |
-| Changelog | 0.2.0: the game checks data against the project's schema; edits arrive at once (the server tells the game, no more asking every 3 seconds); project scripts can run live with BeeDuck.load_script(), off unless you allow it on your computer; scripts that do not compile are reported with the line; reports say which commit of the game made them. 0.1.1: the read token is sent only to the server it was saved for, and only over HTTPS unless the server is on this computer. 0.1.0: first release. |
+| Changelog | 0.3.0: a check that runs once and quits, for build machines (res://addons/beeduck/check.tscn, or BeeDuck.check_all()), with a GitHub action that runs it. 0.2.0: the game checks data against the project's schema; edits arrive at once (the server tells the game, no more asking every 3 seconds); project scripts can run live with BeeDuck.load_script(), off unless you allow it on your computer; scripts that do not compile are reported with the line; reports say which commit of the game made them. 0.1.1: the read token is sent only to the server it was saved for, and only over HTTPS unless the server is on this computer. 0.1.0: first release. |

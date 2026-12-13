@@ -1,0 +1,64 @@
+name: BeeDuck check
+description: Run Godot headless once to check a BeeDuck project's newest content with the game's own engine, and report the result to BeeDuck.
+inputs:
+  token:
+    description: A read token for the project, from the app's Access panel. Keep it in a repository secret.
+    required: true
+  godot-version:
+    description: The Godot release to check with, as its tag is written (for example 4.7.2-stable). Use the version your game uses.
+    required: true
+  project-path:
+    description: The folder that holds project.godot.
+    default: .
+  project:
+    description: The BeeDuck project's id. Left empty, the one in beeduck.json is used.
+    default: ''
+  server:
+    description: The BeeDuck server. Left empty, the one in beeduck.json is used.
+    default: ''
+  cache:
+    description: Keep Godot's import of the project between runs. Worth it for a game with art; set to false to import afresh each time.
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    - name: Get Godot
+      shell: bash
+      env:
+        GODOT_VERSION: ${{ inputs.godot-version }}
+      run: |
+        case "$GODOT_VERSION" in *[!A-Za-z0-9.-]*|'') echo "::error::godot-version \"$GODOT_VERSION\" is not a release tag such as 4.7.2-stable"; exit 2;; esac
+        mkdir -p "$RUNNER_TEMP/beeduck-godot"
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/beeduck-godot.zip" "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip" \
+          || { echo "::error::Could not download Godot ${GODOT_VERSION}. Is that the tag of a release?"; exit 2; }
+        unzip -q "$RUNNER_TEMP/beeduck-godot.zip" -d "$RUNNER_TEMP/beeduck-godot"
+        echo "BEEDUCK_GODOT=$RUNNER_TEMP/beeduck-godot/Godot_v${GODOT_VERSION}_linux.x86_64" >> "$GITHUB_ENV"
+    - name: Earlier import
+      if: inputs.cache == 'true'
+      uses: actions/cache@v4
+      with:
+        path: ${{ inputs.project-path }}/.godot
+        key: beeduck-import-${{ inputs.godot-version }}-${{ hashFiles(format('{0}/**/*.import', inputs.project-path), format('{0}/project.godot', inputs.project-path)) }}
+        restore-keys: beeduck-import-${{ inputs.godot-version }}-
+    - name: Import the project
+      shell: bash
+      env:
+        PROJECT_PATH: ${{ inputs.project-path }}
+      run: |
+        [ -f "$PROJECT_PATH/addons/beeduck/check.tscn" ] || { echo "::error::No BeeDuck addon with a check (0.3.0 or later) in $PROJECT_PATH/addons/beeduck. Is project-path the folder that holds project.godot?"; exit 2; }
+        "$BEEDUCK_GODOT" --headless --path "$PROJECT_PATH" --import > "$RUNNER_TEMP/beeduck-import.log" 2>&1 \
+          || { tail -40 "$RUNNER_TEMP/beeduck-import.log"; echo "::error::Godot could not import the project"; exit 2; }
+    - name: Check the content
+      shell: bash
+      env:
+        PROJECT_PATH: ${{ inputs.project-path }}
+        BEEDUCK_TOKEN: ${{ inputs.token }}
+        INPUT_PROJECT: ${{ inputs.project }}
+        INPUT_SERVER: ${{ inputs.server }}
+      run: |
+        [ -n "$BEEDUCK_TOKEN" ] || { echo "::error::No token. Pass a read token as the token input, from a repository secret."; exit 2; }
+        [ -z "$INPUT_PROJECT" ] || export BEEDUCK_PROJECT="$INPUT_PROJECT"
+        [ -z "$INPUT_SERVER" ] || export BEEDUCK_SERVER="$INPUT_SERVER"
+        # Always the newest version, whatever the game is set to read day to day.
+        export BEEDUCK_SOURCE=cloud
+        "$BEEDUCK_GODOT" --headless --path "$PROJECT_PATH" res://addons/beeduck/check.tscn

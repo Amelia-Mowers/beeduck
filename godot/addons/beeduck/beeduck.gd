@@ -35,7 +35,7 @@ const Schema := preload("res://addons/beeduck/schema.gd")
 ## How long the game may wait at startup for the project before carrying on without it.
 const FIRST_LOAD_MSEC := 4000
 const LOCK_PATH := "res://beeduck.lock"
-const PLUGIN_VERSION := "0.2.0"  # the same as plugin.cfg; a test holds them together
+const PLUGIN_VERSION := "0.3.0"  # the same as plugin.cfg; a test holds them together
 ## What a file is comes from the project's file types: the server says, for
 ## each file, how its contents are stored ("json", "csv" or "") and whether it
 ## may update live. These lists are only the fallback for a file nothing has
@@ -956,6 +956,14 @@ func _report(remote_version: int, paths: Array) -> void:
 	if _first != null:
 		_report_owed = paths  # the first load runs before the game can send anything; _ready() sends this
 		return
+	var files: Array = _file_reports(paths)
+	if files.is_empty():
+		return
+	_post_report(remote_version, files)
+
+
+## What a report says about each of these files: whether it is good, and what is wrong if not.
+func _file_reports(paths: Array) -> Array:
 	var files: Array = []
 	for path: String in paths:
 		if not _files.has(path):
@@ -971,8 +979,11 @@ func _report(remote_version: int, paths: Array) -> void:
 		else:
 			diagnostics = _diagnose(path)
 		files.append({ "path": path, "ok": diagnostics.is_empty(), "diagnostics": diagnostics })
-	if files.is_empty():
-		return
+	return files
+
+
+## Send a report and wait for the server's answer. True if it was recorded.
+func _post_report(remote_version: int, files: Array) -> bool:
 	while _git_thread != null and _git_thread.is_alive():
 		await get_tree().process_frame
 	if _git_thread != null:
@@ -986,10 +997,44 @@ func _report(remote_version: int, paths: Array) -> void:
 	request.max_redirects = 0
 	request.timeout = 10.0
 	add_child(request)
-	request.request_completed.connect(func(_result: int, _code: int, _headers: PackedStringArray, _body: PackedByteArray) -> void: request.queue_free())
 	var url: String = "%s/raw/%s/reports" % [_server, _project.uri_encode()]
 	if request.request(url, ["Authorization: Bearer " + _token, "Content-Type: application/json"], HTTPClient.METHOD_POST, body) != OK:
 		request.queue_free()
+		return false
+	var answer: Array = await request.request_completed
+	request.queue_free()
+	return answer[0] == HTTPRequest.RESULT_SUCCESS and answer[1] == 200
+
+
+## Check every file of the newest version once, report the result, and say
+## what was found. For a build machine: run `res://addons/beeduck/check.tscn`
+## headless, or call this from a scene of your own after your game has added
+## its rules with add_check().
+##
+## Returns { error, version, files, reported }. `error` is set when no check
+## could be made (no token, server not reached). `files` holds, for each file
+## that is checked, { path, ok, diagnostics }. Files of types the engine does
+## not read (plain text) are not listed.
+func check_all() -> Dictionary:
+	var result: Dictionary = { "error": "", "version": 0, "files": [], "reported": false }
+	if source != "cloud" or good != "":
+		result["error"] = _setup_problem if _setup_problem != "" else "a check reads the newest version from the server, and this game's content source is \"%s\"" % source
+		return result
+	while _busy:
+		await get_tree().process_frame
+	_busy = true
+	var problem: String = await _sync()
+	_busy = false
+	if problem != "":
+		result["error"] = problem
+		return result
+	var paths: Array = _files.keys()
+	paths.sort()
+	result["version"] = version
+	result["files"] = _file_reports(paths)
+	if not (result["files"] as Array).is_empty() and _on("BEEDUCK_REPORT", "beeduck/report"):
+		result["reported"] = await _post_report(version, result["files"])
+	return result
 
 
 # ---- validation: only content that parses reaches the game -----------------
