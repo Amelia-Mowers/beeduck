@@ -1,6 +1,6 @@
 // Entry point: routing, sign-in, and the project list.
 import { accountMenu, announceAccountChange, api, ApiError, fileHash, onAccountChange, type User } from './shared.ts';
-import { brandMark, h, inlineForm, put } from './ui.ts';
+import { brandMark, confirmButton, h, inlineForm, put } from './ui.ts';
 import { applyTheme } from './themes.ts';
 import { megabytes, PLANS } from '../../shared/plans.ts';
 import { openWorkspace, type Workspace } from './workspace.ts';
@@ -47,7 +47,7 @@ function signInView(devLogin: boolean, providers: string[]): void {
 }
 
 async function projectsView(user: User, limits?: { projects: number; plan: string }, sells = false): Promise<void> {
-  const { projects } = await api<{ projects: { id: string; name: string; version: number; mine: number }[] }>('GET', '/projects');
+  const { projects } = await api<{ projects: { id: string; name: string; version: number; mine: number; closed: number }[] }>('GET', '/projects');
   const owned = projects.filter((p) => p.mine).length;
   const create = inlineForm({
     label: 'New project',
@@ -63,8 +63,10 @@ async function projectsView(user: User, limits?: { projects: number; plan: strin
     h('main', { class: 'projects-page' },
       h('h1', {}, 'Projects'),
       projects.length
-        ? h('ul', { class: 'project-list' }, ...projects.map((p) => h('li', {},
-            h('a', { href: fileHash(p.id) }, h('span', { class: 'project-name' }, p.name),
+        ? h('ul', { class: 'project-list' }, ...projects.map((p) => h('li', {}, p.closed
+            // Still listed, so nobody takes it for deleted.
+            ? h('div', { class: 'closed', title: 'Its owner’s account is suspended. Nothing in it has been deleted.' }, h('span', { class: 'project-name' }, p.name), h('span', { class: 'project-meta' }, 'Unavailable: owner suspended'))
+            : h('a', { href: fileHash(p.id) }, h('span', { class: 'project-name' }, p.name),
               h('span', { class: 'project-meta' }, p.version ? `version ${p.version}` : 'empty')))))
         : h('p', { class: 'empty-note' }, 'You have no projects yet. A project holds the files one game shares: dialogue, data, scripts.'),
       // Owned projects are what the limit counts; the list also holds projects shared with this person.
@@ -77,7 +79,7 @@ async function projectsView(user: User, limits?: { projects: number; plan: strin
 
 type Account = {
   login: string; provider: string; plan: 'free' | 'paid'; admin: number; created_at: number; projects: number;
-  seen_at: number | null; files: number; bytes: number; subscribed: boolean; billing_status: string | null; paid_until: number | null; cancels: boolean;
+  seen_at: number | null; files: number; bytes: number; suspended: boolean; subscribed: boolean; billing_status: string | null; paid_until: number | null; cancels: boolean;
 };
 const shortDay = (time: number): string => new Date(time).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 /** A size of text, small or large. */
@@ -95,7 +97,7 @@ function subscriptionState(account: Account): string {
 async function adminView(user: User): Promise<void> {
   const { accounts, total, plans, sells } = await api<{ accounts: Account[]; total: number; plans: boolean; sells: boolean }>('GET', '/accounts');
   const error = h('p', { class: 'field-error', role: 'alert', hidden: true });
-  const change = async (login: string, body: { plan?: string; admin?: boolean }): Promise<void> => {
+  const change = async (login: string, body: { plan?: string; admin?: boolean; suspended?: boolean }): Promise<void> => {
     try { await api('PATCH', `/accounts/${encodeURIComponent(login)}`, body); await adminView(user); }
     catch (e) { error.textContent = (e as Error).message; error.hidden = false; }
   };
@@ -111,7 +113,7 @@ async function adminView(user: User): Promise<void> {
       title: account.login === user.login ? 'You cannot remove your own admin rights' : '', onchange: () => void change(account.login, { admin: admin.checked }) });
     // The day last used is kept as a day in UTC, so it is shown as that day wherever the admin is.
     return h('tr', { 'data-login': account.login.toLowerCase() },
-      h('th', { scope: 'row' }, account.login, account.login === user.login ? h('span', { class: 'pill' }, 'you') : ''),
+      h('th', { scope: 'row' }, account.login, account.login === user.login ? h('span', { class: 'pill' }, 'you') : '', account.suspended ? h('span', { class: 'pill bad' }, 'suspended') : ''),
       h('td', {}, PROVIDER_NAMES[account.provider] ?? account.provider),
       h('td', {}, shortDay(account.created_at)),
       h('td', {}, account.seen_at ? new Date(account.seen_at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' }) : h('span', { class: 'faint' }, 'Not lately')),
@@ -119,7 +121,11 @@ async function adminView(user: User): Promise<void> {
       h('td', { class: 'num' }, account.files ? `${textSize(account.bytes)} in ${account.files.toLocaleString()} ${account.files === 1 ? 'file' : 'files'}` : h('span', { class: 'faint' }, 'None')),
       h('td', {}, plan),
       ...(sells ? [h('td', {}, state ? (account.billing_status === 'past_due' ? h('span', { class: 'pill bad' }, state) : state) : h('span', { class: 'faint' }, 'None'))] : []),
-      h('td', {}, admin));
+      h('td', {}, admin),
+      // An admin is not suspended: their rights are removed first, which is a decision of its own.
+      h('td', {}, account.admin ? '' : account.suspended
+        ? h('button', { type: 'button', class: 'quiet', onclick: () => void change(account.login, { suspended: false }) }, 'Restore')
+        : confirmButton('Suspend', `Suspend ${account.login}`, () => change(account.login, { suspended: true }))));
   }));
   page(
     h('header', { class: 'topbar' }, h('a', { class: 'brand', href: '#/' }, h('img', { src: '/logo.svg', alt: '', width: '22', height: '22' }), 'BeeDuck'), h('span', { class: 'spacer' }), accountMenu(user)),
@@ -127,13 +133,27 @@ async function adminView(user: User): Promise<void> {
       h('p', {}, h('a', { href: '#/' }, 'Projects'), ' / Accounts'),
       h('h1', {}, 'Accounts'),
       h('p', { class: 'note' }, `${total === 1 ? '1 account' : `${total} accounts`}, ${accounts.filter((a) => a.plan === 'paid' && !a.admin).length} paid${sells ? ` (${accounts.filter((a) => a.subscribed).length} by subscription)` : ''}, ${accounts.filter((a) => a.admin).length} admin.`,
+        accounts.some((a) => a.suspended) ? ` ${accounts.filter((a) => a.suspended).length} suspended.` : '',
         plans ? ' Admins always have the paid limits.' : ' This server does not hold accounts to the free limits, so plans change nothing here.',
         total > accounts.length ? ` Showing the newest ${accounts.length}.` : ''),
       h('label', { for: 'account-filter', class: 'sr-only' }, 'Find a login'), filter,
+      h('p', { class: 'note' }, 'Suspending an account stops it being used and closes the projects it owns to everyone, games included. Nothing is deleted, and Restore puts it all back.',
+        sells ? ' A subscription keeps running. The account can still cancel it or delete itself, and you can cancel or refund it in Stripe.' : ''),
       error,
       h('div', { class: 'table-scroll' }, h('table', { class: 'accounts' },
-        h('thead', {}, h('tr', {}, ...['Login', 'Signs in with', 'Joined', 'Last used', 'Projects', 'Text in files', 'Plan', ...(sells ? ['Subscription'] : []), 'Admin'].map((name) => h('th', { scope: 'col', class: name === 'Projects' || name === 'Text in files' ? 'num' : '' }, name)))),
+        h('thead', {}, h('tr', {}, ...['Login', 'Signs in with', 'Joined', 'Last used', 'Projects', 'Text in files', 'Plan', ...(sells ? ['Subscription'] : []), 'Admin', 'Access'].map((name) => h('th', { scope: 'col', class: name === 'Projects' || name === 'Text in files' ? 'num' : '' }, name)))),
         body))));
+}
+
+/** What a suspended account sees in place of its projects. */
+function suspendedView(user: User): void {
+  page(
+    h('header', { class: 'topbar' }, h('a', { class: 'brand', href: '#/' }, h('img', { src: '/logo.svg', alt: '', width: '22', height: '22' }), 'BeeDuck'), h('span', { class: 'spacer' }), accountMenu(user)),
+    h('main', { class: 'welcome' },
+      h('h1', {}, 'This account is suspended'),
+      h('p', { class: 'lede' }, 'The people who run this server have suspended it, so its projects are closed to everyone for now. Nothing has been deleted.'),
+      h('p', {}, 'If you think this is a mistake, write to them. On beeduck.app the address is in the ', h('a', { href: '/terms' }, 'terms'), '.'),
+      h('p', {}, 'You can still see or cancel a subscription under ', h('a', { href: '#/plan' }, 'Plan'), ', and delete the account from the account menu.')));
 }
 
 type Billing = {
@@ -283,7 +303,7 @@ async function route(): Promise<void> {
   // Moving between files of the open project must not rebuild the workspace.
   if (match && workspace?.projectId === match[1]) return workspace.navigate(path);
 
-  let me: { user: User | null; sells?: boolean; admin?: boolean; devLogin: boolean; providers?: string[]; limits?: { projects: number; plan: string } };
+  let me: { user: User | null; suspended?: boolean; sells?: boolean; admin?: boolean; devLogin: boolean; providers?: string[]; limits?: { projects: number; plan: string } };
   try {
     me = await api('GET', '/me');
   } catch (e) {
@@ -305,6 +325,8 @@ async function route(): Promise<void> {
     return linkView(me.user, code);
   }
   me.user.admin = Boolean(me.admin);
+  // A suspended account sees why, and keeps the ways out: its subscription and deleting itself.
+  if (me.suspended && !location.hash.startsWith('#/plan')) return suspendedView(me.user);
   if (location.hash === '#/plan' || location.hash === '#/plan/thanks') return planView(me.user, location.hash.endsWith('thanks'));
   // The admin page exists only for admins; for anyone else the address is just the project list.
   if (location.hash === '#/admin' && me.admin) return adminView(me.user);

@@ -42,6 +42,9 @@ export type Options = {
 };
 
 type User = { id: number; login: string };
+/** What a suspended account, or anyone in a project it owns, is told. */
+const SUSPENDED = 'This account is suspended by the people who run this server.';
+const OWNER_SUSPENDED = 'This project is unavailable: its owner’s account is suspended.';
 type Role = 'editor' | 'viewer';
 /** What a live connection was let in as. */
 type SyncPass = Who & { projectId: string };
@@ -149,17 +152,17 @@ export function createCore(db: Db, options: Options) {
   }
 
   /** The sign-in a request comes with, if it is still good: who, which session, and when it runs out. */
-  function sessionOf(request: Request): { user: User; session: string; expiresAt: number } | null {
+  function sessionOf(request: Request): { user: User; session: string; expiresAt: number; suspended: boolean } | null {
     const token = cookieValue(request, 'bd_session');
     if (!token) return null;
     const session = sha256(token);
     const row = db.prepare(`
-      SELECT u.id, u.login, u.seen_at, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id
-      WHERE s.token_hash = ? AND s.expires_at > ?`).get(session, Date.now()) as (User & { expires_at: number; seen_at: number | null }) | undefined;
+      SELECT u.id, u.login, u.seen_at, u.suspended_at, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id
+      WHERE s.token_hash = ? AND s.expires_at > ?`).get(session, Date.now()) as (User & { expires_at: number; seen_at: number | null; suspended_at: number | null }) | undefined;
     // Note the day, once a day: enough to tell a used account from an abandoned one, and one write a day at most.
     const today = Math.floor(Date.now() / DAY_MS) * DAY_MS;
     if (row && row.seen_at !== today) db.prepare('UPDATE users SET seen_at = ? WHERE id = ?').run(today, row.id);
-    return row ? { user: { id: row.id, login: row.login }, session, expiresAt: row.expires_at } : null;
+    return row ? { user: { id: row.id, login: row.login }, session, expiresAt: row.expires_at, suspended: row.suspended_at !== null } : null;
   }
 
   function sessionUser(request: Request): User | null {
@@ -174,11 +177,20 @@ export function createCore(db: Db, options: Options) {
     db.prepare('DELETE FROM projects WHERE id = ?').run(id);
   }
 
-  function requireUser(request: Request): User {
-    const user = sessionUser(request);
-    if (!user) throw new HttpError(401, 'Sign in first');
-    return user;
+  /**
+   * Who is signed in. A suspended account is refused everywhere except the
+   * few places that pass `evenSuspended`: seeing and ending its subscription,
+   * and deleting itself. Suspension stops use; it does not trap anyone.
+   */
+  function requireUser(request: Request, evenSuspended = false): User {
+    const signedIn = sessionOf(request);
+    if (!signedIn) throw new HttpError(401, 'Sign in first');
+    if (signedIn.suspended && !evenSuspended) throw new HttpError(403, SUSPENDED);
+    return signedIn.user;
   }
+
+  /** Whether the account that owns a project is suspended. Its projects are then closed to everyone, and nothing in them is deleted. */
+  const ownerSuspended = (ownerId: number): boolean => count('SELECT COUNT(*) AS n FROM users WHERE id = ? AND suspended_at IS NOT NULL', ownerId) > 0;
 
   /** Browsers send Origin on cross-site requests; refuse any that is not ours. */
   function sameOrigin(request: Request): boolean {
@@ -198,6 +210,7 @@ export function createCore(db: Db, options: Options) {
       JOIN members m ON m.project_id = p.id AND m.user_id = ?
       WHERE p.id = ?`).get(user.id, projectId) as Project | undefined;
     if (!project) throw new HttpError(404, 'No such project');
+    if (ownerSuspended(project.owner_id)) throw new HttpError(403, OWNER_SUSPENDED);
     return project;
   }
 
@@ -207,12 +220,15 @@ export function createCore(db: Db, options: Options) {
     const token = db.prepare('SELECT id FROM tokens WHERE token_hash = ? AND project_id = ?')
       .get(sha256(match[1]), projectId) as { id: number } | undefined;
     if (!token) throw new HttpError(401, 'Unknown token');
+    const found = db.prepare('SELECT id, name, owner_id, version FROM projects WHERE id = ?').get(projectId) as Project;
+    // A game keeps the last version it had; it gets nothing newer while the owner is suspended.
+    if (ownerSuspended(found.owner_id)) throw new HttpError(403, OWNER_SUSPENDED);
     const now = Date.now();
     const hits = rawHits.get(token.id);
     if (!hits || now - hits.windowStart > 60_000) rawHits.set(token.id, { windowStart: now, count: 1 });
     else if (++hits.count > rateLimit) throw new HttpError(429, 'Rate limit reached, retry in a minute');
     db.prepare('UPDATE tokens SET last_used_at = ? WHERE id = ?').run(now, token.id);
-    return { ...db.prepare('SELECT id, name, owner_id, version FROM projects WHERE id = ?').get(projectId) as Project, tokenId: token.id };
+    return { ...found, tokenId: token.id };
   }
 
   /** Current version, after recording any edits still waiting on the debounce. */
@@ -336,7 +352,7 @@ export function createCore(db: Db, options: Options) {
         if (!isAdmin(requireUser(request).id)) throw new HttpError(404, 'Not found');
         const accounts = db.prepare(`
           SELECT u.id, u.login, u.provider, u.plan, u.admin, u.created_at, u.seen_at,
-            u.stripe_subscription IS NOT NULL AS subscribed, u.billing_status, u.paid_until, u.cancels,
+            u.suspended_at IS NOT NULL AS suspended, u.stripe_subscription IS NOT NULL AS subscribed, u.billing_status, u.paid_until, u.cancels,
             (SELECT COUNT(*) FROM projects p WHERE p.owner_id = u.id) AS projects
           FROM users u ORDER BY u.created_at DESC LIMIT 1000`).all() as Record<string, unknown>[];
         // The text now in each account's projects: for every file, its newest version, unless that is a deletion.
@@ -350,8 +366,8 @@ export function createCore(db: Db, options: Options) {
         const signedIn = new Map((db.prepare('SELECT user_id, MAX(expires_at) AS latest FROM sessions GROUP BY user_id').all() as { user_id: number; latest: number }[])
           .map((row) => [row.user_id, Math.floor((row.latest - SESSION_DAYS * DAY_MS) / DAY_MS) * DAY_MS]));
         return json(200, {
-          accounts: accounts.map(({ id, seen_at, subscribed, cancels, ...account }) => ({
-            ...account, subscribed: Boolean(subscribed), cancels: Boolean(cancels), seen_at: seen_at ?? signedIn.get(id as number) ?? null,
+          accounts: accounts.map(({ id, seen_at, subscribed, suspended, cancels, ...account }) => ({
+            ...account, suspended: Boolean(suspended), subscribed: Boolean(subscribed), cancels: Boolean(cancels), seen_at: seen_at ?? signedIn.get(id as number) ?? null,
             files: held.get(id as number)?.files ?? 0, bytes: held.get(id as number)?.bytes ?? 0,
           })),
           total: count('SELECT COUNT(*) AS n FROM users'), plans: Boolean(options.plans), sells,
@@ -363,7 +379,7 @@ export function createCore(db: Db, options: Options) {
         if (!isAdmin(me.id)) throw new HttpError(404, 'Not found');
         const other = db.prepare('SELECT id FROM users WHERE login = ?').get(parts[1]) as { id: number } | undefined;
         if (!other) throw new HttpError(404, 'No such account');
-        const { plan, admin } = await readBody(request);
+        const { plan, admin, suspended } = await readBody(request);
         if (plan !== undefined) {
           if (plan !== 'paid' && plan !== 'free') throw new HttpError(400, 'A plan is "paid" or "free"');
           // A subscriber's plan follows the subscription; changing it here would be undone by the next word from the payment service.
@@ -375,6 +391,23 @@ export function createCore(db: Db, options: Options) {
           // Nobody removes their own rights, so a server is never left with no admin by a slip.
           if (!admin && other.id === me.id) throw new HttpError(400, 'You cannot remove your own admin rights. Another admin can.');
           db.prepare('UPDATE users SET admin = ? WHERE id = ?').run(admin ? 1 : 0, other.id);
+        }
+        // Suspending stops an account being used and closes the projects it owns to everyone, games included.
+        // Nothing is deleted, and restoring puts everything back as it was.
+        if (suspended !== undefined) {
+          if (typeof suspended !== 'boolean') throw new HttpError(400, 'suspended is true or false');
+          if (suspended && isAdmin(other.id)) throw new HttpError(400, other.id === me.id ? 'You cannot suspend yourself.' : 'An admin cannot be suspended. Remove their admin rights first.');
+          db.prepare('UPDATE users SET suspended_at = CASE WHEN ? THEN COALESCE(suspended_at, ?) ELSE NULL END WHERE id = ?').run(suspended ? 1 : 0, Date.now(), other.id);
+          if (suspended) {
+            const login = (db.prepare('SELECT login FROM users WHERE id = ?').get(other.id) as { login: string }).login;
+            // Record what was being typed, then put everyone out of the projects it owns and it out of everyone else's.
+            for (const project of db.prepare('SELECT id FROM projects WHERE owner_id = ?').all(other.id) as { id: string }[]) {
+              rooms.get(project.id)?.flush();
+              rooms.drop(project.id, 'owner suspended');
+              wake(project.id);
+            }
+            for (const project of db.prepare('SELECT project_id AS id FROM members WHERE user_id = ?').all(other.id) as { id: string }[]) rooms.get(project.id)?.kick(login, 'account suspended');
+          }
         }
         return json(200, {});
       }
@@ -392,11 +425,11 @@ export function createCore(db: Db, options: Options) {
         throw new Error('A test failure, asked for on purpose');
 
       case 'GET me':
-        return json(200, { user: sessionUser(request), sells, admin: sessionUser(request) ? isAdmin(sessionUser(request)!.id) : undefined, limits: sessionUser(request) ? limitsFor(sessionUser(request)!.id) : undefined, devLogin: Boolean(options.devLogin), providers: (['github', 'google'] as const).filter((name) => options.oauth?.[name]) });
+        return json(200, { user: sessionUser(request), suspended: sessionOf(request)?.suspended || undefined, sells, admin: sessionUser(request) ? isAdmin(sessionUser(request)!.id) : undefined, limits: sessionUser(request) ? limitsFor(sessionUser(request)!.id) : undefined, devLogin: Boolean(options.devLogin), providers: (['github', 'google'] as const).filter((name) => options.oauth?.[name]) });
 
       // ---- paying ----------------------------------------------------------
       case 'GET billing': {
-        const user = requireUser(request);
+        const user = requireUser(request, true);
         if (!billing) return json(200, { available: false, plan: limitsFor(user.id).plan });
         if (url.searchParams.get('recheck')) await billing.recheck(user.id).catch(() => {});
         // The plan shown is the one in force: an admin has the paid limits without a subscription.
@@ -404,7 +437,8 @@ export function createCore(db: Db, options: Options) {
       }
 
       case 'POST billing-checkout': case 'POST billing-portal': {
-        const user = requireUser(request);
+        // A suspended account may still reach the page where its subscription is cancelled. It may not start one.
+        const user = requireUser(request, route === 'POST billing-portal');
         if (!billing) throw new HttpError(404, 'Not found');
         const origin = options.publicUrl ?? url.origin;
         const { period } = await readBody(request);
@@ -484,7 +518,7 @@ export function createCore(db: Db, options: Options) {
 
       // Delete the account: every project it owns, its place in other people's projects, its sessions, and the account itself.
       case 'DELETE me': {
-        const user = requireUser(request);
+        const user = requireUser(request, true);
         // The subscription ends with the account. If the payment service cannot be told, the account stays, so nobody pays for nothing.
         await billing?.cancel(user.id);
         const owned = db.prepare('SELECT id FROM projects WHERE owner_id = ?').all(user.id) as { id: string }[];
@@ -513,8 +547,8 @@ export function createCore(db: Db, options: Options) {
       case 'GET projects': {
         const user = requireUser(request);
         const projects = db.prepare(`
-          SELECT p.id, p.name, p.version, p.owner_id = m.user_id AS mine FROM projects p
-          JOIN members m ON m.project_id = p.id AND m.user_id = ? ORDER BY p.created_at DESC`).all(user.id);
+          SELECT p.id, p.name, p.version, p.owner_id = m.user_id AS mine, o.suspended_at IS NOT NULL AS closed FROM projects p
+          JOIN members m ON m.project_id = p.id AND m.user_id = ? JOIN users o ON o.id = p.owner_id ORDER BY p.created_at DESC`).all(user.id);
         return json(200, { projects });
       }
 
@@ -802,6 +836,7 @@ export function createCore(db: Db, options: Options) {
     if (!sameOrigin(request)) throw new HttpError(403, 'Cross-site request refused');
     const signedIn = sessionOf(request);
     if (!signedIn) throw new HttpError(401, 'Sign in first');
+    if (signedIn.suspended) throw new HttpError(403, SUSPENDED);
     const user = signedIn.user;
     const project = memberProject(user, match[1]);
     if ((rooms.get(project.id)?.conns.size ?? 0) >= MAX_CONNECTIONS) throw new HttpError(503, 'Too many people are connected to this project');

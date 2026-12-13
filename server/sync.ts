@@ -341,11 +341,11 @@ export class Rooms {
   }
 
   /** Close a project's room without recording anything more, as when the project is deleted. */
-  drop(projectId: string): void {
+  drop(projectId: string, reason = 'project deleted'): void {
     const room = this.rooms.get(projectId);
     if (!room) return;
     this.rooms.delete(projectId);
-    for (const ws of [...room.conns.keys()]) { room.disconnect(ws); ws.close(1001, 'project deleted'); }
+    for (const ws of [...room.conns.keys()]) { room.disconnect(ws); ws.close(1001, reason); }
     room.awareness.destroy();
     room.doc.destroy();
   }

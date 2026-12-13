@@ -145,6 +145,8 @@ export function setUp(db: { exec(sql: string): void }): void {
   try { db.exec('ALTER TABLE users ADD COLUMN admin INTEGER NOT NULL DEFAULT 0'); } catch { /* already there */ }
   // The day the account was last used while signed in, for the people who run the server. A day, not a time.
   try { db.exec('ALTER TABLE users ADD COLUMN seen_at INTEGER'); } catch { /* already there */ }
+  // When an admin suspended the account, if one did. See the suspension notes in core.ts.
+  try { db.exec('ALTER TABLE users ADD COLUMN suspended_at INTEGER'); } catch { /* already there */ }
   // What the payment service last said about the account's subscription. See billing.ts.
   for (const column of ['stripe_customer TEXT', 'stripe_subscription TEXT', 'stripe_session TEXT', 'billing_status TEXT', 'paid_until INTEGER', 'cancels INTEGER NOT NULL DEFAULT 0']) {
     try { db.exec(`ALTER TABLE users ADD COLUMN ${column}`); } catch { /* already there */ }

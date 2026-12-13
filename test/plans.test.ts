@@ -162,7 +162,7 @@ test('plans: an admin sees every account, sets plans and admins, and is never he
   const listed = (await call('GET', '/api/accounts', { cookie: boss })).data;
   assert.equal(listed.total, listed.accounts.length);
   assert.deepEqual(listed.accounts.find((a: { login: string }) => a.login === 'boss') && { ...listed.accounts.find((a: { login: string }) => a.login === 'boss'), created_at: 0 },
-    { login: 'boss', provider: 'dev', plan: 'free', admin: 1, created_at: 0, projects: 6, billing_status: null, paid_until: null, subscribed: false, cancels: false,
+    { login: 'boss', provider: 'dev', plan: 'free', admin: 1, created_at: 0, projects: 6, billing_status: null, paid_until: null, subscribed: false, suspended: false, cancels: false,
       seen_at: Math.floor(Date.now() / 86_400_000) * 86_400_000, files: 0, bytes: 0 });
   assert.equal(listed.sells, false);
   assert.equal('id' in listed.accounts[0], false, 'no internal ids leave the server');
@@ -186,4 +186,73 @@ test('plans: an admin sees every account, sets plans and admins, and is never he
   assert.equal((await call('GET', '/api/accounts', { cookie: fay })).status, 200);
   assert.equal((await call('PATCH', '/api/accounts/boss', { cookie: fay, body: { admin: false } })).status, 200, 'another admin can');
   assert.equal((await call('GET', '/api/accounts', { cookie: boss })).status, 404);
+});
+
+test('plans: a suspended account is shut out and its projects are closed to everyone, with nothing deleted and a way back', async () => {
+  const admin = await helpers.signIn(server.base, 'warden');
+  if (helpers.TARGET === 'worker') {
+    await fetch(`${server.base}/api/admin/grant`, { method: 'POST', headers: { 'content-type': 'application/json', origin: server.base, authorization: `Bearer ${ADMIN_KEY}` }, body: JSON.stringify({ login: 'warden', admin: true }) });
+  } else {
+    const { DatabaseSync } = await import('node:sqlite');
+    const { join } = await import('node:path');
+    const db = new DatabaseSync(join(server.dir, 'test.db'));
+    db.exec("UPDATE users SET admin = 1 WHERE login = 'warden'");
+    db.close();
+  }
+  const owner = await helpers.signIn(server.base, 'rogue');
+  const guest = await helpers.signIn(server.base, 'guest');
+  const id = await project(owner);
+  assert.equal((await call('POST', `/api/projects/${id}/members`, { cookie: owner, body: { login: 'guest', role: 'editor' } })).status, 200);
+  const token: string = (await call('POST', `/api/projects/${id}/tokens`, { cookie: owner, body: { label: 'game' } })).data.token;
+  const game = (path: string) => fetch(`${server.base}/raw/${id}/${path}`, { headers: { authorization: `Bearer ${token}` } });
+  const theirs = await project(guest);
+  assert.equal((await call('POST', `/api/projects/${theirs}/members`, { cookie: guest, body: { login: 'rogue', role: 'editor' } })).status, 200);
+
+  const typing = await helpers.connect(server.base, id, owner);
+  const watching = await helpers.connect(server.base, id, guest);
+  typing.write('notes.txt', 'typed just before');
+  await pause(50);
+  assert.equal((await game('manifest')).status, 200);
+
+  // Only an admin can, and not to themselves or another admin.
+  assert.equal((await call('PATCH', '/api/accounts/rogue', { cookie: guest, body: { suspended: true } })).status, 404);
+  assert.equal((await call('PATCH', '/api/accounts/warden', { cookie: admin, body: { suspended: true } })).status, 400);
+  assert.equal((await call('PATCH', '/api/accounts/rogue', { cookie: admin, body: { suspended: 'yes' } })).status, 400);
+  const closed = Promise.all([typing, watching].map((client) => new Promise<number>((resolve) => client.ws.once('close', (code: number) => resolve(code)))));
+  assert.equal((await call('PATCH', '/api/accounts/rogue', { cookie: admin, body: { suspended: true } })).status, 200);
+  assert.deepEqual(await closed, [1001, 1001], 'everyone in its project is put out');
+
+  // The account: told why, refused everywhere, but able to leave.
+  const me = (await call('GET', '/api/me', { cookie: owner })).data;
+  assert.deepEqual([me.user.login, me.suspended], ['rogue', true]);
+  for (const [method, path] of [['GET', '/api/projects'], ['POST', '/api/projects'], ['GET', `/api/projects/${id}`], ['GET', `/api/projects/${theirs}`], ['POST', '/api/billing-checkout']] as const) {
+    const refused = await call(method, path, { cookie: owner, body: method === 'POST' ? { name: 'x', period: 'monthly' } : undefined });
+    assert.equal(refused.status, 403, `${method} ${path}`);
+    assert.match(refused.data.error, /suspended/);
+  }
+  assert.equal((await call('GET', '/api/billing', { cookie: owner })).status, 200);
+  await assert.rejects(helpers.connect(server.base, theirs, owner), 'no live editing anywhere');
+
+  // Its project: closed to its members and to games, and still listed so nobody takes it for deleted.
+  const refused = await call('GET', `/api/projects/${id}`, { cookie: guest });
+  assert.deepEqual([refused.status, /owner/.test(refused.data.error)], [403, true]);
+  await assert.rejects(helpers.connect(server.base, id, guest));
+  assert.equal((await game('manifest')).status, 403);
+  assert.equal((await game('wait?after=0')).status, 403);
+  const listed = (await call('GET', '/api/projects', { cookie: guest })).data.projects as { id: string; closed: number }[];
+  assert.deepEqual([listed.find((p) => p.id === id)!.closed, listed.find((p) => p.id === theirs)!.closed], [1, 0]);
+  assert.equal((await call('GET', `/api/projects/${theirs}`, { cookie: guest })).status, 200, 'other people\'s projects are untouched');
+  assert.equal((await call('GET', '/api/accounts', { cookie: admin })).data.accounts.find((a: { login: string }) => a.login === 'rogue').suspended, true);
+
+  // Restored: everything is as it was, including what was being typed when it happened.
+  assert.equal((await call('PATCH', '/api/accounts/rogue', { cookie: admin, body: { suspended: false } })).status, 200);
+  assert.equal((await call('GET', '/api/me', { cookie: owner })).data.suspended, undefined);
+  assert.equal((await game('manifest')).status, 200);
+  const kept = await call('GET', `/api/projects/${id}/file?path=notes.txt`, { cookie: guest });
+  assert.deepEqual([kept.status, kept.data.content], [200, 'typed just before']);
+
+  // Suspended again, the account can still delete itself, which removes its projects for good.
+  await call('PATCH', '/api/accounts/rogue', { cookie: admin, body: { suspended: true } });
+  assert.equal((await call('DELETE', '/api/me', { cookie: owner })).status, 200);
+  assert.equal((await call('GET', `/api/projects/${id}`, { cookie: guest })).status, 404);
 });
