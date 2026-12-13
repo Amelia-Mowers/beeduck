@@ -34,6 +34,8 @@ export type Options = {
   publicUrl?: string;
   /** Hold accounts to the limits of their plan (free unless marked paid). Off, as for a self-hosted server, everyone has the larger limits. */
   plans?: boolean;
+  /** How long a reader waiting for the next version is held before being told nothing changed. */
+  waitMs?: number;
 };
 
 type User = { id: number; login: string };
@@ -49,6 +51,8 @@ const MAX_BODY_BYTES = 64 * 1024;
 /** Projects one account may own. */
 export const MAX_PROJECTS = 100;
 export const MAX_MEMBERS = 200;
+/** Readers that may wait on one project at once for its next version. */
+export const MAX_WAITING = 32;
 export const MAX_TOKENS = 50;
 export const MAX_SNAPSHOTS = 1000;
 
@@ -86,6 +90,11 @@ export function createCore(db: Db, options: Options) {
   const ownerLimits = (projectId: string): Limits & { plan: PlanName } =>
     limitsFor((db.prepare('SELECT owner_id FROM projects WHERE id = ?').get(projectId) as { owner_id: number } | undefined)?.owner_id ?? 0);
   const rooms = new Rooms(db, options.flushMs ?? 2000, ownerLimits);
+
+  // Readers waiting to hear of a project's next version (GET /raw/:project/wait), so a game need not keep asking.
+  const waiting = new Map<string, Set<() => void>>();
+  const wake = (projectId: string): void => { for (const answer of [...(waiting.get(projectId) ?? [])]) answer(); };
+  rooms.recorded = (projectId) => wake(projectId);
   const rateLimit = options.rawRateLimit ?? 600;
   const rawHits = new Map<number, { windowStart: number; count: number }>();
   const everything = rateLimiter(options.rateLimit ?? 1200);
@@ -586,6 +595,26 @@ export function createCore(db: Db, options: Options) {
     }
     if (request.method !== 'GET') throw new HttpError(405, 'Read only');
     const project = tokenProject(request, decodeURIComponent(projectId ?? ''));
+    // Answers as soon as the project is past version `after`, or after a while with the version it is still at.
+    // A reader that hears nothing new simply asks again, so a lost answer costs one wait and no more.
+    if (kind === 'wait' && rest.length === 0) {
+      const given = url.searchParams.get('after') ?? '';
+      const after = Number(given);
+      if (!/^\d{1,12}$/.test(given)) throw new HttpError(400, '"after" is the version you have');
+      if (currentVersion(project) <= after) {
+        const waiters = waiting.get(project.id) ?? new Set<() => void>();
+        if (waiters.size >= MAX_WAITING) throw new HttpError(429, 'Too many readers are waiting on this project. Ask for the manifest now and then instead.');
+        waiting.set(project.id, waiters);
+        await new Promise<void>((resolve) => {
+          const done = (): void => { clearTimeout(timer); waiters.delete(done); if (waiters.size === 0) waiting.delete(project.id); resolve(); };
+          const timer = setTimeout(done, options.waitMs ?? 25_000);
+          waiters.add(done);
+          request.signal?.addEventListener('abort', done);
+        });
+      }
+      const now = db.prepare('SELECT version FROM projects WHERE id = ?').get(project.id) as { version: number } | undefined;
+      return json(200, { version: now?.version ?? after });
+    }
     let version = requestedVersion(project, url.searchParams);
 
     if (kind === 'manifest' && rest.length === 0) {
@@ -602,7 +631,7 @@ export function createCore(db: Db, options: Options) {
         const fileVersion = (good === 'file' ? goodFileVersion(db, project.id, path, version) : contentVersion(db, project.id, path, version)) ?? version;
         const content = good === 'file' ? fileAt(db, project.id, path, fileVersion) ?? newest : newest;
         const type = typeFor(path, settings);
-        files.push({ path, size: Buffer.byteLength(content), sha256: sha256(content), version: fileVersion, type: type.id, format: type.format, live: type.live });
+        files.push({ path, size: Buffer.byteLength(content), sha256: sha256(content), version: fileVersion, type: type.id, format: type.format, live: type.live, ...(type.schema ? { schema: type.schema } : {}) });
       }
       return json(200, { project: project.id, version, files });
     }
@@ -666,5 +695,5 @@ export function createCore(db: Db, options: Options) {
     return { receive, leave: () => rooms.leave(who.projectId, socket) };
   }
 
-  return { fetch: handle, handles, authorizeSync, join, close: (): void => rooms.closeAll() };
+  return { fetch: handle, handles, authorizeSync, join, close: (): void => { for (const projectId of [...waiting.keys()]) wake(projectId); rooms.closeAll(); } };
 }

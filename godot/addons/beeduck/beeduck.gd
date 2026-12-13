@@ -31,10 +31,11 @@ const TOKEN_PATH := "res://.beeduck-token"
 ## Where projects live unless beeduck.json or BEEDUCK_SERVER names another server.
 const DEFAULT_SERVER := "https://beeduck.app"
 const Credentials := preload("res://addons/beeduck/credentials.gd")
+const Schema := preload("res://addons/beeduck/schema.gd")
 ## How long the game may wait at startup for the project before carrying on without it.
 const FIRST_LOAD_MSEC := 4000
 const LOCK_PATH := "res://beeduck.lock"
-const PLUGIN_VERSION := "0.0.1"
+const PLUGIN_VERSION := "0.2.0"  # the same as plugin.cfg; a test holds them together
 ## What a file is comes from the project's file types: the server says, for
 ## each file, how its contents are stored ("json", "csv" or "") and whether it
 ## may update live. These lists are only the fallback for a file nothing has
@@ -42,7 +43,7 @@ const PLUGIN_VERSION := "0.0.1"
 const DEFAULT_LIVE: Array = ["json", "csv", "txt", "md", "yaml", "yml", "toml"]
 const DEFAULT_FORMATS: Dictionary = { "json": "json", "csv": "csv" }
 ## Engine files are never taken live, whatever the server says about them.
-const NEVER_LIVE: Array = ["gd", "cs", "gdshader", "gdshaderinc", "tscn", "scn", "tres", "res", "gdextension"]
+const NEVER_LIVE: Array = ["cs", "gdshader", "gdshaderinc", "tscn", "scn", "tres", "res", "gdextension"]
 
 ## "local", "cloud" or "snapshot".
 var source: String = "local"
@@ -80,6 +81,11 @@ var _checks: Dictionary = {}     # path -> Array of Callable: the game's own rul
 var _http: HTTPRequest
 var _timer: Timer
 var _busy: bool = false
+var _waiter: HTTPRequest          # holds one request open until the server has a newer version
+var _waiting: bool = false
+var _poll_seconds: float = 3.0    # how often to ask when the server cannot tell us
+## How often to ask anyway while the server is telling us of changes: a net under a lost answer.
+const SAFETY_POLL_SECONDS := 30.0
 var _token_refusal: String = ""   # why the saved token was not used, when the server is not the one it was approved for
 var _setup_problem: String = ""   # why the game is on the local copy when it was not asked to be
 var _said: Dictionary = {}        # problems already reported, so one mistake is one error and not one a frame
@@ -87,6 +93,12 @@ var _first: HTTPClient = null     # set only while the first load is running
 var _first_deadline: int = 0
 var _first_tried: bool = false
 var _report_owed: Array = []      # files of the first load, reported once the game is running
+var _scripts_trusted: bool = false  # this computer allowed this project's scripts to run in the game
+var _scripts: Dictionary = {}     # path -> GDScript handed to the game, swapped in place when the file changes
+var _script_log: Logger = null    # hears the compiler while a project script is compiled
+var _script_problems: Dictionary = {}  # path -> diagnostics of the newest text, when it did not compile
+var _git: Dictionary = {}         # { commit, dirty } of the game's own repository, for reports
+var _git_thread: Thread = null    # set while git is being asked
 
 
 ## Settings and the disk cache are read here, not in _ready(): scenes are
@@ -111,11 +123,17 @@ func _ready() -> void:
 	_http.max_redirects = 0
 	add_child(_http)
 	_timer = Timer.new()
-	_timer.wait_time = maxf(0.2, float(_setting("BEEDUCK_POLL_SECONDS", "beeduck/poll_seconds", 3.0)))
+	_poll_seconds = maxf(0.2, float(_setting("BEEDUCK_POLL_SECONDS", "beeduck/poll_seconds", 3.0)))
+	_timer.wait_time = _poll_seconds
+	_waiter = HTTPRequest.new()
+	_waiter.timeout = 40.0  # longer than the server holds a waiting reader
+	_waiter.max_redirects = 0
+	add_child(_waiter)
 	_timer.timeout.connect(_poll)
 	add_child(_timer)
 	_timer.start()
 	status_changed.emit()
+	_ask_git()
 	if not _report_owed.is_empty():
 		_report(version, _report_owed)
 		_report_owed = []
@@ -140,6 +158,88 @@ func get_text(path: String) -> String:
 		return FileAccess.get_file_as_string(_local_path(path))
 	complain(explain(path))
 	return ""
+
+
+## True if this computer lets this project's scripts run in the game: see
+## [method load_script].
+func scripts_are_live() -> bool:
+	return _scripts_trusted
+
+
+## A GDScript file of the project, ready to use:
+## [code]BeeDuck.load_script("scripts/abilities.gd").new()[/code].
+##
+## Where the project marks the script's type live and this computer has
+## allowed this project's scripts (the BeeDuck panel in the editor, debug
+## builds only), the script is the cloud's text, and when someone edits it
+## the same script object takes the new code while the game runs: objects
+## made from it keep their values and get the new functions. Text that does
+## not compile is never swapped in; the last version that compiled stays.
+## Everywhere else this is the committed copy, loaded as Godot loads any script.
+##
+## A live script can use anything in the game, but reaches another live
+## script only through this method, not through preload() or its class_name.
+func load_script(path: String) -> GDScript:
+	if not _uses_remote(path) or path.get_extension() != "gd":
+		if FileAccess.file_exists(_local_path(path)):
+			return load(_local_path(path)) as GDScript
+		complain(explain(path))
+		return null
+	if _scripts.has(path):
+		return _scripts[path]
+	if not _files.has(path):
+		complain(explain(path))
+		return null
+	var compiled: Dictionary = _compile(_files[path])
+	_script_problems[path] = compiled["diagnostics"]
+	if compiled["script"] == null:
+		_set_error(path, _first_problem(compiled["diagnostics"]))
+		# Nothing from the cloud has compiled yet: the committed copy is the last version known to work.
+		return load(_local_path(path)) as GDScript if FileAccess.file_exists(_local_path(path)) else null
+	_scripts[path] = compiled["script"]
+	return compiled["script"]
+
+
+## Compile script text without touching any script in use. Returns
+## { script, diagnostics }: the script is null when the text does not compile.
+func _compile(text: String) -> Dictionary:
+	if _script_log == null:
+		_script_log = preload("res://addons/beeduck/script_log.gd").new()
+	OS.add_logger(_script_log)
+	_script_log.take()
+	var script := GDScript.new()
+	script.source_code = text
+	var failed: bool = script.reload() != OK or not script.can_instantiate()
+	OS.remove_logger(_script_log)
+	var diagnostics: Array = []
+	for problem: Dictionary in _script_log.take():
+		diagnostics.append(_diagnostic(problem["line"], 0, 0, problem["message"]))
+	if failed and diagnostics.is_empty():
+		diagnostics.append(_diagnostic(0, 0, 0, "The script does not compile"))
+	return { "script": null if failed else script, "diagnostics": diagnostics if failed else [] }
+
+
+static func _first_problem(diagnostics: Array) -> String:
+	if diagnostics.is_empty():
+		return ""
+	return "line %d: %s" % [int(diagnostics[0]["range"]["start"]["line"]) + 1, diagnostics[0]["message"]]
+
+
+## A project script changed: check that the new text compiles, and only then
+## give it to the script object the game holds.
+func _refresh_script(path: String) -> void:
+	if not _files.has(path) or not _uses_remote(path):
+		_script_problems.erase(path)
+		_set_error(path, "")
+		return
+	var compiled: Dictionary = _compile(_files[path])
+	_script_problems[path] = compiled["diagnostics"]
+	_set_error(path, _first_problem(compiled["diagnostics"]))
+	if compiled["script"] == null or not _scripts.has(path):
+		return
+	var held: GDScript = _scripts[path]
+	held.source_code = _files[path]
+	held.reload(true)  # keep the values of objects already made from it
 
 
 ## A data file (JSON or CSV) as an object whose contents read as properties:
@@ -284,6 +384,15 @@ func _setting(env: String, project_setting: String, fallback: Variant) -> Varian
 	return ProjectSettings.get_setting(project_setting, fallback)
 
 
+## A setting that is on unless it was turned off. From the environment it is
+## text, and "false", "0", "no" and "off" all mean off.
+func _on(env: String, project_setting: String) -> bool:
+	var value: Variant = _setting(env, project_setting, true)
+	if value is String:
+		return not ["false", "0", "no", "off"].has(value.strip_edges().to_lower())
+	return bool(value)
+
+
 func _load_config() -> void:
 	var config: Variant = null
 	if FileAccess.file_exists(CONFIG_PATH):
@@ -311,11 +420,13 @@ func _load_config() -> void:
 	_server = _server.trim_suffix("/")
 	# A token from the environment is for the server named beside it, or else the public one.
 	_token = OS.get_environment("BEEDUCK_TOKEN").strip_edges()
+	var trusted_project: String = OS.get_environment("BEEDUCK_SCRIPTS").strip_edges()
 	var approved: String = OS.get_environment("BEEDUCK_SERVER") if OS.get_environment("BEEDUCK_SERVER") != "" else DEFAULT_SERVER
 	if _token == "" and FileAccess.file_exists(TOKEN_PATH):
 		var saved: Dictionary = Credentials.parse(FileAccess.get_file_as_string(TOKEN_PATH))
 		_token = saved["token"]
 		approved = saved["server"]
+		trusted_project = saved["scripts"]
 	# The token goes only to the server it was approved for on this computer.
 	_token_refusal = ""
 	if _token != "":
@@ -327,6 +438,8 @@ func _load_config() -> void:
 		var parts: PackedStringArray = _token.split("_")
 		if parts.size() == 3 and parts[0] == "bd":
 			_project = parts[1]
+	# Scripts run only in a debug build, for the one project this computer allowed, on the server its token is for.
+	_scripts_trusted = OS.is_debug_build() and _token != "" and _project != "" and trusted_project == _project
 
 
 func _choose_source() -> void:
@@ -393,13 +506,21 @@ func _clean_meta(path: String, entry: Dictionary) -> Dictionary:
 	var live: Variant = entry.get("live")
 	if not live is bool:
 		live = DEFAULT_LIVE.has(extension)
-	return { "format": format, "live": live }
+	# The schema is another file of the project, named by its path; only data is checked against one.
+	var schema: Variant = entry.get("schema")
+	if not schema is String or format == "" or not _safe_path(schema):
+		schema = ""
+	return { "format": format, "live": live, "schema": schema }
 
 
 func _live_in(meta: Dictionary, path: String) -> bool:
 	var extension: String = path.get_extension()
 	if NEVER_LIVE.has(extension):
 		return false
+	# A script is code: it comes from the cloud only when the project marks its type live AND this
+	# computer has allowed this project's scripts. Nothing in the repository can turn that on.
+	if extension == "gd":
+		return _scripts_trusted and meta.has(path) and meta[path]["live"]
 	if _live_override is Array:
 		return _live_override.has(extension)
 	if meta.has(path):
@@ -505,6 +626,41 @@ func _poll() -> void:
 		last_error = problem
 		stale = problem != "" and _remote_ready
 		status_changed.emit()
+	if problem == "":
+		_wait_for_change()
+
+
+## Leave one request open that the server answers the moment the project has
+## a newer version, so an edit reaches the game at once and the game need not
+## keep asking. Only for a game on the newest version: a snapshot never
+## changes, and "last good" moves with reports as well as edits. If the server
+## cannot do this (an older one, or too many waiting), the regular asking
+## carries on as before.
+func _wait_for_change() -> void:
+	if _waiting or source != "cloud" or good != "" or not _on("BEEDUCK_PUSH", "beeduck/push"):
+		return
+	_waiting = true
+	var asked_at: int = version
+	var url: String = "%s/raw/%s/wait?after=%d" % [_server, _project.uri_encode(), asked_at]
+	var heard: bool = false
+	if _waiter.request(url, ["Authorization: Bearer " + _token]) == OK:
+		var result: Array = await _waiter.request_completed
+		if result[0] == HTTPRequest.RESULT_SUCCESS and result[1] == 200:
+			var answer: Variant = JSON.parse_string((result[3] as PackedByteArray).get_string_from_utf8())
+			if answer is Dictionary and (answer.get("version") is float or answer.get("version") is int):
+				heard = true
+				if int(answer["version"]) > version:
+					await _poll()
+					if version == asked_at:
+						await get_tree().create_timer(0.3).timeout  # another sync was under way: do not ask in a tight loop
+	_waiting = false
+	# While the server tells us of changes, asking is only a safety net.
+	var wanted: float = maxf(_poll_seconds, SAFETY_POLL_SECONDS) if heard else _poll_seconds
+	if not is_equal_approx(_timer.wait_time, wanted):
+		_timer.wait_time = wanted
+		_timer.start()
+	if heard:
+		_wait_for_change()
 
 
 ## Fetch the project once, waiting for it, before any scene runs. Without
@@ -646,6 +802,7 @@ func _sync() -> String:
 	for path: String in hashes:
 		if not fetched.has(path) and _meta.has(path) and _meta[path]["format"] != meta[path]["format"]:
 			retyped.append(path)
+	var old_meta: Dictionary = _meta
 	_files = new_files
 	_hashes = hashes
 	_meta = meta
@@ -657,17 +814,56 @@ func _sync() -> String:
 
 	if not fetched.is_empty() or not removed.is_empty() or first:
 		_said.clear()  # the content changed: a problem worth reporting again may be a different one now
-	for path: String in fetched.keys() + removed + retyped:
-		if _data.has(path):
+	# A schema that changed is a reason to look again at every file checked against it.
+	var rechecked: Array = []
+	for path: String in meta:
+		var schema_path: String = meta[path]["schema"]
+		var moved: bool = old_meta.has(path) and old_meta[path]["schema"] != schema_path
+		if schema_path != "" and not fetched.has(path) and not retyped.has(path) and (fetched.has(schema_path) or removed.has(schema_path) or moved):
+			rechecked.append(path)
+	for path: String in fetched.keys() + removed + retyped + rechecked:
+		if path.get_extension() == "gd":
+			_refresh_script(path)
+		elif _data.has(path):
 			_refresh_data(path)
 		file_changed.emit(path)
 	if changed_version or first:
 		status_changed.emit()
-	_report(remote_version, fetched.keys() + retyped)
+	_report(remote_version, fetched.keys() + retyped + rechecked)
 	return ""
 
 
 # ---- reporting: tell the server how this version went ----------------------
+
+## Which commit of the game this is, and whether it has uncommitted changes,
+## so a report says what game code the content was checked by. Asked of git
+## once, off the main thread, and only when run from the Godot editor: an
+## exported game has no repository. Nothing but the short commit id and a
+## yes or no leaves this computer, and only as part of a report.
+func _ask_git() -> void:
+	if source != "cloud" or not OS.has_feature("editor") or not _on("BEEDUCK_REPORT", "beeduck/report"):
+		return
+	var folder: String = ProjectSettings.globalize_path("res://")
+	_git_thread = Thread.new()
+	_git_thread.start(func() -> void:
+		var commit: Array = []
+		if OS.execute("git", ["-C", folder, "rev-parse", "--short=12", "HEAD"], commit) != 0 or commit.is_empty():
+			return  # no git, or not a repository
+		var id: String = str(commit[0]).strip_edges()
+		if not id.is_valid_hex_number() or id.length() > 40:
+			return
+		var found: Dictionary = { "commit": id }
+		var changes: Array = []
+		if OS.execute("git", ["-C", folder, "status", "--porcelain", "--untracked-files=no"], changes) == 0 and not changes.is_empty():
+			found["dirty"] = str(changes[0]).strip_edges() != ""
+		_git = found)
+
+
+func _exit_tree() -> void:
+	if _git_thread != null:
+		_git_thread.wait_to_finish()
+		_git_thread = null
+
 
 ## The game's own rules for a file, applied to freshly parsed contents.
 ## Returns the problems as { message, find?, line? }.
@@ -682,6 +878,32 @@ func _broken_rules(path: String, parsed: Variant) -> Array:
 				if problem is Dictionary and problem.get("message") is String and problem["message"] != "":
 					problems.append(problem)
 	return problems
+
+
+## The schema a data file is checked against, as { path, schema }, or {} when
+## its type names none or the schema cannot be read. A schema that is missing
+## or broken checks nothing: the editor says so on the file, and one bad
+## schema must not take every file of its type away from the game.
+func _schema_of(path: String) -> Dictionary:
+	var meta: Dictionary = _meta if _uses_remote(path) else _local_meta
+	var schema_path: String = meta.get(path, {}).get("schema", "")
+	if schema_path == "" or schema_path == path or not has_file(schema_path):
+		return {}
+	var schema: Variant = JSON.parse_string(get_text(schema_path))
+	if not schema is Dictionary and not schema is bool:
+		return {}
+	return { "path": schema_path, "schema": schema }
+
+
+## What the project's schema says is wrong with a data file's text, as
+## sentences; empty when it fits or has no schema.
+func _schema_problems(path: String, text: String, format: String) -> PackedStringArray:
+	var found: Dictionary = _schema_of(path)
+	if found.is_empty() or text.strip_edges() == "":
+		return PackedStringArray()
+	if format == "csv":
+		return Schema.problems(_csv_rows(text), found["schema"], true)
+	return Schema.problems(JSON.parse_string(text), found["schema"])
 
 
 ## Check a data file the way the game reads it: does it parse, and does it
@@ -700,6 +922,8 @@ func _diagnose(path: String) -> Array:
 	else:
 		parsed = _parse_csv(text)  # CSV is read leniently; only the game's rules can reject it
 	var diagnostics: Array = []
+	for message: String in _schema_problems(path, text, format):
+		diagnostics.append(_diagnostic(0, 0, 0, message))
 	for problem: Dictionary in _broken_rules(path, parsed):
 		var line: int = int(problem.get("line", 0))
 		var character: int = 0
@@ -727,25 +951,37 @@ static func _diagnostic(line: int, character: int, length: int, message: String)
 ## describe; the server never changes content because of one. Sent when this
 ## game takes the newest version, so not for snapshots or last-good readers.
 func _report(remote_version: int, paths: Array) -> void:
-	if source != "cloud" or good != "" or not bool(_setting("BEEDUCK_REPORT", "beeduck/report", true)):
+	if source != "cloud" or good != "" or not _on("BEEDUCK_REPORT", "beeduck/report"):
 		return
 	if _first != null:
 		_report_owed = paths  # the first load runs before the game can send anything; _ready() sends this
 		return
 	var files: Array = []
 	for path: String in paths:
-		if not _files.has(path) or _meta[path]["format"] == "":
+		if not _files.has(path):
 			continue
-		var diagnostics: Array = _diagnose(path)
+		var diagnostics: Array
+		if path.get_extension() == "gd":
+			# Compiled when it arrived; the first load has not compiled anything yet.
+			if not _script_problems.has(path):
+				_script_problems[path] = _compile(_files[path])["diagnostics"]
+			diagnostics = _script_problems[path]
+		elif _meta[path]["format"] == "":
+			continue
+		else:
+			diagnostics = _diagnose(path)
 		files.append({ "path": path, "ok": diagnostics.is_empty(), "diagnostics": diagnostics })
 	if files.is_empty():
 		return
+	while _git_thread != null and _git_thread.is_alive():
+		await get_tree().process_frame
+	if _git_thread != null:
+		_git_thread.wait_to_finish()
+		_git_thread = null
 	var engine: Dictionary = Engine.get_version_info()
-	var body: String = JSON.stringify({
-		"version": remote_version,
-		"labels": { "engine": "Godot %s" % engine.get("string", ""), "plugin": PLUGIN_VERSION, "source": source },
-		"files": files,
-	})
+	var labels: Dictionary = { "engine": "Godot %s" % engine.get("string", ""), "plugin": PLUGIN_VERSION, "source": source }
+	labels.merge(_git)
+	var body: String = JSON.stringify({ "version": remote_version, "labels": labels, "files": files })
 	var request := HTTPRequest.new()
 	request.max_redirects = 0
 	request.timeout = 10.0
@@ -765,7 +1001,7 @@ func _set_error(path: String, message: String) -> void:
 		errors.erase(path)
 	else:
 		errors[path] = message
-		push_warning("BeeDuck: %s: %s. %s" % [path, message, "Keeping the last good version." if _data.has(path) else "There is no earlier version that worked, so the file has no values yet."])
+		push_warning("BeeDuck: %s: %s. %s" % [path, message, "Keeping the last good version." if _data.has(path) or _scripts.has(path) else "There is no earlier version that worked, so the file has no values yet."])
 	_said.clear()
 	status_changed.emit()
 
@@ -792,7 +1028,11 @@ func _refresh_data(path: String) -> void:
 		if not parsed is Dictionary and not parsed is Array:
 			_set_error(path, "the top level must be an object or an array")
 			return
-	var problems: Array = _broken_rules(path, parsed)
+	# The project's schema first, then the game's own rules: either keeps the last good version in use.
+	var problems: Array = []
+	for message: String in _schema_problems(path, get_text(path), format):
+		problems.append({ "message": message })
+	problems.append_array(_broken_rules(path, parsed))
 	if not problems.is_empty() and _data.has(path):
 		_set_error(path, problems[0]["message"])
 		return  # keep the last good version
@@ -821,7 +1061,8 @@ static func _merge(old: Variant, new: Variant) -> Variant:
 
 ## Rows keyed by the first column. Cells that look like numbers or booleans
 ## become numbers or booleans.
-static func _parse_csv(text: String) -> Dictionary:
+## The cells of a CSV file, row by row, as text.
+static func _csv_cells(text: String) -> Array:
 	var rows: Array = []
 	var row: Array = []
 	var cell: String = ""
@@ -855,6 +1096,13 @@ static func _parse_csv(text: String) -> Dictionary:
 		row.append(cell)
 		rows.append(row)
 
+	return rows
+
+
+## A CSV file as the game reads it: each row a Dictionary named by the header
+## row, under the value of its first cell.
+static func _parse_csv(text: String) -> Dictionary:
+	var rows: Array = _csv_cells(text)
 	var table: Dictionary = {}
 	if rows.is_empty():
 		return table
@@ -868,6 +1116,24 @@ static func _parse_csv(text: String) -> Dictionary:
 			record[str(header[column]).strip_edges()] = _csv_value(cells[column] if column < cells.size() else "")
 		table[str(cells[0])] = record
 	return table
+
+
+## A CSV file as a schema sees it: every row in order, each a Dictionary named
+## by the header row and holding only the cells the row has. Two rows with the
+## same first cell are both here, which they are not in what the game reads.
+static func _csv_rows(text: String) -> Array:
+	var rows: Array = _csv_cells(text)
+	var records: Array = []
+	if rows.is_empty():
+		return records
+	var header: Array = rows[0]
+	for r: int in range(1, rows.size()):
+		var cells: Array = rows[r]
+		var record: Dictionary = {}
+		for column: int in mini(header.size(), cells.size()):
+			record[str(header[column])] = _csv_value(cells[column])
+		records.append(record)
+	return records
 
 
 static func _csv_value(cell: String) -> Variant:

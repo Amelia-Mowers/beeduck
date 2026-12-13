@@ -44,6 +44,8 @@ export class Room {
   /** What the project's owner may hold in it, asked each time so a change of plan applies at once. */
   private readonly limits: () => { files: number; bytes: number };
   private savedBytes = 0;
+  /** Told each time a new version is recorded, so readers waiting for one can be answered. */
+  recorded: (version: number) => void = () => {};
 
   constructor(db: Db, projectId: string, flushMs: number, limits: () => { files: number; bytes: number } = () => ({ files: Infinity, bytes: Infinity })) {
     this.limits = limits;
@@ -174,6 +176,7 @@ export class Room {
     this.saved = current;
     this.savedBytes = bytes;
     this.savedSettings = settings;
+    this.recorded(version);
     this.authors.clear();
     return version;
   }
@@ -301,6 +304,8 @@ export class Rooms {
   private readonly db: Db;
   private readonly flushMs: number;
   private readonly limitsOf: (projectId: string) => { files: number; bytes: number };
+  /** Told each time any project records a new version. */
+  recorded: (projectId: string, version: number) => void = () => {};
 
   constructor(db: Db, flushMs: number, limitsOf: (projectId: string) => { files: number; bytes: number } = () => ({ files: Infinity, bytes: Infinity })) {
     this.db = db;
@@ -311,6 +316,7 @@ export class Rooms {
   open(projectId: string): Room {
     let room = this.rooms.get(projectId);
     if (!room) this.rooms.set(projectId, room = new Room(this.db, projectId, this.flushMs, () => this.limitsOf(projectId)));
+    room.recorded = (version) => this.recorded(projectId, version);
     return room;
   }
 

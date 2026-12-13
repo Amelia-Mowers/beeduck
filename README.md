@@ -205,8 +205,12 @@ syncs, has history, and is pulled with the content.
   `$ref` to `#` or `#/$defs/name` in the same file. Anything else (`format`,
   `if`, references to other files) is ignored, and the schema file says so
   with a warning on that keyword.
-- The check runs in the browser. It does not decide what a game receives:
-  the game's own report does that (below).
+- The Godot addon (from 0.2.0) runs the same check in the game. A file that
+  breaks its schema is held at its last good values, exactly like a file that
+  does not parse, and the problem is in the game's report. The editor's and
+  the game's checkers are held to the same cases (`test/schema-cases.json`).
+- A schema that is missing or is not valid JSON checks nothing, in the editor
+  and in the game.
 
 ## Compile reports
 
@@ -303,7 +307,7 @@ Content comes from one of three sources:
 
 | Source | What the game loads | How to pick it |
 | --- | --- | --- |
-| `cloud` | The project's current version, checked every 3 seconds | The default when a token is present |
+| `cloud` | The project's current version; the server tells the game when it changes (`GET /raw/<project>/wait?after=<version>`), with a check every 30 seconds as a safety net | The default when a token is present |
 | `good` | The current project, with each file at the last version of it that passed a check | `-- --beeduck-source=good` |
 | `good-project` | The last project version that passed as a whole | `-- --beeduck-source=good-project` |
 | `snapshot:<name>` | A named snapshot, fetched once | `-- --beeduck-source=snapshot:playtest-1` |
@@ -359,6 +363,31 @@ above zero).
 The art is Kenney's Tiny Dungeon pack (CC0); see `godot/demo/assets/CREDITS.txt`.
 The logo is in `assets/`.
 
+### Scripts from the project (addon 0.2.0)
+
+`BeeDuck.load_script("scripts/abilities.gd")` returns a GDScript file of the
+project. It is the cloud's text, swapped in while the game runs, only when all
+of these hold; otherwise it is the committed copy, loaded as Godot loads any
+script:
+
+- the project marks the GDScript type live (File types panel);
+- this computer has allowed this project's scripts: a checkbox in the BeeDuck
+  panel, saved in `.beeduck-token` (git-ignored) as `scripts <project id>`, or
+  `BEEDUCK_SCRIPTS=<project id>` in the environment. Nothing in the repository
+  can turn it on, and it is off by default, because anyone who can edit the
+  project can then run code on that computer;
+- the game is a debug build.
+
+On a computer that has not allowed them, scripts are never downloaded. When a
+live script changes, the new text is compiled on its own first. If it compiles,
+the script object the game holds takes it, and objects already made from it
+keep their values. If it does not, nothing is swapped, the last version that
+compiled stays in use, and the game's report carries the compiler's message
+and line. C#, shaders, scenes and resources are never taken live.
+
+Reports also say which commit of the game made them (`commit`, `dirty`), asked
+of git once when the game is run from the Godot editor.
+
 ## Layout
 
 - `server/` — HTTP API, sign-in, raw file serving and live sync (`core.ts`,
@@ -381,11 +410,9 @@ The logo is in `assets/`.
 
 ## Not built yet
 
-Sign-in for the command-line tool (it takes a token for now), reports from more than data files (the engine compiling
-scripts or dialogue), git commit labels on reports and filtering by label, a
-GitHub Action that reports from CI, the
-trust prompt for live engine scripts, custom grammars and a dialogue format (a separate project; until then
-nothing here is specific to dialogue),
-uploading a grammar from the editor (grammars are added at build time for
-now), running the parser off the main thread, other people's cursors in the
-CSV table (they show in the text view), and a self-hosting package.
+Sign-in for the command-line tool through the browser (it takes a token for
+now), billing, filtering reports by their labels, a check run on demand from
+CI, custom grammars and a dialogue format (a separate project; until then
+nothing here is specific to dialogue), uploading a grammar from the editor
+(grammars are added at build time for now), and running the parser off the
+main thread.

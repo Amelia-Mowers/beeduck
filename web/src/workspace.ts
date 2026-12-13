@@ -398,7 +398,9 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       const problems = report.diagnostics.length;
       gamePill.className = `pill ${report.ok ? 'ok' : 'bad'}`;
       gamePill.textContent = report.ok ? 'Game: passed' : `Game: ${problems === 1 ? '1 problem' : `${problems || 'has'} problems`}`;
-      gamePill.title = `${engine} checked version ${report.version} ${timeAgo(report.created_at)}.`
+      // Which commit of the game did the checking, when the game said: a failure from uncommitted game code may not be the content's.
+      const commit = typeof report.labels.commit === 'string' ? ` Game code: commit ${report.labels.commit.slice(0, 12)}${report.labels.dirty === true ? ', with uncommitted changes' : ''}.` : '';
+      gamePill.title = `${engine} checked version ${report.version} ${timeAgo(report.created_at)}.${commit}`
         + (report.ok ? '' : found.lastGood ? ` Games set to "last good" are using version ${found.lastGood}.` : ' No version of this file has passed yet.');
       const doc = (view?.state ?? EditorState.create({ doc: text })).doc;
       marks = report.diagnostics.map((diagnostic): Diagnostic => {

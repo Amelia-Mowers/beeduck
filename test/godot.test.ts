@@ -8,6 +8,7 @@ import type { AddressInfo } from 'node:net';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DEFAULT_TYPES } from '../shared/filetypes.ts';
 import { setTimeout as sleep } from 'node:timers/promises';
 import * as helpers from './helpers.ts';
 
@@ -226,6 +227,55 @@ test('cloud: a rule of the game\'s own holds back content and is reported with t
   await seen('the error cleared', enemies((e) => e.error === '' && e.health === 45), from);
 });
 
+test('cloud: the project\'s schema holds back content in the game, and loosening the schema lets it through', { skip: !hasGodot }, async () => {
+  const report = async (): Promise<any> => (await helpers.call(server.base, 'GET', `/api/projects/${projectId}/reports?path=data/enemies.json`, { cookie })).data.report;
+  const typesBefore = client.doc.getMap('settings').get('types');
+  const schema = (most: number): string => JSON.stringify({ type: 'object', properties: { slime: { type: 'object', required: ['health'], properties: { health: { type: 'integer', minimum: 1, maximum: most } } } } });
+  const from = events.length;
+  client.write('schemas/enemy.schema.json', schema(100));
+  client.setTypes(DEFAULT_TYPES.map((type) => (type.format === 'json' ? { ...type, schema: 'schemas/enemy.schema.json' } : type)));
+  await sleep(300);
+
+  client.write('data/enemies.json', '{"slime":{"health":500}}');
+  const held = await seen('the value the schema refuses', enemies((e) => e.error !== ''), from);
+  assert.deepEqual([held.health, held.error], [45, 'slime.health must be at most 100, but it is 500']);
+  await helpers.eventually(async () => assert.deepEqual((await report())?.diagnostics.map((d: { message: string }) => d.message), ['slime.health must be at most 100, but it is 500']), 10_000);
+
+  // The schema changes and the file does not: the game looks at the file again and takes it.
+  client.write('schemas/enemy.schema.json', schema(1000));
+  const taken = await seen('the value once the schema allows it', enemies((e) => e.error === '' && e.health === 500), from);
+  assert.equal(taken.held_reference, 500);
+  await helpers.eventually(async () => assert.equal((await report())?.ok, true), 10_000);
+
+  // A schema that is not JSON checks nothing, and does not take the file away from the game.
+  client.write('schemas/enemy.schema.json', '{ nope');
+  client.write('data/enemies.json', '{"slime":{"health":45}}');
+  await seen('the file with a broken schema', enemies((e) => e.error === '' && e.health === 45), from);
+  if (typeof typesBefore === 'string') client.doc.getMap('settings').set('types', typesBefore); else client.doc.getMap('settings').delete('types');
+  // Leave only once the game has taken the last of this, so nothing of it arrives during the next test.
+  await sleep(200);
+  const last: number = (await helpers.call(server.base, 'GET', `/api/projects/${projectId}`, { cookie })).data.project.version;
+  await seen('the game on the newest version', status((e) => e.version === last), from);
+  await sleep(200);
+});
+
+test('cloud: a report says which commit of the game made it, and the addon states one version everywhere', { skip: !hasGodot }, async () => {
+  const git = (...args: string[]): string => spawnSync('git', ['-C', project, ...args], { encoding: 'utf8' }).stdout.trim();
+  client.write('data/enemies.json', '{"slime":{"health":47}}');
+  const report = await helpers.eventually(async () => {
+    const found = (await helpers.call(server.base, 'GET', `/api/projects/${projectId}/reports?path=data/enemies.json`, { cookie })).data.report;
+    assert.equal(found?.ok, true);
+    assert.equal(typeof found.labels.commit, 'string');
+    return found;
+  }, 10_000);
+  assert.equal(report.labels.commit, git('rev-parse', '--short=12', 'HEAD'));
+  assert.equal(report.labels.dirty, git('status', '--porcelain', '--untracked-files=no') !== '');
+  const version = /version="([^"]+)"/.exec(readFileSync(join(project, 'addons/beeduck/plugin.cfg'), 'utf8'))![1];
+  assert.equal(report.labels.plugin, version);
+  client.write('data/enemies.json', '{"slime":{"health":45}}');
+  await seen('the value put back', enemies((e) => e.health === 45), events.length);
+});
+
 test('offline: the game keeps the last version and says it is stale', { skip: !hasGodot }, async () => {
   let from = events.length;
   await client.close();
@@ -276,6 +326,92 @@ test('local: the committed copy is used and the server is never contacted', { sk
 });
 
 /** Start a game that asks for one value, with the given settings, and return what BeeDuck says about it. */
+test('scripts: live only where this computer allowed them; a change swaps in while the game runs; broken text never does', { skip: !hasGodot }, async () => {
+  await quit();
+  client = await helpers.connect(server.base, projectId, cookie);
+  const typesBefore = client.doc.getMap('settings').get('types');
+  const script = (answer: string): string => `extends RefCounted\nvar kept = 0\nfunc answer():\n\treturn ${answer}\n`;
+  const report = async (): Promise<any> => (await helpers.call(server.base, 'GET', `/api/projects/${projectId}/reports?path=scripts/ability.gd`, { cookie })).data.report;
+  client.write('scripts/ability.gd', script('1'));
+  client.setTypes(DEFAULT_TYPES.map((type) => (type.id === 'gdscript' ? { ...type, live: true } : type)));
+  await sleep(200);
+  const said = (check: (e: any) => boolean) => (e: any) => e.kind === 'script' && check(e);
+
+  // The project says scripts are live, but this computer has not allowed them: the script never arrives.
+  launch({ PROBE_SCRIPT: 'scripts/ability.gd' });
+  const refused = await seen('the script on a computer that did not allow it', said(() => true));
+  assert.deepEqual([refused.live, refused.loaded], [false, false]);
+  await quit();
+  // Allowing another project's scripts allows nothing here.
+  launch({ PROBE_SCRIPT: 'scripts/ability.gd', BEEDUCK_SCRIPTS: 'someoneelse' });
+  assert.equal((await seen('the script under another project\'s permission', said(() => true))).live, false);
+  await quit();
+
+  launch({ PROBE_SCRIPT: 'scripts/ability.gd', BEEDUCK_SCRIPTS: projectId });
+  const first = await seen('the script once allowed', said((e) => e.loaded));
+  assert.deepEqual([first.live, first.answer, first.error], [true, 1, '']);
+  await helpers.eventually(async () => assert.equal((await report())?.ok, true), 10_000);
+
+  // An edit: the same script object takes the new code, and an object made earlier keeps its values.
+  let from = events.length;
+  client.write('scripts/ability.gd', script('2'));
+  const swapped = await seen('the new code', said((e) => e.answer === 2), from);
+  assert.deepEqual([swapped.older_object, swapped.older_kept, swapped.error], [2, 7, '']);
+
+  // Text that does not compile is reported with its line and never swapped in.
+  from = events.length;
+  client.write('scripts/ability.gd', 'extends RefCounted\nvar kept = 0\nfunc answer():\n\treturn 3 +\n');
+  const held = await seen('the broken script held back', said((e) => e.error !== ''), from);
+  assert.deepEqual([held.answer, held.older_object], [2, 2]);
+  assert.match(held.error, /^line 4: Expected expression/);
+  const failed = await helpers.eventually(async () => { const found = await report(); assert.equal(found?.ok, false); return found; }, 10_000);
+  assert.equal(failed.diagnostics[0].range.start.line, 3);
+  assert.match(failed.diagnostics[0].message, /^Expected expression/);
+
+  from = events.length;
+  client.write('scripts/ability.gd', script('4'));
+  const mended = await seen('the mended script', said((e) => e.answer === 4), from);
+  assert.deepEqual([mended.older_object, mended.error], [4, '']);
+  await helpers.eventually(async () => assert.equal((await report())?.ok, true), 10_000);
+
+  await quit();
+  if (typeof typesBefore === 'string') client.doc.getMap('settings').set('types', typesBefore); else client.doc.getMap('settings').delete('types');
+  client.files.delete('scripts/ability.gd');
+  await sleep(200);
+});
+
+test('push: an edit reaches a game that asks only once a minute, because the server tells it', { skip: !hasGodot }, async () => {
+  await quit();
+  client = await helpers.connect(server.base, projectId, cookie);
+  client.write('data/enemies.json', '{"slime":{"health":61}}');
+  await sleep(150);
+  launch({ BEEDUCK_POLL_SECONDS: '60' });
+  await seen('the starting value', enemies((e) => e.health === 61));
+  await sleep(600);  // the game is now waiting on the server
+  let from = events.length;
+  let started = Date.now();
+  client.write('data/enemies.json', '{"slime":{"health":62}}');
+  await seen('the edit, pushed', enemies((e) => e.health === 62), from);
+  assert.ok(Date.now() - started < 3000, `arrived in ${Date.now() - started} ms without waiting for the next ask`);
+  // And again: after being told once, the game goes back to waiting.
+  from = events.length;
+  started = Date.now();
+  client.write('data/enemies.json', '{"slime":{"health":63}}');
+  await seen('the second edit, pushed', enemies((e) => e.health === 63), from);
+  assert.ok(Date.now() - started < 3000);
+  await quit();
+
+  // With push turned off the same game hears nothing until it asks.
+  launch({ BEEDUCK_POLL_SECONDS: '60', BEEDUCK_PUSH: 'false' });
+  await seen('the starting value again', enemies((e) => e.health === 63));
+  await sleep(600);
+  from = events.length;
+  client.write('data/enemies.json', '{"slime":{"health":45}}');
+  await sleep(2000);
+  assert.equal(events.slice(from).some(enemies((e) => e.health === 45)), false);
+  await quit();
+});
+
 async function explained(settings: Record<string, string>, path: string, key = ''): Promise<{ source: string; found: boolean; text: string }> {
   const env: Record<string, string | undefined> = { ...process.env, BEEDUCK_CACHE_DIR: mkdtempSync(join(tmpdir(), 'beeduck-explain-')), EXPLAIN_PATH: path, EXPLAIN_KEY: key };
   for (const name of ['BEEDUCK_TOKEN', 'BEEDUCK_SERVER', 'BEEDUCK_PROJECT', 'BEEDUCK_SOURCE']) delete env[name];
@@ -361,6 +497,14 @@ test('editor panel: checks the form, tests the connection, and saves the token o
     assert.deepEqual([steps['reloaded'].server, steps['reloaded'].project, steps['reloaded'].field], [server.base, projectId, '']);
     assert.match(steps['reloaded'].message, /^Connected\./);
     assert.match(steps['forgotten'].message, /Paste a read token/);
+    // Scripts are off until ticked and saved; the choice names the project and lives in the token file only.
+    assert.deepEqual([steps['scripts off'].checked, steps['scripts off'].note, steps['scripts ticked'].note], [false, false, true]);
+    assert.equal(steps['scripts saved'].message, '');
+    assert.equal(steps['scripts saved'].text, `${token}\nserver ${server.base}\nscripts ${projectId}\n`);
+    assert.deepEqual([steps['scripts reloaded'].checked, steps['scripts reloaded'].note], [true, false]);
+    assert.equal(steps['scripts cleared'].text, `${token}\nserver ${server.base}\n`);
+    assert.match(steps['scripts without a token'].message, /only with a token saved here/);
+    assert.ok(!readFileSync(join(root, 'beeduck.json'), 'utf8').includes('scripts'), 'nothing a commit carries can turn scripts on');
     // The token is saved with the server it was approved for, and is not sent to any other.
     assert.equal(steps['token file'].text, `${token}\nserver ${server.base}\n`);
     assert.match(steps['moved'].message, new RegExp(`name the server ${elsewhere}, but the read token on this computer was approved for ${server.base}, so it was not sent`));
@@ -397,14 +541,22 @@ test('a token is sent only to the server it was approved for, and only encrypted
     ['https://beeduck.app/path', 'https://beeduck.app', /not a server address/],
     ['', 'https://beeduck.app', /not a server address/],
   ];
-  const env = { ...process.env, CREDENTIAL_CASES: JSON.stringify(cases.map(([to, approved]) => [to, approved])), CREDENTIAL_FILE: '\n bd_a_b \nserver https://mine.example\n' };
+  const env = { ...process.env, CREDENTIAL_CASES: JSON.stringify(cases.map(([to, approved]) => [to, approved])), CREDENTIAL_FILE: '\n bd_a_b \nserver https://mine.example\nscripts a \n' };
   const run = spawnSync('godot', ['--headless', '--path', project, 'res://tests/credentials_probe.tscn'], { env, encoding: 'utf8', timeout: 60_000 });
   const line = run.stdout.split('\n').find((l) => l.startsWith('BD|'));
   assert.ok(line, `the probe said nothing:\n${run.stdout}`);
   const said = JSON.parse(line.slice(3));
   cases.forEach(([to, approved, expected], i) => assert.match(said.results[i], expected, `${approved} -> ${to}`));
-  assert.deepEqual(said.parsed, { token: 'bd_a_b', server: 'https://mine.example' });
+  assert.deepEqual(said.parsed, { token: 'bd_a_b', server: 'https://mine.example', scripts: 'a' });
   assert.equal(said.composed, 'bd_a_b\nserver https://example.com\n');
+
+  // The game's schema checker says the same sentences as the editor's, case for case.
+  const casesPath = join(import.meta.dirname, 'schema-cases.json');
+  const shaped = spawnSync('godot', ['--headless', '--path', project, 'res://tests/schema_probe.tscn'], { env: { ...process.env, SCHEMA_CASES: casesPath }, encoding: 'utf8', timeout: 60_000 });
+  const shapedLine = shaped.stdout.split('\n').find((l) => l.startsWith('BD|'));
+  assert.ok(shapedLine, `the schema probe said nothing:\n${shaped.stdout}\n${shaped.stderr}`);
+  const shapedCases = JSON.parse(readFileSync(casesPath, 'utf8')) as { name: string; expect: string[] }[];
+  (JSON.parse(shapedLine.slice(3)) as string[][]).forEach((found, i) => assert.deepEqual(found, shapedCases[i].expect, shapedCases[i].name));
 
   // In the game: a server that is not HTTPS gets no token, and the game says why.
   const refused = await explained({ BEEDUCK_SERVER: 'http://content.example', BEEDUCK_PROJECT: projectId, BEEDUCK_TOKEN: token }, 'data/nowhere.json', 'slime');
