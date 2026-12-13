@@ -57,6 +57,20 @@ The same server code (`server/core.ts`) runs in two places:
   `wrangler.jsonc`). The web app's files are served by Cloudflare itself.
   Secrets are set once with `npx wrangler secret bulk .env`.
 
+**Recovery.** On Node, back up the database file with
+`sqlite3 beeduck.db ".backup 'copy.db'"` (see `/docs/self-hosting`). On
+Cloudflare the platform keeps 30 days of the database, and three routes put it
+back as it was at any moment in them. They need the `BEEDUCK_ADMIN_KEY` secret
+(32 characters or more) as `Authorization: Bearer <key>`; without the secret
+set they do not exist.
+
+- `POST /api/admin/bookmark` answers `{ bookmark }` for the database as it is now.
+- `POST /api/admin/restore` with `{ "bookmark": … }` or `{ "time": … }`
+  (milliseconds or an ISO date) restores it and answers `{ undo }`, a bookmark
+  that takes the restore back.
+- `POST /api/admin/check` with `{ "text": … }` keeps a note in the database, to
+  see a restore work; `{ "text": null }` clears the notes.
+
 `npm test` runs every test against the Node server. `npm run test:worker`
 runs the server, command-line and Godot tests against the Cloudflare build on
 a local copy of Cloudflare's runtime. `npm run test:all` does both.

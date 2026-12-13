@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Run your own server · BeeDuck</title>
+  <meta name="description" content="Host BeeDuck yourself: one Node process and one SQLite file. Settings, sign-in, HTTPS, backups and updates.">
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/site.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/"><img src="/logo.svg" alt="" width="34" height="34"><span>Bee<b>Duck</b></span></a>
+    <nav>
+      <a href="/docs/godot">Get started</a>
+      <a href="https://github.com/Amelia-Mowers/beeduck">GitHub</a>
+      <a class="button" href="/app">Open the app</a>
+    </nav>
+  </header>
+
+  <main class="doc">
+    <p class="docnav"><a href="/docs/godot">Get started</a><a href="/docs/godot-reference">Addon reference</a><a href="/docs/releases">Releases and playtests</a><a href="/docs/self-hosting" aria-current="page">Run your own server</a></p>
+    <h1>Run your own server</h1>
+    <p class="intro">BeeDuck is open source, and the whole service is one Node process and one database file. This page takes you from an empty machine to a server your team signs in to.</p>
+
+    <h2>1. Start it</h2>
+    <p>You need <a href="https://nodejs.org">Node 24</a> or later and git.</p>
+<pre><code>git clone https://github.com/Amelia-Mowers/beeduck
+cd beeduck
+npm ci
+npm run build
+npm start</code></pre>
+    <p>The server now answers on <code>http://127.0.0.1:4477</code>. Nobody can sign in yet: that is step 2.</p>
+    <p>To look around first, run <code>npm run dev</code> instead. It turns on development sign-in, where anyone who can reach the port signs in with just a name. Never use it on a machine others can reach.</p>
+
+    <h2>2. Settings</h2>
+    <p>Settings are environment variables. <code>npm start</code> also reads them from a file named <code>.env</code> in the folder, one <code>NAME=value</code> per line.</p>
+    <table>
+      <thead><tr><th>Name</th><th>What it does</th><th>Default</th></tr></thead>
+      <tbody>
+      <tr><td><code>BEEDUCK_URL</code></td><td>The public address people type, such as <code>https://content.example.com</code>. Sign-in needs it.</td><td>none</td></tr>
+      <tr><td><code>BEEDUCK_SECURE_COOKIES</code></td><td>Set to <code>1</code> when the public address is HTTPS.</td><td>off</td></tr>
+      <tr><td><code>BEEDUCK_DB</code></td><td>The database file.</td><td><code>beeduck.db</code></td></tr>
+      <tr><td><code>PORT</code>, <code>HOST</code></td><td>Where the server listens.</td><td><code>4477</code>, <code>127.0.0.1</code></td></tr>
+      <tr><td><code>GITHUB_CLIENT_ID</code><br><code>GITHUB_CLIENT_SECRET</code></td><td>Sign-in with GitHub.</td><td>not offered</td></tr>
+      <tr><td><code>GOOGLE_CLIENT_ID</code><br><code>GOOGLE_CLIENT_SECRET</code></td><td>Sign-in with Google.</td><td>not offered</td></tr>
+      <tr><td><code>BEEDUCK_RATE_LIMIT</code></td><td>Requests one address may make in a minute. <code>0</code> turns the limit off.</td><td><code>1200</code></td></tr>
+      <tr><td><code>BEEDUCK_ALERT_WEBHOOK</code></td><td>A Discord or Slack webhook that is told when a request fails unexpectedly.</td><td>none</td></tr>
+      </tbody>
+    </table>
+
+    <h2>3. Sign-in</h2>
+    <p>People sign in with GitHub or Google; BeeDuck keeps no passwords. Set up one or both. A provider is offered once both of its values are set.</p>
+    <h3>GitHub</h3>
+    <ol>
+      <li>On GitHub, open <b>Settings → Developer settings → OAuth Apps → New OAuth App</b>.</li>
+      <li>Set <b>Authorization callback URL</b> to your public address followed by <code>/auth/github/callback</code>.</li>
+      <li>Copy the client ID and a new client secret into <code>GITHUB_CLIENT_ID</code> and <code>GITHUB_CLIENT_SECRET</code>.</li>
+    </ol>
+    <h3>Google</h3>
+    <ol>
+      <li>In the Google Cloud console, create an <b>OAuth client ID</b> of type <b>Web application</b>.</li>
+      <li>Add your public address followed by <code>/auth/google/callback</code> as an <b>Authorized redirect URI</b>.</li>
+      <li>Copy the client ID and secret into <code>GOOGLE_CLIENT_ID</code> and <code>GOOGLE_CLIENT_SECRET</code>.</li>
+    </ol>
+    <p>BeeDuck asks each provider only who the person is. It stores a login name and the provider’s ID for the account, and no email address.</p>
+
+    <h2>4. HTTPS</h2>
+    <p>The server speaks plain HTTP on its own. Put a web server in front that holds the certificate and passes everything on, WebSockets included, with the <code>Host</code> header unchanged. With <a href="https://caddyserver.com">Caddy</a> that is the whole configuration:</p>
+<pre><code>content.example.com {
+    reverse_proxy 127.0.0.1:4477
+}</code></pre>
+    <p>Then set <code>BEEDUCK_URL=https://content.example.com</code> and <code>BEEDUCK_SECURE_COOKIES=1</code>.</p>
+    <p>Behind a web server like this, every request reaches BeeDuck from the same address, so its request limit would count all visitors as one. Set <code>BEEDUCK_RATE_LIMIT=0</code> and limit requests in the web server instead.</p>
+
+    <h2>5. Keep it running</h2>
+    <p>On Linux, a systemd unit starts the server at boot and restarts it if it stops. Save this as <code>/etc/systemd/system/beeduck.service</code>, with the folder and user changed to yours:</p>
+<pre><code>[Unit]
+Description=BeeDuck
+After=network.target
+
+[Service]
+User=beeduck
+WorkingDirectory=/srv/beeduck
+ExecStart=/usr/bin/npm start
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target</code></pre>
+<pre><code>sudo systemctl enable --now beeduck</code></pre>
+    <p>An uptime monitor can watch <code>/api/health</code>. It answers <code>{"ok":true}</code> while the server and its database are working.</p>
+
+    <h2>6. Back up</h2>
+    <p>Everything is in the database file: accounts, projects, every version of every file. Copy it with SQLite’s own backup command, which is safe while the server runs:</p>
+<pre><code>sqlite3 beeduck.db ".backup 'beeduck-backup.db'"</code></pre>
+    <p>Do not copy the file with <code>cp</code> while the server runs: recent changes live in a second file beside it, and a plain copy can miss them. To restore, stop the server, put the backup in place of <code>beeduck.db</code>, delete <code>beeduck.db-wal</code> and <code>beeduck.db-shm</code> if they exist, and start it again.</p>
+
+    <h2>7. Point a game at it</h2>
+    <p>In Godot, open the <b>BeeDuck</b> tab, set <b>Server</b> to your public address, and choose <b>Save</b>. The rest of <a href="/docs/godot">Get started</a> applies unchanged. The command-line tool reads the address from <code>"server"</code> in the game’s <code>beeduck.json</code>, which the addon writes when you save.</p>
+
+    <h2>8. Update</h2>
+<pre><code>git pull
+npm ci
+npm run build
+sudo systemctl restart beeduck</code></pre>
+    <p>The database is brought up to date when the server starts. Back it up before updating.</p>
+  </main>
+
+  <footer><span>BeeDuck is open source.</span> <a href="https://github.com/Amelia-Mowers/beeduck">github.com/Amelia-Mowers/beeduck</a> <span class="legal"><a href="/privacy">Privacy</a><a href="/terms">Terms</a></span></footer>
+</body>
+</html>
