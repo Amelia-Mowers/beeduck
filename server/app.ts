@@ -1,6 +1,7 @@
 // The Node server: one process, one SQLite file. It carries requests to the
 // shared core (core.ts), serves the built web app from disk, and upgrades
 // /sync connections to WebSockets.
+import { CLIENT_HEADER } from './guard.ts';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -32,6 +33,8 @@ export async function startApp(options: Options): Promise<{ server: Server; port
     for (const [name, value] of Object.entries(req.headers)) {
       if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(', ') : value);
     }
+    // Whoever is at the other end of the connection, whatever the request claims.
+    headers.set(CLIENT_HEADER, req.socket.remoteAddress ?? 'unknown');
     const url = `${options.secureCookies ? 'https' : 'http'}://${req.headers.host ?? 'localhost'}${req.url ?? '/'}`;
     const hasBody = req.method !== 'GET' && req.method !== 'HEAD';
     return new Request(url, { method: req.method, headers, ...(hasBody ? { body: Readable.toWeb(req) as ReadableStream, duplex: 'half' } : {}) } as RequestInit);

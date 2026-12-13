@@ -54,8 +54,10 @@ export function testServer(rawRateLimit = 150, settings: Record<string, string> 
     /** Pass the previous port to come back at the same address after a stop. */
     start: async (port = 0): Promise<void> => {
       state.app = TARGET === 'worker'
-        ? await startWorker(dir, port, { BEEDUCK_DEV_LOGIN: '1', BEEDUCK_FLUSH_MS: '30', BEEDUCK_RAW_RATE_LIMIT: String(rawRateLimit), ...state.settings })
-        : await startApp({ dbPath: join(dir, 'test.db'), port, devLogin: true, flushMs: 30, rawRateLimit, staticDir: dir, oauth: oauthFrom(state.settings), publicUrl: state.settings.BEEDUCK_URL });
+        // Every test comes from one address, so the per-address limit is off unless a test sets it.
+        ? await startWorker(dir, port, { BEEDUCK_DEV_LOGIN: '1', BEEDUCK_FLUSH_MS: '30', BEEDUCK_RAW_RATE_LIMIT: String(rawRateLimit), BEEDUCK_RATE_LIMIT: '0', ...state.settings })
+        : await startApp({ dbPath: join(dir, 'test.db'), port, devLogin: true, flushMs: 30, rawRateLimit, staticDir: dir, oauth: oauthFrom(state.settings), publicUrl: state.settings.BEEDUCK_URL,
+          rateLimit: Number(state.settings.BEEDUCK_RATE_LIMIT ?? 0), alertWebhook: state.settings.BEEDUCK_ALERT_WEBHOOK });
       state.base = `http://127.0.0.1:${state.app.port}`;
     },
     stop: async (): Promise<void> => { await state.app.close().catch(() => {}); rmSync(dir, { recursive: true, force: true }); },

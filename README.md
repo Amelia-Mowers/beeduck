@@ -30,6 +30,22 @@ file, default `beeduck.db`), `BEEDUCK_DEV_LOGIN=1`, `BEEDUCK_SECURE_COOKIES=1`
 provider is offered when both of its values are set; its callback address is
 `<public address>/auth/github/callback` or `/auth/google/callback`.
 
+Two protections are on by default:
+
+- **A request limit per address**: 1200 requests a minute of any kind, and 30
+  sign-in attempts. `BEEDUCK_RATE_LIMIT` changes the first number; `0` turns
+  both off. The Node server counts by the address of the connection, so
+  behind a reverse proxy every visitor looks like the proxy: turn the limit
+  off there and limit in the proxy.
+- **Failure alerts**: set `BEEDUCK_ALERT_WEBHOOK` to a Discord or Slack
+  webhook address and a message is posted there when a request fails
+  unexpectedly. The same failure is sent once in ten minutes, ten messages an
+  hour at most, and the message names the kind of request and the error,
+  never what the request carried.
+
+`GET /api/health` answers `{"ok":true}` when the server and its database are
+working, for an uptime monitor.
+
 ## Two ways to host it
 
 The same server code (`server/core.ts`) runs in two places:

@@ -2,6 +2,7 @@
 // serving for machines, and who may join a project's live document. It speaks
 // only web-standard Request and Response and a small database interface, so
 // the same code runs under Node (app.ts) and on Cloudflare (worker/index.ts).
+import { alerter, CLIENT_HEADER, rateLimiter } from './guard.ts';
 import { createHash, randomBytes } from 'node:crypto';
 import { type Db, fileAt, filesAt, settingsAt, transaction, validPath } from './db.ts';
 import { typeFor } from '../shared/filetypes.ts';
@@ -22,6 +23,10 @@ export type Options = {
   flushMs?: number;
   /** Raw requests allowed per token per minute. */
   rawRateLimit?: number;
+  /** Requests of any kind allowed per client address per minute. 0 turns the limit off. */
+  rateLimit?: number;
+  /** Where to post a message when a request fails unexpectedly. */
+  alertWebhook?: string;
   /** Sign-in with GitHub and Google, for whichever of the two is given. */
   oauth?: Partial<Record<ProviderName, OAuthClient>>;
   /** The address people reach the site at, such as https://beeduck.app. Worked out from each request when not given. */
@@ -32,6 +37,8 @@ type User = { id: number; login: string };
 type Project = { id: string; name: string; owner_id: number; version: number };
 
 const SESSION_DAYS = 30;
+/** Sign-in attempts allowed per client address per minute. */
+const SIGN_IN_LIMIT = 30;
 const MAX_BODY_BYTES = 64 * 1024;
 /** Projects one account may own. */
 export const MAX_PROJECTS = 100;
@@ -56,12 +63,21 @@ const sha256 = (value: string): string => createHash('sha256').update(value).dig
 const randomId = (bytes: number): string => randomBytes(bytes).toString('hex');
 const cookieValue = (request: Request, name: string): string | null => new RegExp(`(?:^|;\\s*)${name}=([a-f0-9]+)`).exec(request.headers.get('cookie') ?? '')?.[1] ?? null;
 
+/** A request's address with its IDs taken out, so an alert names the kind of request and nothing about whose it was. */
+const routeName = (pathname: string): string => pathname.split('/').map((part, i) => (i > 2 && /^[a-f0-9]{6,}$|^\d+$/.test(part) ? ':id' : part)).slice(0, 6).join('/');
+
 export type Core = ReturnType<typeof createCore>;
 
 export function createCore(db: Db, options: Options) {
   const rooms = new Rooms(db, options.flushMs ?? 2000);
   const rateLimit = options.rawRateLimit ?? 600;
   const rawHits = new Map<number, { windowStart: number; count: number }>();
+  const everything = rateLimiter(options.rateLimit ?? 1200);
+  // Signing in is rarer than anything else a person does, and the part most worth slowing down.
+  const signIns = rateLimiter(options.rateLimit === 0 ? 0 : Math.min(options.rateLimit ?? SIGN_IN_LIMIT, SIGN_IN_LIMIT));
+  const alerts = alerter(options.alertWebhook);
+  const clientOf = (request: Request): string => request.headers.get(CLIENT_HEADER) || 'unknown';
+  const tooMany = (): HttpError => new HttpError(429, 'Too many requests. Wait a minute and try again.');
   const secure = options.secureCookies ? '; Secure' : '';
 
   // ---- helpers -----------------------------------------------------------
@@ -258,6 +274,16 @@ export function createCore(db: Db, options: Options) {
     const route = `${method} ${parts[0] ?? ''}${parts.length > 1 ? '/:id' : ''}${parts[2] ? `/${parts[2]}` : ''}${parts[3] ? '/:sub' : ''}`;
 
     switch (route) {
+      // For uptime checks: answers only if the database does.
+      case 'GET health':
+        db.prepare('SELECT 1 AS ok').get();
+        return json(200, { ok: true });
+
+      // A deliberate failure, so tests and a first set-up can see an alert arrive. Development sign-in only.
+      case 'POST dev-error':
+        if (!options.devLogin) throw new HttpError(404, 'Not found');
+        throw new Error('A test failure, asked for on purpose');
+
       case 'GET me':
         return json(200, { user: sessionUser(request), devLogin: Boolean(options.devLogin), providers: (['github', 'google'] as const).filter((name) => options.oauth?.[name]) });
 
@@ -497,14 +523,19 @@ export function createCore(db: Db, options: Options) {
   async function handle(request: Request): Promise<Response> {
     try {
       const url = new URL(request.url);
+      if (!everything.allow(clientOf(request))) throw tooMany();
+      if ((url.pathname.startsWith('/auth/') || url.pathname === '/api/dev-login') && !signIns.allow(clientOf(request))) throw tooMany();
       if (url.pathname.startsWith('/api/')) return await api(request, url);
       if (url.pathname.startsWith('/raw/')) return await raw(request, url);
       if (url.pathname.startsWith('/auth/')) return await auth(request, url);
       throw new HttpError(404, 'Not found');
     } catch (error) {
       const status = error instanceof HttpError ? error.status : error instanceof URIError ? 400 : 500;
-      if (status === 500) console.error(error);
-      return json(status, { error: status === 500 ? 'Internal error' : (error as Error).message });
+      if (status === 500) {
+        console.error(error);
+        alerts.report(error, `${request.method} ${routeName(new URL(request.url).pathname)}`);
+      }
+      return json(status, { error: status === 500 ? 'Internal error' : (error as Error).message }, status === 429 ? { 'retry-after': '60' } : {});
     }
   }
 
@@ -512,6 +543,7 @@ export function createCore(db: Db, options: Options) {
 
   /** Who is asking to join which project's live document. Throws an HttpError when they may not. */
   function authorizeSync(request: Request): { projectId: string; login: string } {
+    if (!everything.allow(clientOf(request))) throw tooMany();
     const match = /^\/sync\/([a-f0-9]+)$/.exec(new URL(request.url).pathname);
     if (!match) throw new HttpError(404, 'Not found');
     if (!sameOrigin(request)) throw new HttpError(403, 'Cross-site request refused');

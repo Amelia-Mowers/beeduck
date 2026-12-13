@@ -11,6 +11,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { createCore, HttpError, type Core } from '../server/core.ts';
 import { type Db, SCHEMA } from '../server/db.ts';
 import { oauthFrom } from '../server/env.ts';
+import { CLIENT_HEADER } from '../server/guard.ts';
 import { ranged } from '../server/range.ts';
 
 type Env = Record<string, unknown> & { ASSETS: { fetch(request: Request): Promise<Response> }; APP: { idFromName(name: string): unknown; get(id: unknown): { fetch(request: Request): Promise<Response> } } };
@@ -46,6 +47,8 @@ export class BeeDuckApp extends DurableObject {
       secureCookies: env.BEEDUCK_INSECURE_COOKIES !== '1',
       flushMs: number('BEEDUCK_FLUSH_MS'),
       rawRateLimit: number('BEEDUCK_RAW_RATE_LIMIT'),
+      rateLimit: number('BEEDUCK_RATE_LIMIT'),
+      alertWebhook: typeof env.BEEDUCK_ALERT_WEBHOOK === 'string' && env.BEEDUCK_ALERT_WEBHOOK !== '' ? env.BEEDUCK_ALERT_WEBHOOK : undefined,
       publicUrl: typeof env.BEEDUCK_URL === 'string' && env.BEEDUCK_URL !== '' ? env.BEEDUCK_URL : undefined,
       oauth: oauthFrom(env),
     });
@@ -92,6 +95,9 @@ export default {
       const headers: Record<string, string> = { 'content-type': 'video/mp4', 'cache-control': 'public, max-age=3600' };
       return ranged(new Uint8Array(await file.arrayBuffer()), request.headers.get('range'), headers);
     }
-    return env.APP.get(env.APP.idFromName('main')).fetch(request);
+    // The address Cloudflare saw the request come from, whatever the request claims.
+    const headers = new Headers(request.headers);
+    headers.set(CLIENT_HEADER, request.headers.get('cf-connecting-ip') ?? 'unknown');
+    return env.APP.get(env.APP.idFromName('main')).fetch(new Request(request, { headers }));
   },
 };

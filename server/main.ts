@@ -1,6 +1,7 @@
 // Entry point. Configuration comes from the environment so one command
 // self-hosts it: BEEDUCK_DB, PORT, HOST, BEEDUCK_DEV_LOGIN, BEEDUCK_SECURE_COOKIES,
-// BEEDUCK_URL (the public address), and for sign-in GITHUB_CLIENT_ID,
+// BEEDUCK_URL (the public address), BEEDUCK_RATE_LIMIT (requests a minute per
+// address, 0 for none), BEEDUCK_ALERT_WEBHOOK (where failures are reported), and for sign-in GITHUB_CLIENT_ID,
 // GITHUB_CLIENT_SECRET, GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.
 import { startApp } from './app.ts';
 import { oauthFrom } from './env.ts';
@@ -13,6 +14,8 @@ const app = await startApp({
   devLogin: process.env.BEEDUCK_DEV_LOGIN === '1',
   secureCookies: process.env.BEEDUCK_SECURE_COOKIES === '1',
   publicUrl: process.env.BEEDUCK_URL || undefined,
+  rateLimit: process.env.BEEDUCK_RATE_LIMIT ? Number(process.env.BEEDUCK_RATE_LIMIT) : undefined,
+  alertWebhook: process.env.BEEDUCK_ALERT_WEBHOOK || undefined,
   oauth: oauthFrom(process.env),
 }).catch((error: NodeJS.ErrnoException) => {
   if (error.code !== 'EADDRINUSE') throw error;
