@@ -30,6 +30,8 @@ const CONFIG_PATH := "res://beeduck.json"
 const TOKEN_PATH := "res://.beeduck-token"
 ## Where projects live unless beeduck.json or BEEDUCK_SERVER names another server.
 const DEFAULT_SERVER := "https://beeduck.app"
+## How long the game may wait at startup for the project before carrying on without it.
+const FIRST_LOAD_MSEC := 4000
 const LOCK_PATH := "res://beeduck.lock"
 const PLUGIN_VERSION := "0.0.1"
 ## What a file is comes from the project's file types: the server says, for
@@ -77,6 +79,10 @@ var _checks: Dictionary = {}     # path -> Array of Callable: the game's own rul
 var _http: HTTPRequest
 var _timer: Timer
 var _busy: bool = false
+var _first: HTTPClient = null     # set only while the first load is running
+var _first_deadline: int = 0
+var _first_tried: bool = false
+var _report_owed: Array = []      # files of the first load, reported once the game is running
 
 
 ## Settings and the disk cache are read here, not in _ready(): scenes are
@@ -91,6 +97,7 @@ func _init() -> void:
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	_load_before_first_frame()
 	if source == "local":
 		status_changed.emit()
 		return
@@ -103,6 +110,9 @@ func _ready() -> void:
 	add_child(_timer)
 	_timer.start()
 	status_changed.emit()
+	if not _report_owed.is_empty():
+		_report(version, _report_owed)
+		_report_owed = []
 	_poll()
 
 
@@ -308,6 +318,7 @@ func _format(path: String) -> String:
 
 
 func _uses_remote(path: String) -> bool:
+	_load_before_first_frame()  # the first question about content is what triggers the first load
 	return _remote_ready and _is_live(path)
 
 
@@ -394,20 +405,85 @@ func _poll() -> void:
 		status_changed.emit()
 
 
+## Fetch the project once, waiting for it, before any scene runs. Without
+## this the first frames of a game would see no content at all: scripts that
+## read a value where they use it would fail until the first poll came back.
+## It runs the first time content is asked for (or when the game starts, if
+## nothing asked earlier): the engine cannot make secure connections any sooner.
+## It gives up after a few seconds and leaves the game on whatever the disk
+## cache holds; the regular polling then carries on as usual.
+func _load_before_first_frame() -> void:
+	if _first_tried or source == "local":
+		return
+	_first_tried = true
+	var address: RegExMatch = RegEx.create_from_string("^(https?)://([^/:]+)(?::(\\d+))?$").search(_server)
+	if address == null:
+		return
+	_first = HTTPClient.new()
+	_first_deadline = Time.get_ticks_msec() + FIRST_LOAD_MSEC
+	var secure: bool = address.get_string(1) == "https"
+	var port: int = int(address.get_string(3)) if address.get_string(3) != "" else -1
+	if _first.connect_to_host(address.get_string(2), port, TLSOptions.client() if secure else null) == OK:
+		# _sync() only waits on _fetch(), which answers at once while _first is set, so this runs to the end here.
+		last_error = await _sync()
+		stale = last_error != "" and _remote_ready
+	_first.close()
+	_first = null
+
+
+## One request made and waited for on the spot, for the first load only.
+func _fetch_now(path_and_query: String) -> Dictionary:
+	var unreachable: Dictionary = { "error": "could not reach %s" % _server }
+	while _first.get_status() == HTTPClient.STATUS_RESOLVING or _first.get_status() == HTTPClient.STATUS_CONNECTING:
+		_first.poll()
+		OS.delay_msec(2)
+		if Time.get_ticks_msec() > _first_deadline:
+			return unreachable
+	if _first.get_status() != HTTPClient.STATUS_CONNECTED:
+		return unreachable
+	if _first.request(HTTPClient.METHOD_GET, "/raw/%s%s" % [_project.uri_encode(), path_and_query], ["Authorization: Bearer " + _token]) != OK:
+		return unreachable
+	while _first.get_status() == HTTPClient.STATUS_REQUESTING:
+		_first.poll()
+		OS.delay_msec(2)
+		if Time.get_ticks_msec() > _first_deadline:
+			return unreachable
+	if _first.get_status() != HTTPClient.STATUS_BODY and _first.get_status() != HTTPClient.STATUS_CONNECTED:
+		return unreachable
+	var code: int = _first.get_response_code()
+	var body := PackedByteArray()
+	while _first.get_status() == HTTPClient.STATUS_BODY:
+		_first.poll()
+		var chunk: PackedByteArray = _first.read_response_body_chunk()
+		if chunk.is_empty():
+			OS.delay_msec(2)
+		else:
+			body.append_array(chunk)
+		if Time.get_ticks_msec() > _first_deadline:
+			return unreachable
+	return _answer(code, body, path_and_query)
+
+
+func _answer(code: int, body: PackedByteArray, path_and_query: String) -> Dictionary:
+	if code == 401:
+		return { "error": "the server refused the token" }
+	if code == 429:
+		return { "error": "the server asked this game to slow down (too many requests in a minute)" }
+	if code != 200:
+		return { "error": "the server answered %d for %s" % [code, path_and_query] }
+	return { "body": body }
+
+
 func _fetch(path_and_query: String) -> Dictionary:
+	if _first != null:
+		return _fetch_now(path_and_query)
 	var url: String = "%s/raw/%s%s" % [_server, _project.uri_encode(), path_and_query]
 	if _http.request(url, ["Authorization: Bearer " + _token]) != OK:
 		return { "error": "could not start a request to %s" % _server }
 	var result: Array = await _http.request_completed
 	if result[0] != HTTPRequest.RESULT_SUCCESS:
 		return { "error": "could not reach %s" % _server }
-	if result[1] == 401:
-		return { "error": "the server refused the token" }
-	if result[1] == 429:
-		return { "error": "the server asked this game to slow down (too many requests in a minute)" }
-	if result[1] != 200:
-		return { "error": "the server answered %d for %s" % [result[1], path_and_query] }
-	return { "body": result[3] }
+	return _answer(result[1], result[3], path_and_query)
 
 
 ## Fetch the manifest and anything that changed, then apply it in one step.
@@ -546,6 +622,9 @@ static func _diagnostic(line: int, character: int, length: int, message: String)
 ## game takes the newest version, so not for snapshots or last-good readers.
 func _report(remote_version: int, paths: Array) -> void:
 	if source != "cloud" or good != "" or not bool(_setting("BEEDUCK_REPORT", "beeduck/report", true)):
+		return
+	if _first != null:
+		_report_owed = paths  # the first load runs before the game can send anything; _ready() sends this
 		return
 	var files: Array = []
 	for path: String in paths:

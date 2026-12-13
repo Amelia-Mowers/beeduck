@@ -1,6 +1,6 @@
 @tool
 extends VBoxContainer
-## The BeeDuck panel in the Godot editor: where content comes from, which
+## The BeeDuck settings form in the Godot editor (shown on the BeeDuck page beside 2D, 3D and Script): where content comes from, which
 ## project, and the read token. It writes the same files the game and the
 ## command-line tool read:
 ##   beeduck.json     server and project (committed)
@@ -42,12 +42,6 @@ func _init() -> void:
 	name = "BeeDuck"
 	add_theme_constant_override("separation", 6)
 
-	server_edit.placeholder_text = DEFAULT_SERVER
-	server_edit.tooltip_text = "Leave as it is to use beeduck.app. If you run your own BeeDuck server, enter its address."
-	_row("Server (change only if you host your own)", server_edit)
-	project_edit.placeholder_text = "filled in from the token"
-	_row("Project ID", project_edit)
-
 	token_edit.secret = true
 	token_edit.text_changed.connect(_token_typed)
 	_row("Read token", token_edit)
@@ -56,12 +50,21 @@ func _init() -> void:
 	_token_note.modulate.a = 0.7
 	add_child(_token_note)
 
+
+	project_edit.placeholder_text = "paste a token above"
+	_row("Project ID (filled in from the token)", project_edit)
+
+
 	for entry: Array in SOURCES:
 		source_option.add_item(entry[0])
 	source_option.item_selected.connect(func(_index: int) -> void: _show_snapshot_row())
 	_row("Content source", source_option)
 	snapshot_edit.placeholder_text = "snapshot name"
 	_snapshot_row = _row("Snapshot", snapshot_edit)
+
+	server_edit.placeholder_text = DEFAULT_SERVER
+	server_edit.tooltip_text = "Leave as it is to use beeduck.app. If you run your own BeeDuck server, enter its address."
+	_row("Server (change only if you host your own)", server_edit)
 
 	var buttons := HBoxContainer.new()
 	var save_button := Button.new()

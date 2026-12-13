@@ -83,10 +83,10 @@ after(async () => {
   rmSync(cache, { recursive: true, force: true });
 });
 
-test('cloud: the game starts on the local copy, then takes the cloud version', { skip: !hasGodot }, async () => {
+test('cloud: the game has the cloud version from its very first reading', { skip: !hasGodot }, async () => {
   launch();
   await seen('cloud source', status((e) => e.source === 'cloud'));
-  assert.equal((await seen('a first reading', enemies(() => true))).health, 30, 'the local copy until the server answers');
+  assert.equal((await seen('a first reading', enemies(() => true))).health, 40, 'loaded before the first frame, not the local copy and not nothing');
   await seen('the cloud value through property syntax', enemies((e) => e.health === 40));
   await seen('the cloud dialogue as raw text', file('dialogue/intro.txt', '~ start\nNathan: Hello from the cloud.\n'));
   await seen('a confirmed version', status((e) => e.version >= 1 && !e.stale));

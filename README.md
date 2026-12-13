@@ -161,11 +161,17 @@ Copy `godot/addons/beeduck` into your game's `addons/` folder and enable the
 plugin; it adds a `BeeDuck` autoload. It reads the same `beeduck.json` and
 `.beeduck-token` the command-line tool uses, from the project root.
 
-The plugin also adds a **BeeDuck** panel to the editor's docks. The server is
-https://beeduck.app unless you enter your own; paste a read token (the project ID is filled in from it), pick the
-content source, then **Test connection** and **Save**. The token goes to
-`.beeduck-token`, which the panel adds to `.gitignore`; it is never written to
-`project.godot` and is not shown again after saving.
+The plugin also adds a **BeeDuck** page to the editor, beside 2D, 3D and
+Script (also under Project → Tools → Open BeeDuck settings). Paste a read
+token (the project ID is filled in from it), pick the content source, then
+**Test connection** and **Save**. The server is https://beeduck.app unless you
+enter your own. The token goes to `.beeduck-token`, which is added to
+`.gitignore`; it is never written to `project.godot` and is not shown again
+after saving.
+
+A game in development loads the project the first time a script asks for
+content, before its first frame, waiting up to four seconds. After that it
+checks for changes in the background.
 
 ```gdscript
 # Data files (any file whose type is stored as JSON or CSV) read as properties.

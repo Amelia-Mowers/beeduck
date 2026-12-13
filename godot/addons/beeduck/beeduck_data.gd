@@ -56,7 +56,13 @@ func _get(property: StringName) -> Variant:
 		return null
 	# The engine probes resources for some names of its own; only report keys a game would ask for.
 	if OS.is_debug_build() and not Engine.is_editor_hint() and not key.begins_with("_") and not key.contains("/") and _hub() != null:
-		push_error("BeeDuck: %s has no \"%s\"." % [path if path != "" else "(a BeeDuckData with no path)", key])
+		var hub: Node = _hub()
+		if path != "" and not hub.has_file(path):
+			# Say why the whole file is missing; "has no slime" would send people looking in the wrong place.
+			var why: String = hub.last_error if hub.last_error != "" else "the project has no file with that path"
+			push_error("BeeDuck: %s is not loaded (%s), so it has no \"%s\"." % [path, why, key])
+		else:
+			push_error("BeeDuck: %s has no \"%s\"." % [path if path != "" else "(a BeeDuckData with no path)", key])
 	return null
 
 

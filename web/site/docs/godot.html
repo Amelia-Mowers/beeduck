@@ -47,24 +47,24 @@
       <li>Copy the <code>addons</code> folder from it into your Godot project folder, next to <code>project.godot</code>. You should end up with <code>addons/beeduck/plugin.cfg</code>.</li>
       <li>In Godot, open <b>Project → Project Settings → Plugins</b> and tick <b>Enabled</b> beside BeeDuck.</li>
     </ol>
-    <p>A <b>BeeDuck</b> panel appears at the bottom right of the editor, under the Inspector.</p>
-    <img class="shot" src="/docs/godot-panel.jpg" alt="The right half of the Godot editor, with the BeeDuck panel at the bottom right under the Inspector." width="900" height="900" loading="lazy">
+    <p>A <b>BeeDuck</b> tab appears at the top of the editor, beside 2D, 3D and Script. Choose it to see the settings.</p>
+    <img class="shot" src="/docs/godot-panel.jpg" alt="The Godot editor with the BeeDuck tab chosen at the top, showing the settings: read token, project ID, content source and server." width="1320" height="620" loading="lazy">
     <div class="aside">
-      <h3>If you cannot see the panel</h3>
+      <h3>If you cannot see the tab</h3>
       <ul>
         <li>Check that the plugin is ticked in <b>Project → Project Settings → Plugins</b>. If BeeDuck is not in that list, the folder is in the wrong place: it must be <code>addons/beeduck</code> directly inside the project folder.</li>
-        <li>Choose <b>Project → Tools → Show the BeeDuck panel</b>. This brings it forward if it is behind another tab.</li>
+        <li>Choose <b>Project → Tools → Open BeeDuck settings</b>.</li>
         <li>The addon is tested on Godot 4.6 and 4.7.</li>
       </ul>
     </div>
 
     <h2>4. Connect the addon to your project</h2>
     <ol>
-      <li>In the BeeDuck panel, paste the token into <b>Read token</b>. The project ID fills in by itself.</li>
+      <li>On the BeeDuck tab, paste the token into <b>Read token</b>. The project ID below it fills in by itself.</li>
       <li>Leave <b>Server</b> as <code>https://beeduck.app</code>, unless you run your own BeeDuck server.</li>
       <li>Choose <b>Test connection</b>, then <b>Save</b>.</li>
     </ol>
-    <p>The token is saved in a file called <code>.beeduck-token</code>, which the panel adds to <code>.gitignore</code> so it is not committed.</p>
+    <p>The token is saved in a file called <code>.beeduck-token</code>, which is added to <code>.gitignore</code> so it is not committed.</p>
 
     <h2>5. Read the file from a script</h2>
     <p>Attach this script to any node in a scene and run the scene:</p>
@@ -75,6 +75,7 @@ var enemies := BeeDuck.open("data/enemies.json")
 func _process(_delta: float) -> void:
     print(enemies.slime.health)</code></pre>
     <p>The output shows <code>30</code>. With the game still running, change the number in the browser. The output follows within a few seconds.</p>
+    <p>The game loads the project before its first frame, so the value is there from the start. If the server cannot be reached within a few seconds, the game carries on with the last copy it fetched.</p>
     <p>Read values where you use them, as above, and they are always current. To rebuild something when a file changes, connect to <code>enemies.changed</code>.</p>
 
     <h2>What to know next</h2>
