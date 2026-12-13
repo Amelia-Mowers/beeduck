@@ -38,12 +38,13 @@ alias beeduck="node $PWD/cli/beeduck.ts"</code></pre>
     <h2>Pull the content</h2>
     <p>Run these in your game’s folder, the one with <code>project.godot</code>. If you set up the addon on the BeeDuck tab, the first two are already done: skip to <code>status</code>.</p>
 <pre><code>beeduck init --project &lt;project id&gt;
-beeduck trust --token &lt;read token&gt;
+beeduck login
 beeduck status
 beeduck pull</code></pre>
     <table>
       <tr><th>Command</th><th>Does</th></tr>
       <tr><td><code>beeduck init</code></td><td>Writes <code>beeduck.json</code> and adds <code>.beeduck-token</code> to <code>.gitignore</code>. Add <code>--server &lt;address&gt;</code> if you host your own server, and <code>--dir &lt;folder&gt;</code> to put the copy somewhere other than <code>content</code>.</td></tr>
+      <tr><td><code>beeduck login</code></td><td>Gets a read token without copying one. It prints a page address and a code; the project’s owner opens the page while signed in, checks the code matches, and approves. The token is saved in <code>.beeduck-token</code> and never shown. On a build machine, set <code>BEEDUCK_TOKEN</code> instead, or save a token from the Access panel with <code>beeduck trust --token &lt;token&gt;</code>.</td></tr>
       <tr><td><code>beeduck status</code></td><td>Lists what changed in the project since the last pull and what you edited locally. Changes nothing.</td></tr>
       <tr><td><code>beeduck pull</code></td><td>Writes the files into <code>content/</code> and records each file’s version and checksum in <code>beeduck.lock</code>.</td></tr>
     </table>

@@ -114,6 +114,48 @@ async function adminView(user: User): Promise<void> {
         body))));
 }
 
+/**
+ * A command-line tool is asking for a read token, and this is where the
+ * project's owner answers. The page says exactly what is asked and shows the
+ * code the tool printed, so a link sent by someone else is not approved by habit.
+ */
+async function linkView(user: User, code: string): Promise<void> {
+  const shell = (...children: (Node | string)[]): void => page(
+    h('header', { class: 'topbar' }, h('a', { class: 'brand', href: '#/' }, h('img', { src: '/logo.svg', alt: '', width: '22', height: '22' }), 'BeeDuck'), h('span', { class: 'spacer' }), accountMenu(user)),
+    h('main', { class: 'welcome link-page' }, ...children));
+  let link: { project: { id: string; name: string }; isOwner: boolean; state: string };
+  try {
+    link = await api('GET', `/link?code=${encodeURIComponent(code)}`);
+  } catch (e) {
+    return shell(h('h1', {}, 'Nothing to approve'), h('p', { class: 'lede' }, (e as Error).message), h('a', { class: 'button', href: '#/' }, 'Back to projects'));
+  }
+  const pretty = `${code.slice(0, 4)}-${code.slice(4)}`;
+  if (link.state !== 'pending') {
+    return shell(h('h1', {}, link.state === 'approved' ? 'Approved' : 'Refused'),
+      h('p', { class: 'lede' }, link.state === 'approved' ? `The command-line tool showing ${pretty} now has a read token for ${link.project.name}. You can close this page.` : `The request ${pretty} was refused. No token was made.`),
+      h('a', { class: 'button', href: fileHash(link.project.id) }, 'Open the project'));
+  }
+  if (!link.isOwner) {
+    return shell(h('h1', {}, 'Only the owner can approve this'),
+      h('p', { class: 'lede' }, `A command-line tool is asking for a read token for ${link.project.name}. Send this page’s address to the project’s owner.`),
+      h('a', { class: 'button', href: fileHash(link.project.id) }, 'Open the project'));
+  }
+  const error = h('p', { class: 'field-error', role: 'alert', hidden: true });
+  const answer = async (path: string): Promise<void> => {
+    try { await api('POST', path, { code }); await linkView(user, code); }
+    catch (e) { error.textContent = (e as Error).message; error.hidden = false; }
+  };
+  shell(h('h1', {}, 'Give a command-line tool a read token?'),
+    h('p', { class: 'lede' }, 'A command-line tool asked to read ', h('b', {}, link.project.name), '. If you approve, it gets a read token: it can read every file and version of this project, and cannot change anything.'),
+    h('p', {}, 'Approve only if you just ran ', h('code', {}, 'beeduck login'), ' yourself, or a teammate you trust asked you to, and the terminal shows this code:'),
+    h('p', { class: 'link-code', 'aria-label': `Code ${code.split('').join(' ')}` }, pretty),
+    h('p', { class: 'note' }, 'You can take the token away at any time in the project’s Access panel, where it is listed as “Command line”.'),
+    error,
+    h('div', { class: 'field-row' },
+      h('button', { type: 'button', class: 'primary', onclick: () => void answer('/link-approve') }, 'Approve'),
+      h('button', { type: 'button', onclick: () => void answer('/link-deny') }, 'Refuse')));
+}
+
 /** Take everything private off the screen and start again from who is signed in now. */
 function startOver(): void {
   shownFor = null;
@@ -162,7 +204,18 @@ async function route(): Promise<void> {
   }
   if (turn !== routing) return;
   shownFor = me.user?.id ?? null;
-  if (!me.user) return signInView(me.devLogin, me.providers ?? []);
+  // A request from a command-line tool survives the trip through sign-in, which loses the address.
+  const asked = /^#\/link\/([A-Za-z0-9-]{8,9})$/.exec(location.hash)?.[1] ?? sessionStorage.getItem('beeduck-link');
+  if (!me.user) {
+    if (asked) sessionStorage.setItem('beeduck-link', asked);
+    return signInView(me.devLogin, me.providers ?? []);
+  }
+  if (asked && (location.hash.startsWith('#/link/') || !match)) {
+    sessionStorage.removeItem('beeduck-link');
+    const code = asked.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+    if (location.hash !== `#/link/${code}`) history.replaceState(null, '', `#/link/${code}`);
+    return linkView(me.user, code);
+  }
   me.user.admin = Boolean(me.admin);
   // The admin page exists only for admins; for anyone else the address is just the project list.
   if (location.hash === '#/admin' && me.admin) return adminView(me.user);

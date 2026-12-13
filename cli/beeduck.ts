@@ -7,6 +7,7 @@
 //   GET /raw/<project>/manifest          -> { version, files: [{ path, size, sha256, type, format, live }] }
 //   GET /raw/<project>/files/<path>      -> the file as plain text
 // Both take "Authorization: Bearer <token>" and ?version=N or ?snapshot=name.
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants, existsSync } from 'node:fs';
 import { appendFile, chmod, lstat, mkdir, open, readFile, readdir, realpath, rm, rmdir, writeFile } from 'node:fs/promises';
@@ -97,7 +98,7 @@ async function loadToken(cwd: string, flags: Flags): Promise<Credential> {
   let text = '';
   try { text = await readFile(join(cwd, TOKEN_FILE), 'utf8'); } catch { /* none saved */ }
   const { token, server } = parseTokenFile(text);
-  if (!token) throw new CliError(`No token found. Create a read token in the editor (Access panel), then run "beeduck trust --token <token>", or set the BEEDUCK_TOKEN environment variable.`);
+  if (!token) throw new CliError(`No token found. Run "beeduck login" to get one approved in the browser, or create a read token in the editor (Access panel) and run "beeduck trust --token <token>", or set the BEEDUCK_TOKEN environment variable.`);
   // A file with no server line was made before servers were recorded, or by hand: it is for the public server.
   return { token, approved: server ?? DEFAULT_SERVER, from: TOKEN_FILE };
 }
@@ -243,7 +244,7 @@ async function init(cwd: string, flags: Flags, out: (line: string) => void): Pro
     await appendFile(ignore, `${current && !current.endsWith('\n') ? '\n' : ''}${TOKEN_FILE}\n`);
     out(`Added ${TOKEN_FILE} to .gitignore.`);
   }
-  out(`Next: create a read token in the editor's Access panel, run "beeduck trust --token <token>", then "beeduck pull".`);
+  out(`Next: run "beeduck login" and approve it in the browser, then "beeduck pull". (Or create a read token in the editor's Access panel and run "beeduck trust --token <token>".)`);
 }
 
 /** Say, on this computer, that the saved token may be sent to the server the config names. Optionally save the token too. */
@@ -255,12 +256,68 @@ async function trust(cwd: string, flags: Flags, out: (line: string) => void): Pr
   const saved = parseTokenFile(await readFile(file, 'utf8').catch(() => '')).token;
   const token = typeof flags.token === 'string' ? flags.token.trim() : saved;
   if (!token) throw new CliError('No token is saved yet. Create a read token in the editor (Access panel) and run "beeduck trust --token <token>".');
+  await saveToken(cwd, token, server);
+  out(`The token in ${TOKEN_FILE} will be sent to ${server} and nowhere else.`);
+}
+
+/** Write the token file for this token and the one server it may go to, ignored by git and readable only by its owner. */
+async function saveToken(cwd: string, token: string, server: string): Promise<void> {
+  const file = join(cwd, TOKEN_FILE);
+  await refuseLinks(cwd, file);
   const ignore = join(cwd, '.gitignore');
   const current = existsSync(ignore) ? await readFile(ignore, 'utf8') : '';
   if (!current.split(/\r?\n/).includes(TOKEN_FILE)) await appendFile(ignore, `${current && !current.endsWith('\n') ? '\n' : ''}${TOKEN_FILE}\n`);
   await writeFile(file, `${token}\nserver ${server}\n`, { mode: 0o600 });
   await chmod(file, 0o600).catch(() => { /* not every file system has permissions */ });
-  out(`The token in ${TOKEN_FILE} will be sent to ${server} and nowhere else.`);
+}
+
+/**
+ * Get a read token without copying one by hand: this tool shows a code, the
+ * project's owner approves that code in the browser, and the token is saved
+ * here. The token is made for this computer and is never shown.
+ */
+async function login(cwd: string, flags: Flags, out: (line: string) => void): Promise<number> {
+  const config = await loadConfig(cwd);
+  const server = serverOrigin(config.server, `The server in ${CONFIG_FILE}`);
+  await refuseLinks(cwd, join(cwd, TOKEN_FILE));
+  const ask = async (path: string, body: unknown): Promise<Response> => {
+    try {
+      return await fetch(`${server}/api/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    } catch {
+      throw new CliError(`Could not reach ${server}. Is the server running and the address right?`);
+    }
+  };
+  const started = await ask('link-start', { project: config.project });
+  if (started.status === 404) throw new CliError(`${server} has no project ${config.project}. Check the project ID in ${CONFIG_FILE}.`);
+  if (started.status === 429) throw new CliError('Too many sign-ins are waiting on this project, or too many requests from this address. Try again in a few minutes.');
+  if (!started.ok) throw new CliError(`The server answered ${started.status}. It may be too old for "beeduck login"; use "beeduck trust --token <token>" instead.`);
+  const { code, secret, expiresIn } = await started.json() as { code: string; secret: string; expiresIn: number };
+  if (typeof code !== 'string' || !/^[A-Z0-9]{8}$/.test(code) || typeof secret !== 'string') throw new CliError('The server sent a sign-in this tool does not understand.');
+  const page = `${server}/app#/link/${code}`;
+  out(`To let this computer read the project, its owner opens this page while signed in:\n\n  ${page}\n\nand checks that it shows this code before approving:\n\n  ${code.slice(0, 4)}-${code.slice(4)}\n`);
+  if (process.stdout.isTTY && !flags['no-browser']) {
+    // Best effort: the address above is all that is needed if no browser opens.
+    const opener = process.platform === 'darwin' ? ['open', page] : process.platform === 'win32' ? ['cmd', '/c', 'start', '', page] : ['xdg-open', page];
+    try { spawn(opener[0], opener.slice(1), { stdio: 'ignore', detached: true }).on('error', () => {}).unref(); } catch { /* no way to open one */ }
+  }
+  out('Waiting for the answer…');
+  const every = Number(process.env.BEEDUCK_LOGIN_POLL_MS) || 2000;
+  const deadline = Date.now() + (Number(expiresIn) || 600) * 1000;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, every));
+    const claim = await ask('link-claim', { code, secret });
+    if (claim.status === 202) continue;
+    if (claim.status === 403) throw new CliError(((await claim.json().catch(() => ({}))) as { error?: string }).error ?? 'The request was refused.');
+    if (claim.status === 410) break;
+    if (claim.status === 429) continue;
+    if (!claim.ok) throw new CliError(`The server answered ${claim.status} while waiting.`);
+    const { token } = await claim.json() as { token: string };
+    if (typeof token !== 'string' || !token.startsWith('bd_')) throw new CliError('The server sent a token this tool does not understand.');
+    await saveToken(cwd, token, server);
+    out(`Approved. A read token is saved in ${TOKEN_FILE}, for ${server} only. Run "beeduck pull" next.`);
+    return 0;
+  }
+  throw new CliError('Nobody answered in time. Run "beeduck login" again when the owner is ready.');
 }
 
 /**
@@ -371,13 +428,15 @@ const HELP = `beeduck: pull content from a BeeDuck project into a game repo
 
 Usage:
   beeduck init --server <url> --project <id> [--dir content]
+  beeduck login [--no-browser]
   beeduck trust [--token <token>]
   beeduck status [--snapshot <name> | --version <n>]
   beeduck pull   [--snapshot <name> | --version <n>] [--force]
 
 The token comes from --token, the BEEDUCK_TOKEN environment variable, or a
 ${TOKEN_FILE} file. It is sent only to the server it was approved for:
-"trust" approves the server in ${CONFIG_FILE} for the saved token, and a token
+"login" gets a read token without copying one: it shows a code, and the
+project's owner approves that code in the browser. "trust" approves the server in ${CONFIG_FILE} for the saved token, and a token
 given by --token or BEEDUCK_TOKEN is for --server or BEEDUCK_SERVER (the
 public server when neither is given). Servers must be HTTPS unless they are
 on this computer. "pull" exits with 2 and changes nothing when it would
@@ -396,6 +455,7 @@ export async function run(argv: string[], cwd: string, out: (line: string) => vo
   switch (command) {
     case 'init': await init(cwd, flags, out); return 0;
     case 'trust': await trust(cwd, flags, out); return 0;
+    case 'login': return login(cwd, flags, out);
     case 'status': return status(cwd, flags, out);
     case 'pull': return pull(cwd, flags, out);
     case undefined: case 'help': case '--help': case '-h': out(HELP); return 0;

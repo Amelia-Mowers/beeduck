@@ -124,6 +124,16 @@ CREATE TABLE IF NOT EXISTS snapshots (
   created_at INTEGER NOT NULL,
   PRIMARY KEY (project_id, name)
 );
+
+-- A command-line tool asking for a read token, waiting for the project's owner
+-- to say yes in the browser. Short-lived; the token is made only when claimed.
+CREATE TABLE IF NOT EXISTS cli_links (
+  code TEXT PRIMARY KEY,
+  secret_hash TEXT NOT NULL,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  state TEXT NOT NULL DEFAULT 'pending',
+  created_at INTEGER NOT NULL
+);
 `;
 
 /** Create the tables, and bring a database made by an older version up to date. */

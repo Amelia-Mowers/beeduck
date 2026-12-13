@@ -51,6 +51,10 @@ const MAX_BODY_BYTES = 64 * 1024;
 /** Projects one account may own. */
 export const MAX_PROJECTS = 100;
 export const MAX_MEMBERS = 200;
+/** How long a command-line tool's request for a token waits for the owner's answer. */
+export const LINK_MS = 10 * 60 * 1000;
+/** Requests from command-line tools that can be waiting on one project at once. */
+export const MAX_LINKS = 5;
 /** Readers that may wait on one project at once for its next version. */
 export const MAX_WAITING = 32;
 export const MAX_TOKENS = 50;
@@ -148,7 +152,7 @@ export function createCore(db: Db, options: Options) {
 
   /** Remove a project and everything kept for it. Call inside a transaction. */
   function wipeProject(id: string): void {
-    for (const table of ['members', 'tokens', 'doc_updates', 'versions', 'file_versions', 'settings_versions', 'reports', 'report_runs', 'snapshots']) {
+    for (const table of ['members', 'tokens', 'doc_updates', 'versions', 'file_versions', 'settings_versions', 'reports', 'report_runs', 'snapshots', 'cli_links']) {
       db.prepare(`DELETE FROM ${table} WHERE project_id = ?`).run(id);
     }
     db.prepare('DELETE FROM projects WHERE id = ?').run(id);
@@ -354,6 +358,58 @@ export function createCore(db: Db, options: Options) {
 
       case 'GET me':
         return json(200, { user: sessionUser(request), admin: sessionUser(request) ? isAdmin(sessionUser(request)!.id) : undefined, limits: sessionUser(request) ? limitsFor(sessionUser(request)!.id) : undefined, devLogin: Boolean(options.devLogin), providers: (['github', 'google'] as const).filter((name) => options.oauth?.[name]) });
+
+      // ---- signing in a command-line tool ---------------------------------
+      // The tool asks for a read token and shows a code. The project's owner, signed in in a browser, sees the
+      // same code and says yes. The tool, which alone holds the secret, then collects the token. The token is
+      // made at that moment and is never stored in a form that can be read back.
+      case 'POST link-start': {
+        const { project: wanted } = await readBody(request);
+        db.prepare('DELETE FROM cli_links WHERE created_at < ?').run(Date.now() - LINK_MS);
+        const found = typeof wanted === 'string' ? db.prepare('SELECT id FROM projects WHERE id = ?').get(wanted) as { id: string } | undefined : undefined;
+        if (!found) throw new HttpError(404, 'No such project');
+        if (count('SELECT COUNT(*) AS n FROM cli_links WHERE project_id = ?', found.id) >= MAX_LINKS) throw new HttpError(429, 'Too many sign-ins are waiting on this project. Try again in a few minutes.');
+        const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        const code = [...randomBytes(8)].map((byte) => letters[byte % 32]).join('');
+        const secret = randomId(24);
+        db.prepare('INSERT INTO cli_links (code, secret_hash, project_id, created_at) VALUES (?, ?, ?, ?)').run(code, sha256(secret), found.id, Date.now());
+        return json(201, { code, secret, expiresIn: LINK_MS / 1000 });
+      }
+
+      case 'GET link': case 'POST link-approve': case 'POST link-deny': {
+        const user = requireUser(request);
+        const code = String(method === 'GET' ? url.searchParams.get('code') : (await readBody(request)).code).replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+        const link = db.prepare(`
+          SELECT l.code, l.state, p.id, p.name, p.owner_id FROM cli_links l JOIN projects p ON p.id = l.project_id
+          JOIN members m ON m.project_id = p.id AND m.user_id = ?
+          WHERE l.code = ? AND l.created_at >= ?`).get(user.id, code, Date.now() - LINK_MS) as { code: string; state: string; id: string; name: string; owner_id: number } | undefined;
+        // The same answer for a wrong code, an old one, and a project this person is not in.
+        if (!link) throw new HttpError(404, 'This code is not waiting for an answer. It may have run out; start again from the command line.');
+        const isOwner = link.owner_id === user.id;
+        if (method === 'POST') {
+          if (!isOwner) throw new HttpError(403, 'Only the owner of the project can give out a token');
+          if (link.state !== 'pending') throw new HttpError(409, 'This request was already answered');
+          db.prepare('UPDATE cli_links SET state = ? WHERE code = ?').run(route === 'POST link-approve' ? 'approved' : 'denied', link.code);
+          return json(200, {});
+        }
+        return json(200, { project: { id: link.id, name: link.name }, isOwner, state: link.state });
+      }
+
+      case 'POST link-claim': {
+        const { code, secret } = await readBody(request);
+        const link = typeof code === 'string' && typeof secret === 'string'
+          ? db.prepare('SELECT code, state, project_id, created_at FROM cli_links WHERE code = ? AND secret_hash = ?').get(code, sha256(secret)) as { code: string; state: string; project_id: string; created_at: number } | undefined
+          : undefined;
+        if (!link || link.created_at < Date.now() - LINK_MS) throw new HttpError(410, 'This sign-in ran out or was never started. Run "beeduck login" again.');
+        if (link.state === 'pending') return json(202, { pending: true });
+        db.prepare('DELETE FROM cli_links WHERE code = ?').run(link.code);
+        if (link.state !== 'approved') throw new HttpError(403, 'The owner said no.');
+        if (count('SELECT COUNT(*) AS n FROM tokens WHERE project_id = ?', link.project_id) >= MAX_TOKENS) throw new HttpError(403, `The project already has ${MAX_TOKENS} tokens. Delete one in the Access panel and try again.`);
+        const token = `bd_${link.project_id}_${randomId(24)}`;
+        db.prepare('INSERT INTO tokens (project_id, token_hash, label, created_at) VALUES (?, ?, ?, ?)')
+          .run(link.project_id, sha256(token), `Command line, ${new Date().toISOString().slice(0, 10)}`, Date.now());
+        return json(200, { token });
+      }
 
       case 'POST dev-login': {
         if (!options.devLogin) throw new HttpError(404, 'Not found');

@@ -241,11 +241,20 @@ repo:
 ```sh
 alias beeduck="node /path/to/beeduck/cli/beeduck.ts"
 beeduck init --project <project id>      # add --server <url> if you host your own
-beeduck trust --token <read token from the Access panel>
+beeduck login                  # the project's owner approves a code in the browser; a read token is saved
 beeduck status                 # what changed upstream, what you edited locally
 beeduck pull                   # write the files into content/ and update beeduck.lock
 beeduck pull --snapshot playtest-1
 ```
+
+`beeduck login` asks the server for a sign-in, prints a page address and an
+eight-character code, and waits. The owner opens the page while signed in,
+sees which project is asked for and the same code, and approves or refuses.
+The read token is made when the tool collects it, which only the tool that
+started the sign-in can do, and is listed in the Access panel as "Command
+line". A request runs out after ten minutes. Without a browser to hand (a
+build machine), use `BEEDUCK_TOKEN` or `beeduck trust --token <token>` with a
+token from the Access panel.
 
 `beeduck.json` (settings) and `beeduck.lock` (the version and checksum of every
 pulled file) are meant to be committed; `init` adds `.beeduck-token` to
@@ -410,8 +419,7 @@ of git once when the game is run from the Godot editor.
 
 ## Not built yet
 
-Sign-in for the command-line tool through the browser (it takes a token for
-now), billing, filtering reports by their labels, a check run on demand from
+Billing, filtering reports by their labels, a check run on demand from
 CI, custom grammars and a dialogue format (a separate project; until then
 nothing here is specific to dialogue), uploading a grammar from the editor
 (grammars are added at build time for now), and running the parser off the
