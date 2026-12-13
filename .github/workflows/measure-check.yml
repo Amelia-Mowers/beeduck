@@ -1,0 +1,71 @@
+# A measurement, not a check anyone relies on. It answers one question from the
+# design notes: what does it cost, in waiting and in Actions minutes, to start a
+# runner on demand, get Godot, import a project and run the engine headless once?
+# It runs only when started by hand.
+name: Measure an on-demand engine check
+on:
+  workflow_dispatch:
+    inputs:
+      cache:
+        description: Keep Godot and the import between runs
+        type: boolean
+        default: true
+permissions:
+  contents: read
+env:
+  GODOT_VERSION: 4.7.2-stable
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Start the clock
+        run: echo "T0=$(date +%s.%N)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+      - name: Note checkout
+        run: echo "T_CHECKOUT=$(date +%s.%N)" >> "$GITHUB_ENV"
+      - name: Cached Godot and import
+        if: inputs.cache
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/godot
+            godot/.godot
+          key: godot-${{ env.GODOT_VERSION }}-import-${{ hashFiles('godot/project.godot') }}
+      - name: Get Godot
+        run: |
+          if [ ! -x ~/godot/godot ]; then
+            mkdir -p ~/godot
+            curl -sSL -o /tmp/godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+            unzip -q /tmp/godot.zip -d /tmp/godot
+            mv /tmp/godot/Godot_v${GODOT_VERSION}_linux.x86_64 ~/godot/godot
+            echo "FETCHED=yes" >> "$GITHUB_ENV"
+          else
+            echo "FETCHED=no (from cache)" >> "$GITHUB_ENV"
+          fi
+          echo "T_GODOT=$(date +%s.%N)" >> "$GITHUB_ENV"
+      - name: Import the project
+        run: |
+          ~/godot/godot --headless --path godot --import > /tmp/import.log 2>&1 || { tail -30 /tmp/import.log; exit 1; }
+          echo "T_IMPORT=$(date +%s.%N)" >> "$GITHUB_ENV"
+      - name: Run the engine once, headless
+        env:
+          SCHEMA_CASES: ${{ github.workspace }}/test/schema-cases.json
+        run: |
+          ~/godot/godot --headless --path godot res://tests/schema_probe.tscn > /tmp/run.log 2>&1 || { tail -30 /tmp/run.log; exit 1; }
+          echo "T_RUN=$(date +%s.%N)" >> "$GITHUB_ENV"
+          curl -s -o /dev/null -w "REACH=%{time_total}\n" https://beeduck.app/api/health >> "$GITHUB_ENV"
+      - name: Say what it took
+        run: |
+          span() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%.1f", b - a }'; }
+          {
+            echo "| Step | Seconds |"
+            echo "|---|---|"
+            echo "| Checkout | $(span "$T0" "$T_CHECKOUT") |"
+            echo "| Cache restore and Godot (fetched: $FETCHED) | $(span "$T_CHECKOUT" "$T_GODOT") |"
+            echo "| Import | $(span "$T_GODOT" "$T_IMPORT") |"
+            echo "| Engine run | $(span "$T_IMPORT" "$T_RUN") |"
+            echo "| One request to beeduck.app | $REACH |"
+            echo "| All steps | $(span "$T0" "$T_RUN") |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
