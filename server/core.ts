@@ -359,6 +359,14 @@ export function createCore(db: Db, options: Options) {
         return json(200, { project: { id: project.id, name: project.name, version: currentVersion(project) }, isOwner, members, snapshots });
       }
 
+      case 'PATCH projects/:id': {
+        if (!isOwner) throw new HttpError(403, 'Only the owner can rename a project');
+        const { name } = await readBody(request);
+        if (typeof name !== 'string' || name.trim().length === 0 || name.length > 80) throw new HttpError(400, 'Name must be 1-80 characters');
+        db.prepare('UPDATE projects SET name = ? WHERE id = ?').run(name.trim(), project.id);
+        return json(200, { name: name.trim() });
+      }
+
       case 'DELETE projects/:id': {
         if (!isOwner) throw new HttpError(403, 'Only the owner can delete a project');
         rooms.drop(project.id);

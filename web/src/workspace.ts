@@ -184,12 +184,13 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   const tabButtons = {} as Record<Tab, HTMLButtonElement>;
   const tabButton = (name: Tab, glyph: Parameters<typeof icon>[0], label: string): HTMLButtonElement =>
     tabButtons[name] = h('button', { type: 'button', class: 'tool', 'aria-pressed': 'false', onclick: () => showTab(tab === name ? null : name) }, icon(glyph), h('span', { class: 'label' }, label));
+  const projectTitle = h('span', { class: 'project-title' }, info.project.name);
   const shell = h('div', { class: 'workspace' },
     h('header', { class: 'topbar' },
       iconButton('menu', 'Show or hide files', () => shell.classList.toggle('files-open'), 'only-narrow'),
       h('a', { class: 'brand', href: '#/', title: 'All projects' }, h('img', { src: '/logo.svg', alt: 'BeeDuck', width: '22', height: '22' }), h('span', { class: 'brand-name' }, 'BeeDuck')),
       h('span', { class: 'sep', 'aria-hidden': 'true' }, '/'),
-      h('span', { class: 'project-title' }, info.project.name),
+      projectTitle,
       status, peers, h('span', { class: 'spacer' }),
       tabButton('history', 'clock', 'History'), tabButton('snapshots', 'tag', 'Snapshots'), tabButton('types', 'braces', 'File types'), tabButton('access', 'people', 'Access'),
       accountMenu(user)),
@@ -798,6 +799,13 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
             } catch (e) { toast(errorMessage(e), { error: true }); }
             await renderPanel();
           })))),
+        info.isOwner && h('h3', {}, 'Project name'),
+        info.isOwner && inlineForm({ label: 'New name', placeholder: info.project.name, action: 'Rename', hint: 'Only the name changes. The project ID, links and tokens stay the same.', submit: async (name) => {
+          ({ name } = await api('PATCH', `/projects/${projectId}`, { name }));
+          projectTitle.textContent = name;
+          toast(`Renamed to ${name}.`);
+          await renderPanel();
+        } }),
         info.isOwner && h('div', { class: 'danger-zone' },
           h('h3', {}, 'Delete project'),
           h('p', { class: 'note' }, 'Deletes every file, all history and every token, for everyone. This cannot be undone; export a zip first if you may want it.'),

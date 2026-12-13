@@ -336,6 +336,19 @@ test('members can be removed, and lose their live connection', async () => {
   assert.equal((await call('POST', `/api/projects/${projectId}/members`, { cookie: mia, body: { login: 'sam' } })).status, 200);
 });
 
+test('the owner can rename a project; the ID and tokens stay as they were', async () => {
+  const made = (await call('POST', '/api/projects', { cookie: mia, body: { name: 'Working title' } })).data.project.id;
+  await call('POST', `/api/projects/${made}/members`, { cookie: mia, body: { login: 'sam' } });
+  const token = (await call('POST', `/api/projects/${made}/tokens`, { cookie: mia, body: { label: 'game' } })).data.token;
+  assert.equal((await call('PATCH', `/api/projects/${made}`, { cookie: sam, body: { name: 'Mine now' } })).status, 403);
+  assert.equal((await call('PATCH', `/api/projects/${made}`, { cookie: mia, body: { name: '   ' } })).status, 400);
+  assert.equal((await call('PATCH', `/api/projects/${made}`, { cookie: mia, body: { name: 'x'.repeat(81) } })).status, 400);
+  assert.equal((await call('PATCH', `/api/projects/${made}`, { cookie: mia, body: { name: ' Slime Quest ' } })).data.name, 'Slime Quest');
+  assert.equal((await call('GET', `/api/projects/${made}`, { cookie: sam })).data.project.name, 'Slime Quest');
+  assert.equal((await call('GET', `/raw/${made}/manifest`, { headers: { authorization: `Bearer ${token}` } })).status, 200);
+  await call('DELETE', `/api/projects/${made}`, { cookie: mia });
+});
+
 test('only the owner can delete a project, and nothing of it is left', async () => {
   const made = (await call('POST', '/api/projects', { cookie: mia, body: { name: 'Throwaway' } })).data.project.id;
   await call('POST', `/api/projects/${made}/members`, { cookie: mia, body: { login: 'sam' } });
