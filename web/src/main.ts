@@ -75,11 +75,25 @@ async function projectsView(user: User, limits?: { projects: number; plan: strin
   if (!projects.length) create.querySelector('input')?.focus();
 }
 
-type Account = { login: string; provider: string; plan: 'free' | 'paid'; admin: number; created_at: number; projects: number };
+type Account = {
+  login: string; provider: string; plan: 'free' | 'paid'; admin: number; created_at: number; projects: number;
+  seen_at: number | null; files: number; bytes: number; subscribed: boolean; billing_status: string | null; paid_until: number | null; cancels: boolean;
+};
+const shortDay = (time: number): string => new Date(time).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+/** A size of text, small or large. */
+const textSize = (bytes: number): string => (bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : megabytes(bytes));
+/** What an account's subscription is doing, in a few words. */
+function subscriptionState(account: Account): string {
+  if (!account.subscribed) return account.billing_status === 'canceled' ? 'Ended' : '';
+  const until = account.paid_until ? shortDay(account.paid_until) : '';
+  if (account.cancels) return `Ends ${until}`;
+  if (account.billing_status === 'past_due') return 'Payment failed, retrying';
+  return until ? `Renews ${until}` : 'Active';
+}
 
 /** The admin page: every account on this server, and what each is allowed. */
 async function adminView(user: User): Promise<void> {
-  const { accounts, total, plans } = await api<{ accounts: Account[]; total: number; plans: boolean }>('GET', '/accounts');
+  const { accounts, total, plans, sells } = await api<{ accounts: Account[]; total: number; plans: boolean; sells: boolean }>('GET', '/accounts');
   const error = h('p', { class: 'field-error', role: 'alert', hidden: true });
   const change = async (login: string, body: { plan?: string; admin?: boolean }): Promise<void> => {
     try { await api('PATCH', `/accounts/${encodeURIComponent(login)}`, body); await adminView(user); }
@@ -89,30 +103,36 @@ async function adminView(user: User): Promise<void> {
     for (const row of body.children) (row as HTMLElement).hidden = !(row as HTMLElement).dataset.login!.includes(filter.value.trim().toLowerCase());
   } });
   const body = h('tbody', {}, ...accounts.map((account) => {
-    const plan = h('select', { 'aria-label': `Plan for ${account.login}`, disabled: Boolean(account.admin), title: account.admin ? 'Admins always have the paid limits' : '', onchange: () => void change(account.login, { plan: plan.value }) },
+    const plan = h('select', { 'aria-label': `Plan for ${account.login}`, disabled: Boolean(account.admin) || account.subscribed, title: account.admin ? 'Admins always have the paid limits' : account.subscribed ? 'This account pays for its plan' : '', onchange: () => void change(account.login, { plan: plan.value }) },
       h('option', { value: 'free' }, 'Free'), h('option', { value: 'paid' }, 'Paid'));
     plan.value = account.admin ? 'paid' : account.plan;
+    const state = subscriptionState(account);
     const admin = h('input', { type: 'checkbox', 'aria-label': `${account.login} is an admin`, checked: Boolean(account.admin), disabled: account.login === user.login,
       title: account.login === user.login ? 'You cannot remove your own admin rights' : '', onchange: () => void change(account.login, { admin: admin.checked }) });
+    // The day last used is kept as a day in UTC, so it is shown as that day wherever the admin is.
     return h('tr', { 'data-login': account.login.toLowerCase() },
       h('th', { scope: 'row' }, account.login, account.login === user.login ? h('span', { class: 'pill' }, 'you') : ''),
       h('td', {}, PROVIDER_NAMES[account.provider] ?? account.provider),
-      h('td', {}, new Date(account.created_at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })),
+      h('td', {}, shortDay(account.created_at)),
+      h('td', {}, account.seen_at ? new Date(account.seen_at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' }) : h('span', { class: 'faint' }, 'Not lately')),
       h('td', { class: 'num' }, String(account.projects)),
-      h('td', {}, plan), h('td', {}, admin));
+      h('td', { class: 'num' }, account.files ? `${textSize(account.bytes)} in ${account.files.toLocaleString()} ${account.files === 1 ? 'file' : 'files'}` : h('span', { class: 'faint' }, 'None')),
+      h('td', {}, plan),
+      ...(sells ? [h('td', {}, state ? (account.billing_status === 'past_due' ? h('span', { class: 'pill bad' }, state) : state) : h('span', { class: 'faint' }, 'None'))] : []),
+      h('td', {}, admin));
   }));
   page(
     h('header', { class: 'topbar' }, h('a', { class: 'brand', href: '#/' }, h('img', { src: '/logo.svg', alt: '', width: '22', height: '22' }), 'BeeDuck'), h('span', { class: 'spacer' }), accountMenu(user)),
     h('main', { class: 'admin-page' },
       h('p', {}, h('a', { href: '#/' }, 'Projects'), ' / Accounts'),
       h('h1', {}, 'Accounts'),
-      h('p', { class: 'note' }, `${total === 1 ? '1 account' : `${total} accounts`}, ${accounts.filter((a) => a.plan === 'paid' && !a.admin).length} paid, ${accounts.filter((a) => a.admin).length} admin.`,
+      h('p', { class: 'note' }, `${total === 1 ? '1 account' : `${total} accounts`}, ${accounts.filter((a) => a.plan === 'paid' && !a.admin).length} paid${sells ? ` (${accounts.filter((a) => a.subscribed).length} by subscription)` : ''}, ${accounts.filter((a) => a.admin).length} admin.`,
         plans ? ' Admins always have the paid limits.' : ' This server does not hold accounts to the free limits, so plans change nothing here.',
         total > accounts.length ? ` Showing the newest ${accounts.length}.` : ''),
       h('label', { for: 'account-filter', class: 'sr-only' }, 'Find a login'), filter,
       error,
       h('div', { class: 'table-scroll' }, h('table', { class: 'accounts' },
-        h('thead', {}, h('tr', {}, ...['Login', 'Signs in with', 'Joined', 'Projects', 'Plan', 'Admin'].map((name) => h('th', { scope: 'col', class: name === 'Projects' ? 'num' : '' }, name)))),
+        h('thead', {}, h('tr', {}, ...['Login', 'Signs in with', 'Joined', 'Last used', 'Projects', 'Text in files', 'Plan', ...(sells ? ['Subscription'] : []), 'Admin'].map((name) => h('th', { scope: 'col', class: name === 'Projects' || name === 'Text in files' ? 'num' : '' }, name)))),
         body))));
 }
 

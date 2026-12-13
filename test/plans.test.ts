@@ -162,7 +162,20 @@ test('plans: an admin sees every account, sets plans and admins, and is never he
   const listed = (await call('GET', '/api/accounts', { cookie: boss })).data;
   assert.equal(listed.total, listed.accounts.length);
   assert.deepEqual(listed.accounts.find((a: { login: string }) => a.login === 'boss') && { ...listed.accounts.find((a: { login: string }) => a.login === 'boss'), created_at: 0 },
-    { login: 'boss', provider: 'dev', plan: 'free', admin: 1, created_at: 0, projects: 6 });
+    { login: 'boss', provider: 'dev', plan: 'free', admin: 1, created_at: 0, projects: 6, billing_status: null, paid_until: null, subscribed: false, cancels: false,
+      seen_at: Math.floor(Date.now() / 86_400_000) * 86_400_000, files: 0, bytes: 0 });
+  assert.equal(listed.sells, false);
+  assert.equal('id' in listed.accounts[0], false, 'no internal ids leave the server');
+
+  // What an account holds: the text now in the projects it owns, not their history and not what was deleted.
+  const games = (await call('GET', '/api/projects', { cookie: boss })).data.projects as { id: string }[];
+  const client = await helpers.connect(server.base, games[0].id, boss);
+  const bossRow = async () => (await call('GET', '/api/accounts', { cookie: boss })).data.accounts.find((a: { login: string }) => a.login === 'boss');
+  client.doc.transact(() => { client.write('a.txt', 'héllo'); client.write('b.txt', '12345678'); });
+  await helpers.eventually(async () => assert.deepEqual([(await bossRow()).files, (await bossRow()).bytes], [2, 14]));
+  client.write('b.txt', '12');
+  await helpers.eventually(async () => assert.deepEqual([(await bossRow()).files, (await bossRow()).bytes], [2, 8], 'an earlier, longer version is not counted'));
+  client.close();
 
   assert.equal((await call('PATCH', '/api/accounts/fay', { cookie: boss, body: { plan: 'paid' } })).status, 200);
   assert.equal((await call('GET', '/api/me', { cookie: fay })).data.limits.plan, 'paid');

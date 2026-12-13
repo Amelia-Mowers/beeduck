@@ -233,3 +233,30 @@ test('billing: a subscription Stripe no longer knows, as after moving from the s
   assert.equal((await call('POST', '/api/billing-checkout', { cookie: ivy.cookie, body: { period: 'monthly' } })).status, 200, 'and can subscribe afresh');
   assert.equal('customer' in asked.findLast((request) => request.path === '/checkout/sessions')!.body, false, 'without the old customer');
 });
+
+test('billing: an admin sees who subscribes and in what state, and cannot set a subscriber\'s plan by hand', async () => {
+  const boss = await person('boss');
+  const { DatabaseSync } = await import('node:sqlite');
+  const { join } = await import('node:path');
+  if (helpers.TARGET === 'worker') return; // making an admin there needs the key route, which the plans tests cover
+  const db = new DatabaseSync(join(server.dir, 'test.db'));
+  db.exec("UPDATE users SET admin = 1 WHERE login = 'boss'");
+  db.close();
+  const jo = await person('jo');
+  const sub = subscription('sub_jo', jo.id);
+  sub.cancel_at_period_end = true;
+  await event('customer.subscription.created', sub);
+  const listed = (await call('GET', '/api/accounts', { cookie: boss.cookie })).data;
+  assert.equal(listed.sells, true);
+  const row = listed.accounts.find((a: { login: string }) => a.login === 'jo');
+  assert.deepEqual([row.plan, row.subscribed, row.billing_status, row.cancels, row.paid_until > Date.now()], ['paid', true, 'active', true, true]);
+  assert.equal('stripe_customer' in row || 'stripe_subscription' in row, false, 'the payment service\'s references stay on the server');
+  assert.equal((await call('PATCH', '/api/accounts/jo', { cookie: boss.cookie, body: { plan: 'free' } })).status, 409);
+  assert.equal((await jo.billing()).plan, 'paid');
+  // Once the subscription has ended the plan is the admin's to set again.
+  sub.status = 'canceled';
+  await event('customer.subscription.deleted', sub);
+  assert.equal((await call('PATCH', '/api/accounts/jo', { cookie: boss.cookie, body: { plan: 'paid' } })).status, 200);
+  const after = (await call('GET', '/api/accounts', { cookie: boss.cookie })).data.accounts.find((a: { login: string }) => a.login === 'jo');
+  assert.deepEqual([after.plan, after.subscribed, after.billing_status], ['paid', false, 'canceled']);
+});

@@ -98,17 +98,18 @@ input::placeholder { color: var(--muted); opacity: .8; }
 .plan-card p { margin: 0; }
 .plan-allows { margin: 0; padding-left: 1.2em; display: grid; gap: 2px; }
 .link-code { font-family: var(--mono, ui-monospace, monospace); font-size: 2rem; letter-spacing: 0.12em; font-weight: 600; margin: 0; padding: 14px 18px; justify-self: start; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
-.admin-page { max-width: 52rem; margin: 0 auto; padding: 32px 20px 40px; display: grid; gap: 14px; align-content: start; }
+.admin-page { max-width: 72rem; margin: 0 auto; padding: 32px 20px 40px; display: grid; gap: 14px; align-content: start; }
 .admin-page input[type=search] { max-width: 20rem; }
 .table-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
 .accounts { width: 100%; border-collapse: collapse; }
-.accounts th, .accounts td { padding: 8px 14px; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--line); font-weight: 400; }
+.accounts th, .accounts td { padding: 8px 10px; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--line); font-weight: 400; }
 .accounts thead th { color: var(--muted); font-size: 13px; }
 .accounts tbody tr:last-child > * { border-bottom: 0; }
 .accounts tbody th { font-weight: 600; }
 .accounts tbody th .pill { margin-left: 8px; font-weight: 400; }
 .accounts .num { text-align: right; font-variant-numeric: tabular-nums; }
 .accounts select { min-height: 0; padding: 3px 8px; }
+.accounts .faint { color: var(--muted); }
 .lede { color: var(--muted); font-size: 16px; }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
 .empty-note { color: var(--muted); }

@@ -48,6 +48,7 @@ type SyncPass = Who & { projectId: string };
 type Project = { id: string; name: string; owner_id: number; version: number; role: Role };
 
 const SESSION_DAYS = 30;
+const DAY_MS = 86_400_000;
 /** Sign-in attempts allowed per client address per minute. */
 const SIGN_IN_LIMIT = 30;
 const MAX_BODY_BYTES = 64 * 1024;
@@ -153,8 +154,11 @@ export function createCore(db: Db, options: Options) {
     if (!token) return null;
     const session = sha256(token);
     const row = db.prepare(`
-      SELECT u.id, u.login, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id
-      WHERE s.token_hash = ? AND s.expires_at > ?`).get(session, Date.now()) as (User & { expires_at: number }) | undefined;
+      SELECT u.id, u.login, u.seen_at, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id
+      WHERE s.token_hash = ? AND s.expires_at > ?`).get(session, Date.now()) as (User & { expires_at: number; seen_at: number | null }) | undefined;
+    // Note the day, once a day: enough to tell a used account from an abandoned one, and one write a day at most.
+    const today = Math.floor(Date.now() / DAY_MS) * DAY_MS;
+    if (row && row.seen_at !== today) db.prepare('UPDATE users SET seen_at = ? WHERE id = ?').run(today, row.id);
     return row ? { user: { id: row.id, login: row.login }, session, expiresAt: row.expires_at } : null;
   }
 
@@ -331,10 +335,27 @@ export function createCore(db: Db, options: Options) {
       case 'GET accounts': {
         if (!isAdmin(requireUser(request).id)) throw new HttpError(404, 'Not found');
         const accounts = db.prepare(`
-          SELECT u.login, u.provider, u.plan, u.admin, u.created_at,
+          SELECT u.id, u.login, u.provider, u.plan, u.admin, u.created_at, u.seen_at,
+            u.stripe_subscription IS NOT NULL AS subscribed, u.billing_status, u.paid_until, u.cancels,
             (SELECT COUNT(*) FROM projects p WHERE p.owner_id = u.id) AS projects
-          FROM users u ORDER BY u.created_at DESC LIMIT 1000`).all();
-        return json(200, { accounts, total: count('SELECT COUNT(*) AS n FROM users'), plans: Boolean(options.plans) });
+          FROM users u ORDER BY u.created_at DESC LIMIT 1000`).all() as Record<string, unknown>[];
+        // The text now in each account's projects: for every file, its newest version, unless that is a deletion.
+        const held = new Map((db.prepare(`
+          SELECT p.owner_id AS owner, COUNT(*) AS files, COALESCE(SUM(LENGTH(CAST(f.content AS BLOB))), 0) AS bytes
+          FROM file_versions f JOIN projects p ON p.id = f.project_id
+          WHERE f.content IS NOT NULL
+            AND f.version = (SELECT MAX(g.version) FROM file_versions g WHERE g.project_id = f.project_id AND g.path = f.path)
+          GROUP BY p.owner_id`).all() as { owner: number; files: number; bytes: number }[]).map((row) => [row.owner, row]));
+        // An account not seen since this was first recorded has at least its last sign-in, while that session lasts.
+        const signedIn = new Map((db.prepare('SELECT user_id, MAX(expires_at) AS latest FROM sessions GROUP BY user_id').all() as { user_id: number; latest: number }[])
+          .map((row) => [row.user_id, Math.floor((row.latest - SESSION_DAYS * DAY_MS) / DAY_MS) * DAY_MS]));
+        return json(200, {
+          accounts: accounts.map(({ id, seen_at, subscribed, cancels, ...account }) => ({
+            ...account, subscribed: Boolean(subscribed), cancels: Boolean(cancels), seen_at: seen_at ?? signedIn.get(id as number) ?? null,
+            files: held.get(id as number)?.files ?? 0, bytes: held.get(id as number)?.bytes ?? 0,
+          })),
+          total: count('SELECT COUNT(*) AS n FROM users'), plans: Boolean(options.plans), sells,
+        });
       }
 
       case 'PATCH accounts/:id': {
@@ -345,6 +366,8 @@ export function createCore(db: Db, options: Options) {
         const { plan, admin } = await readBody(request);
         if (plan !== undefined) {
           if (plan !== 'paid' && plan !== 'free') throw new HttpError(400, 'A plan is "paid" or "free"');
+          // A subscriber's plan follows the subscription; changing it here would be undone by the next word from the payment service.
+          if (count('SELECT COUNT(*) AS n FROM users WHERE id = ? AND stripe_subscription IS NOT NULL', other.id)) throw new HttpError(409, 'This account pays for its plan. It ends when the subscription does.');
           db.prepare('UPDATE users SET plan = ? WHERE id = ?').run(plan, other.id);
         }
         if (admin !== undefined) {

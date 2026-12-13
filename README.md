@@ -125,8 +125,11 @@ or VAT. This server holds no card details.
 
 An admin is an account that runs the server. Admins get an Accounts page (the
 account menu, or `/app#/admin`) listing every account with how it signs in,
-when it joined and how many projects it owns, and can set each account's plan
-and make other accounts admins. An admin always has the paid limits, and
+when it joined, the day it was last used, how many projects it owns and how
+much text they hold, and, on a server that sells a plan, the state of its
+subscription. Admins can set each account's plan and make other accounts
+admins. A subscriber's plan follows the subscription and cannot be set by
+hand. An admin always has the paid limits, and
 cannot remove their own admin rights. To everyone else the page and its
 routes (`GET /api/accounts`, `PATCH /api/accounts/<login>`) answer 404.
 
