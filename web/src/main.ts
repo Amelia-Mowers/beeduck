@@ -30,14 +30,15 @@ function signInView(devLogin: boolean, providers: string[]): void {
   // Sign-in leaves for the provider and comes back; a failed return says so in the address.
   const failed = new URLSearchParams(location.search).get('signin') === 'failed';
   if (failed) history.replaceState(null, '', location.pathname + location.hash);
-  page(h('main', { class: 'welcome' },
-    h('h1', {}, 'BeeDuck'),
-    h('p', { class: 'lede' }, 'Write game dialogue and data together in the browser. Your engine reads the result.'),
-    h('section', { class: 'card' },
+  page(h('main', { class: 'signin-page' },
+    h('section', { class: 'card signin-card' },
+      h('a', { class: 'signin-brand', href: '/' }, h('img', { src: '/logo.svg', alt: '', width: '56', height: '56' })),
+      h('h1', {}, 'Sign in to BeeDuck'),
       failed ? h('p', { class: 'field-error', role: 'alert' }, 'Sign-in did not finish. Nothing was changed; try again.') : '',
       providers.length ? h('div', { class: 'providers' }, ...providers.map((name) => h('a', { class: `signin signin-${name}`, href: `/auth/${name}` }, brandMark(name), h('span', {}, `Continue with ${PROVIDER_NAMES[name] ?? name}`)))) : '',
       devLogin ? form : '',
-      !devLogin && !providers.length ? h('p', {}, 'Sign-in with Google and GitHub is not set up on this server yet. To use it locally, start it with ', h('code', {}, 'npm run dev'), '.') : '')));
+      !devLogin && !providers.length ? h('p', {}, 'Sign-in with Google and GitHub is not set up on this server yet. To use it locally, start it with ', h('code', {}, 'npm run dev'), '.') : '',
+      providers.length ? h('p', { class: 'note' }, 'Your account is made the first time you sign in. BeeDuck keeps only a user name taken from that account.') : '')));
   if (devLogin) form.querySelector('input')?.focus();
 }
 

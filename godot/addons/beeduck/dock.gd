@@ -9,6 +9,8 @@ extends VBoxContainer
 
 const CONFIG_FILE := "beeduck.json"
 const TOKEN_FILE := ".beeduck-token"
+## Where projects live unless someone runs their own server.
+const DEFAULT_SERVER := "https://beeduck.app"
 const SOURCES := [
 	["Automatic (cloud when a token is saved)", ""],
 	["Local copy", "local"],
@@ -40,8 +42,9 @@ func _init() -> void:
 	name = "BeeDuck"
 	add_theme_constant_override("separation", 6)
 
-	server_edit.placeholder_text = "https://beeduck.example"
-	_row("Server", server_edit)
+	server_edit.placeholder_text = DEFAULT_SERVER
+	server_edit.tooltip_text = "Leave as it is to use beeduck.app. If you run your own BeeDuck server, enter its address."
+	_row("Server (change only if you host your own)", server_edit)
 	project_edit.placeholder_text = "filled in from the token"
 	_row("Project ID", project_edit)
 
@@ -134,6 +137,8 @@ static func token_project(token: String) -> String:
 func load_form() -> void:
 	var config: Dictionary = _config()
 	server_edit.text = str(config.get("server", ""))
+	if server_edit.text.strip_edges() == "":
+		server_edit.text = DEFAULT_SERVER
 	project_edit.text = str(config.get("project", ""))
 	token_edit.text = ""
 	var wanted: String = str(ProjectSettings.get_setting("beeduck/source", ""))
@@ -185,6 +190,9 @@ func _say(message: String, problem: bool = false) -> void:
 
 ## Checks the form. Returns "" when it can be used, or what is wrong.
 func _problem(need_token: bool) -> String:
+	# An emptied address means the default one.
+	if server_edit.text.strip_edges() == "":
+		server_edit.text = DEFAULT_SERVER
 	var server: String = server_edit.text.strip_edges()
 	var project: String = project_edit.text.strip_edges()
 	var typed: String = token_edit.text.strip_edges()

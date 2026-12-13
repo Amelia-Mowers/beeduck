@@ -1,6 +1,6 @@
 // Bundles the web app into web/dist, which the server serves as static files.
 import { build } from 'esbuild';
-import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { PACKAGED } from './grammars.mjs';
 
@@ -39,7 +39,15 @@ if (import.meta.main) {
   });
   // The site is the root page; the app is the page at /app.
   await cp(join(web, 'app.html'), join(dist, 'app.html'));
-  for (const file of ['index.html', 'site.css', 'site.js', 'poster.jpg', 'trailer.mp4']) await cp(join(web, 'site', file), join(dist, file));
+  for (const file of ['index.html', 'site.css', 'site.js', 'poster.jpg', 'trailer.mp4', 'docs']) await cp(join(web, 'site', file), join(dist, file), { recursive: true });
+  // The Godot addon as a download: a zip holding addons/beeduck, ready to drop into a game's folder.
+  const { zip } = await import('../server/zip.ts');
+  const addon = join(web, '../godot/addons/beeduck');
+  const addonFiles = new Map();
+  for (const name of (await readdir(addon)).sort()) {
+    if (!name.endsWith('.uid')) addonFiles.set(`addons/beeduck/${name}`, await readFile(join(addon, name), 'utf8'));
+  }
+  await writeFile(join(dist, 'beeduck-godot-addon.zip'), zip(addonFiles));
   // Cloudflare serves these files itself and reads the headers for them from this list; the Node server adds the same ones.
   const { PAGE_HEADERS, HTTPS_ONLY } = await import('../shared/headers.ts');
   await writeFile(join(dist, '_headers'), `/*\n${Object.entries({ ...PAGE_HEADERS, ...HTTPS_ONLY }).map(([name, value]) => `  ${name}: ${value}`).join('\n')}\n`);

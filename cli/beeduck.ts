@@ -17,6 +17,8 @@ export const LOCK_FILE = 'beeduck.lock';
 export const TOKEN_FILE = '.beeduck-token';
 
 type Config = { server: string; project: string; dir: string };
+/** Where projects live unless someone runs their own server. */
+const DEFAULT_SERVER = 'https://beeduck.app';
 type ManifestFile = { path: string; size: number; sha256: string; type?: string; format?: string; live?: boolean };
 /** What a pulled file is, so the game can read it without guessing from its name. */
 type FileKind = { type: string; format: string; live: boolean };
@@ -63,7 +65,7 @@ async function localHash(file: string): Promise<string | null> {
 
 async function loadConfig(cwd: string): Promise<Config> {
   const config = await readJson<Config>(join(cwd, CONFIG_FILE));
-  if (!config) throw new CliError(`No ${CONFIG_FILE} here. Run "beeduck init --server <url> --project <id>" in your game repo first.`);
+  if (!config) throw new CliError(`No ${CONFIG_FILE} here. Run "beeduck init --project <id>" in your game repo first.`);
   if (!config.server || !config.project || !config.dir) throw new CliError(`${CONFIG_FILE} needs "server", "project" and "dir".`);
   return config;
 }
@@ -170,12 +172,13 @@ const list = (title: string, paths: string[], out: (line: string) => void): void
 // ---- commands ---------------------------------------------------------------
 
 async function init(cwd: string, flags: Flags, out: (line: string) => void): Promise<void> {
-  if (typeof flags.server !== 'string' || typeof flags.project !== 'string') {
-    throw new CliError('Usage: beeduck init --server <url> --project <id> [--dir content]');
+  if (typeof flags.project !== 'string' || flags.server === true) {
+    throw new CliError(`Usage: beeduck init --project <id> [--server <url>] [--dir content]\nThe server is ${DEFAULT_SERVER} unless you name your own.`);
   }
+  flags.server ??= DEFAULT_SERVER;
   let server: URL;
   try {
-    server = new URL(flags.server);
+    server = new URL(flags.server as string);
   } catch {
     throw new CliError(`--server must be a full address such as http://127.0.0.1:4477, got "${flags.server}".`);
   }

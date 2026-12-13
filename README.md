@@ -143,7 +143,7 @@ repo:
 
 ```sh
 alias beeduck="node /path/to/beeduck/cli/beeduck.ts"
-beeduck init --server http://127.0.0.1:4477 --project <project id>
+beeduck init --project <project id>      # add --server <url> if you host your own
 echo "<read token from the Access panel>" > .beeduck-token
 beeduck status                 # what changed upstream, what you edited locally
 beeduck pull                   # write the files into content/ and update beeduck.lock
@@ -161,8 +161,8 @@ Copy `godot/addons/beeduck` into your game's `addons/` folder and enable the
 plugin; it adds a `BeeDuck` autoload. It reads the same `beeduck.json` and
 `.beeduck-token` the command-line tool uses, from the project root.
 
-The plugin also adds a **BeeDuck** panel to the editor's docks. Enter the
-server, paste a read token (the project ID is filled in from it), pick the
+The plugin also adds a **BeeDuck** panel to the editor's docks. The server is
+https://beeduck.app unless you enter your own; paste a read token (the project ID is filled in from it), pick the
 content source, then **Test connection** and **Save**. The token goes to
 `.beeduck-token`, which the panel adds to `.gitignore`; it is never written to
 `project.godot` and is not shown again after saving.

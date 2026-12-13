@@ -1,4 +1,5 @@
 /* The site at the root address. Same palette and typeface as the app, light or dark with the reader's system. */
+@font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 100 800; font-display: swap; src: url("/fonts/jetbrains-mono-latin.woff2") format("woff2"); }
 @font-face { font-family: "Nunito"; font-style: normal; font-weight: 200 1000; font-display: swap; src: url("/fonts/nunito-latin.woff2") format("woff2"); }
 :root {
   color-scheme: light dark;
@@ -39,3 +40,18 @@ footer { padding-top: 22px; padding-bottom: 40px; border-top: 1px solid var(--li
   nav a:not(.button) { display: none; }
   .lead p { font-size: 18px; }
 }
+
+/* Documentation pages. */
+nav a[aria-current="page"] { color: var(--ink); }
+.doc { max-width: 46rem; padding-top: 5vh; padding-bottom: 56px; }
+.doc h1 { font-size: clamp(30px, 4.6vw, 44px); }
+.doc h2 { margin: 40px 0 10px; font-size: 24px; }
+.doc h3 { margin: 0 0 8px; font-size: 17px; font-weight: 800; }
+.doc .intro { font-size: 19px; color: var(--muted); }
+.doc li { margin: 6px 0; }
+.doc ol, .doc ul { padding-left: 1.4em; }
+.doc code { font: 500 .9em/1.5 "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace; background: var(--surface); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; }
+.doc pre { margin: 12px 0; padding: 14px 16px; overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+.doc pre code { background: none; border: 0; padding: 0; }
+.shot { display: block; width: 100%; height: auto; margin: 16px 0; border-radius: 10px; border: 1px solid var(--line); }
+.aside { margin: 18px 0; padding: 16px 20px 8px; border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 10px; background: var(--surface); }

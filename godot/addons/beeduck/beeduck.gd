@@ -28,6 +28,8 @@ signal status_changed
 
 const CONFIG_PATH := "res://beeduck.json"
 const TOKEN_PATH := "res://.beeduck-token"
+## Where projects live unless beeduck.json or BEEDUCK_SERVER names another server.
+const DEFAULT_SERVER := "https://beeduck.app"
 const LOCK_PATH := "res://beeduck.lock"
 const PLUGIN_VERSION := "0.0.1"
 ## What a file is comes from the project's file types: the server says, for
@@ -221,6 +223,8 @@ func _load_config() -> void:
 		_server = OS.get_environment("BEEDUCK_SERVER")
 	if OS.get_environment("BEEDUCK_PROJECT") != "":
 		_project = OS.get_environment("BEEDUCK_PROJECT")
+	if _server.strip_edges() == "":
+		_server = DEFAULT_SERVER
 	_server = _server.trim_suffix("/")
 	_token = OS.get_environment("BEEDUCK_TOKEN").strip_edges()
 	if _token == "" and FileAccess.file_exists(TOKEN_PATH):

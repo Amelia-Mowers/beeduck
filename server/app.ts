@@ -2,6 +2,7 @@
 // shared core (core.ts), serves the built web app from disk, and upgrades
 // /sync connections to WebSockets.
 import { createServer, type IncomingMessage, type Server } from 'node:http';
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import { Readable } from 'node:stream';
@@ -16,7 +17,7 @@ export type Options = CoreOptions & { dbPath: string; port?: number; host?: stri
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css',
-  '.json': 'application/json', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.map': 'application/json', '.mp4': 'video/mp4', '.jpg': 'image/jpeg',
+  '.json': 'application/json', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.map': 'application/json', '.mp4': 'video/mp4', '.jpg': 'image/jpeg', '.zip': 'application/zip',
 };
 
 export async function startApp(options: Options): Promise<{ server: Server; port: number; db: Db; close: () => Promise<void> }> {
@@ -38,8 +39,9 @@ export async function startApp(options: Options): Promise<{ server: Server; port
 
   async function staticFile(pathname: string, range: string | null): Promise<Response> {
     const relative = normalize(decodeURIComponent(pathname)).replace(/^[/\\]+/, '');
-    // The app is the page at /app; any other address without a file name is the site's front page.
-    const file = /^app\/?$/.test(relative) ? 'app.html' : relative === '' || !extname(relative) ? 'index.html' : relative;
+    // An address without a file name is a page: /app is app.html, /docs/godot is docs/godot.html. One that names no page is the front page.
+    const page = join(staticDir, `${relative.replace(/[/\\]+$/, '')}.html`);
+    const file = extname(relative) ? relative : relative !== '' && page.startsWith(staticDir + sep) && existsSync(page) ? page.slice(staticDir.length + 1) : 'index.html';
     const full = join(staticDir, file);
     if (!full.startsWith(staticDir + sep)) throw new HttpError(404, 'Not found');
     try {

@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Get started with Godot · BeeDuck</title>
+  <meta name="description" content="Set up BeeDuck in a Godot 4 project: make a project, install the addon, connect it, and read your files from a script.">
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/site.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/"><img src="/logo.svg" alt="" width="34" height="34"><span>Bee<b>Duck</b></span></a>
+    <nav>
+      <a href="/docs/godot" aria-current="page">Get started</a>
+      <a href="https://github.com/Amelia-Mowers/beeduck">GitHub</a>
+      <a class="button" href="/app">Open the app</a>
+    </nav>
+  </header>
+
+  <main class="doc">
+    <h1>Get started with Godot</h1>
+    <p class="intro">By the end of this page a script in your Godot 4 game reads a value from a file in BeeDuck, and the value changes in the running game when you edit the file in the browser. It takes about ten minutes.</p>
+
+    <h2>1. Make a project and a file</h2>
+    <ol>
+      <li><a href="/app">Open the app</a> and sign in with GitHub or Google.</li>
+      <li>Under <b>New project</b>, type a name and choose <b>Create project</b>.</li>
+      <li>Choose <b>New file</b>, name it <code>data/enemies.json</code>, and type this into it:
+<pre><code>{
+  "slime": { "health": 30 }
+}</code></pre>
+      </li>
+    </ol>
+
+    <h2>2. Make a read token</h2>
+    <p>A read token lets your game read the project. It cannot change anything.</p>
+    <ol>
+      <li>In the app, open the <b>Access</b> panel (the people icon at the top right).</li>
+      <li>Under <b>Read tokens</b>, type what the token is for, such as <code>godot-laptop</code>, and choose <b>Create</b>.</li>
+      <li>Choose <b>Copy token</b>. It is shown only once.</li>
+    </ol>
+
+    <h2>3. Install the addon</h2>
+    <ol>
+      <li>Download <a href="/beeduck-godot-addon.zip">beeduck-godot-addon.zip</a> and unzip it.</li>
+      <li>Copy the <code>addons</code> folder from it into your Godot project folder, next to <code>project.godot</code>. You should end up with <code>addons/beeduck/plugin.cfg</code>.</li>
+      <li>In Godot, open <b>Project → Project Settings → Plugins</b> and tick <b>Enabled</b> beside BeeDuck.</li>
+    </ol>
+    <p>A <b>BeeDuck</b> panel appears at the bottom right of the editor, under the Inspector.</p>
+    <img class="shot" src="/docs/godot-panel.jpg" alt="The right half of the Godot editor, with the BeeDuck panel at the bottom right under the Inspector." width="900" height="900" loading="lazy">
+    <div class="aside">
+      <h3>If you cannot see the panel</h3>
+      <ul>
+        <li>Check that the plugin is ticked in <b>Project → Project Settings → Plugins</b>. If BeeDuck is not in that list, the folder is in the wrong place: it must be <code>addons/beeduck</code> directly inside the project folder.</li>
+        <li>Choose <b>Project → Tools → Show the BeeDuck panel</b>. This brings it forward if it is behind another tab.</li>
+        <li>The addon is tested on Godot 4.6 and 4.7.</li>
+      </ul>
+    </div>
+
+    <h2>4. Connect the addon to your project</h2>
+    <ol>
+      <li>In the BeeDuck panel, paste the token into <b>Read token</b>. The project ID fills in by itself.</li>
+      <li>Leave <b>Server</b> as <code>https://beeduck.app</code>, unless you run your own BeeDuck server.</li>
+      <li>Choose <b>Test connection</b>, then <b>Save</b>.</li>
+    </ol>
+    <p>The token is saved in a file called <code>.beeduck-token</code>, which the panel adds to <code>.gitignore</code> so it is not committed.</p>
+
+    <h2>5. Read the file from a script</h2>
+    <p>Attach this script to any node in a scene and run the scene:</p>
+<pre><code>extends Node
+
+var enemies := BeeDuck.open("data/enemies.json")
+
+func _process(_delta: float) -> void:
+    print(enemies.slime.health)</code></pre>
+    <p>The output shows <code>30</code>. With the game still running, change the number in the browser. The output follows within a few seconds.</p>
+    <p>Read values where you use them, as above, and they are always current. To rebuild something when a file changes, connect to <code>enemies.changed</code>.</p>
+
+    <h2>What to know next</h2>
+    <ul>
+      <li><b>Tables.</b> A <code>.csv</code> file opens as a table in the app. In the game its rows are keyed by the first column: <code>items.sword.damage</code>.</li>
+      <li><b>Mistakes.</b> If a file stops being valid, the game keeps the last version that worked and the app shows what the game said.</li>
+      <li><b>Your own rules.</b> <code>BeeDuck.add_check(path, callable)</code> lets the game refuse content, such as an enemy with no health, with a message the app shows on the file.</li>
+      <li><b>Releases.</b> An exported game never uses the network or the token. It reads a copy of the files kept in your game’s folder, which the <code>beeduck pull</code> command-line tool writes. The <a href="https://github.com/Amelia-Mowers/beeduck#pulling-content-into-a-game-repo">README</a> covers it.</li>
+      <li><b>Playtests.</b> In the app, the Snapshots panel tags the project as it stands. A build started with <code>-- --beeduck-source=snapshot:name</code> stays on that tag.</li>
+    </ul>
+  </main>
+
+  <footer><span>BeeDuck is open source.</span> <a href="https://github.com/Amelia-Mowers/beeduck">github.com/Amelia-Mowers/beeduck</a></footer>
+</body>
+</html>
