@@ -754,7 +754,16 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
         h('h3', {}, 'People'),
         h('ul', { class: 'list' }, ...info.members.map((m) => h('li', { class: 'item static' },
           h('span', { class: 'person' }, h('span', { class: 'avatar', style: `background:${colorFor(m.login)}` }, m.login[0].toUpperCase()), m.login),
-          m.owner ? h('small', {}, 'Owner') : null))),
+          m.owner ? h('small', {}, 'Owner')
+            : info.isOwner || m.login === user.login ? confirmButton(m.login === user.login ? 'Leave' : 'Remove', m.login === user.login ? 'Leave project' : `Remove ${m.login}`, async () => {
+                try {
+                  await api('DELETE', `/projects/${projectId}/members/${encodeURIComponent(m.login)}`);
+                  if (m.login === user.login) { location.hash = ''; return; }
+                  toast(`${m.login} can no longer open this project.`);
+                } catch (e) { toast(errorMessage(e), { error: true }); }
+                await renderPanel();
+              })
+            : null))),
         info.isOwner
           ? inlineForm({ label: 'Add a person', placeholder: 'their login', action: 'Add', hint: 'They need to have signed in to this server once. Members can edit every file.', submit: async (login) => {
               await api('POST', `/projects/${projectId}/members`, { login: login.toLowerCase() });
@@ -786,7 +795,16 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
               toast(`Token ${token.label} revoked.`);
             } catch (e) { toast(errorMessage(e), { error: true }); }
             await renderPanel();
-          })))));
+          })))),
+        info.isOwner && h('div', { class: 'danger-zone' },
+          h('h3', {}, 'Delete project'),
+          h('p', { class: 'note' }, 'Deletes every file, all history and every token, for everyone. This cannot be undone; export a zip first if you may want it.'),
+          confirmButton('Delete this project', 'Delete it for everyone', async () => {
+            try {
+              await api('DELETE', `/projects/${projectId}`);
+              location.hash = '';
+            } catch (e) { toast(errorMessage(e), { error: true }); }
+          })));
     }
   }
 

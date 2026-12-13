@@ -1,6 +1,6 @@
 // Entry point: routing, sign-in, and the project list.
 import { accountMenu, api, fileHash, type User } from './shared.ts';
-import { h, inlineForm, put } from './ui.ts';
+import { brandMark, h, inlineForm, put } from './ui.ts';
 import { applyTheme } from './themes.ts';
 import { openWorkspace, type Workspace } from './workspace.ts';
 
@@ -35,7 +35,7 @@ function signInView(devLogin: boolean, providers: string[]): void {
     h('p', { class: 'lede' }, 'Write game dialogue and data together in the browser. Your engine reads the result.'),
     h('section', { class: 'card' },
       failed ? h('p', { class: 'field-error', role: 'alert' }, 'Sign-in did not finish. Nothing was changed; try again.') : '',
-      providers.length ? h('div', { class: 'providers' }, ...providers.map((name) => h('a', { class: 'button primary', href: `/auth/${name}` }, `Sign in with ${PROVIDER_NAMES[name] ?? name}`))) : '',
+      providers.length ? h('div', { class: 'providers' }, ...providers.map((name) => h('a', { class: `signin signin-${name}`, href: `/auth/${name}` }, brandMark(name), h('span', {}, `Continue with ${PROVIDER_NAMES[name] ?? name}`)))) : '',
       devLogin ? form : '',
       !devLogin && !providers.length ? h('p', {}, 'Sign-in with Google and GitHub is not set up on this server yet. To use it locally, start it with ', h('code', {}, 'npm run dev'), '.') : '')));
   if (devLogin) form.querySelector('input')?.focus();
