@@ -35,7 +35,7 @@ export async function openStage(options: { out: string; editor: { x: number; y: 
   const work = mkdtempSync(join(tmpdir(), 'beeduck-trailer-'));
   mkdirSync(options.out, { recursive: true });
   const children: ChildProcess[] = [];
-  const app = await startApp({ dbPath: join(work, 'trailer.db'), port: 0, devLogin: true, flushMs: 30, rawRateLimit: 100_000, staticDir: join(root, 'web/dist') });
+  const app = await startApp({ dbPath: join(work, 'trailer.db'), port: 0, devLogin: true, flushMs: 30, rawRateLimit: 100_000, staticDir: join(root, 'web/dist'), plans: process.env.BEEDUCK_PLANS === '1' });
   const base = `http://127.0.0.1:${app.port}`;
   const cookie = await helpers.signIn(base, 'mia');
   const projectId: string = (await helpers.call(base, 'POST', '/api/projects', { cookie, body: { name: 'Warlord demo' } })).data.project.id;

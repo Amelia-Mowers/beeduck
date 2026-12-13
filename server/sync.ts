@@ -41,8 +41,12 @@ export class Room {
   private readonly db: Db;
   private readonly projectId: string;
   private readonly flushMs: number;
+  /** What the project's owner may hold in it, asked each time so a change of plan applies at once. */
+  private readonly limits: () => { files: number; bytes: number };
+  private savedBytes = 0;
 
-  constructor(db: Db, projectId: string, flushMs: number) {
+  constructor(db: Db, projectId: string, flushMs: number, limits: () => { files: number; bytes: number } = () => ({ files: Infinity, bytes: Infinity })) {
+    this.limits = limits;
     this.db = db;
     this.projectId = projectId;
     this.flushMs = flushMs;
@@ -55,6 +59,7 @@ export class Room {
 
     const { version } = db.prepare('SELECT version FROM projects WHERE id = ?').get(projectId) as { version: number };
     this.saved = filesAt(db, projectId, version);
+    for (const content of this.saved.values()) this.savedBytes += Buffer.byteLength(content);
     this.savedSettings = JSON.stringify(settingsAt(db, projectId, version));
 
     this.doc.on('update', (update: Uint8Array, origin: unknown) => {
@@ -152,6 +157,10 @@ export class Room {
     const settings = JSON.stringify(this.currentSettings(current));
     const settingsChanged = settings !== this.savedSettings;
     if ((changed.length === 0 && !settingsChanged) || bytes > MAX_PROJECT_BYTES) return project.version;
+    // Past the owner's limits a project can be edited and trimmed, but not grown: a state with more files or
+    // more text than the last recorded one is not recorded. The editor stops this before it gets here.
+    const limits = this.limits();
+    if ((current.size > limits.files && current.size > this.saved.size) || (bytes > limits.bytes && bytes > this.savedBytes)) return project.version;
 
     const version = project.version + 1;
     transaction(this.db, () => {
@@ -163,6 +172,7 @@ export class Room {
       if (settingsChanged) this.db.prepare('INSERT INTO settings_versions (project_id, version, content) VALUES (?, ?, ?)').run(this.projectId, version, settings);
     });
     this.saved = current;
+    this.savedBytes = bytes;
     this.savedSettings = settings;
     this.authors.clear();
     return version;
@@ -290,15 +300,17 @@ export class Rooms {
   private readonly rooms = new Map<string, Room>();
   private readonly db: Db;
   private readonly flushMs: number;
+  private readonly limitsOf: (projectId: string) => { files: number; bytes: number };
 
-  constructor(db: Db, flushMs: number) {
+  constructor(db: Db, flushMs: number, limitsOf: (projectId: string) => { files: number; bytes: number } = () => ({ files: Infinity, bytes: Infinity })) {
     this.db = db;
     this.flushMs = flushMs;
+    this.limitsOf = limitsOf;
   }
 
   open(projectId: string): Room {
     let room = this.rooms.get(projectId);
-    if (!room) this.rooms.set(projectId, room = new Room(this.db, projectId, this.flushMs));
+    if (!room) this.rooms.set(projectId, room = new Room(this.db, projectId, this.flushMs, () => this.limitsOf(projectId)));
     return room;
   }
 

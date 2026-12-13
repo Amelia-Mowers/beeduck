@@ -105,6 +105,7 @@ test('a database from before member roles gains them, and its members stay edito
   for (let opened = 0; opened < 2; opened++) {
     const db = openDb(path);
     assert.deepEqual({ ...(db.prepare('SELECT project_id, role FROM members').get() as object) }, { project_id: 'abc', role: 'editor' });
+    assert.deepEqual({ ...(db.prepare('SELECT login, plan FROM users').get() as object) }, { login: 'mia', plan: 'free' }, 'and its accounts gain a plan');
     db.close();
   }
 });
@@ -134,7 +135,7 @@ test('a live connection stops sending and receiving when its sign-in runs out', 
   const { openDb } = await import('../server/node-db.ts');
   const { Room } = await import('../server/sync.ts');
   const db = openDb(join(mkdtempSync(join(tmpdir(), 'beeduck-room-')), 'room.db'));
-  db.exec("INSERT INTO users VALUES (1, 'dev', '1', 'mia', 0); INSERT INTO projects VALUES ('abc', 'P', 1, 0, 0);");
+  db.exec("INSERT INTO users VALUES (1, 'dev', '1', 'mia', 0, 'free'); INSERT INTO projects VALUES ('abc', 'P', 1, 0, 0);");
   const room = new Room(db, 'abc', 10_000);
   const socket = () => {
     const state = { sent: 0, closed: '' };

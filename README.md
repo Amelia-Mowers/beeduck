@@ -68,12 +68,35 @@ set they do not exist.
 - `POST /api/admin/restore` with `{ "bookmark": … }` or `{ "time": … }`
   (milliseconds or an ISO date) restores it and answers `{ undo }`, a bookmark
   that takes the restore back.
+- `POST /api/admin/plan` with `{ "login": …, "plan": "paid" | "free" }` sets
+  which limits an account has. There is no billing yet; this is the only way an
+  account becomes paid.
 - `POST /api/admin/check` with `{ "text": … }` keeps a note in the database, to
   see a restore work; `{ "text": null }` clears the notes.
 
 `npm test` runs every test against the Node server. `npm run test:worker`
 runs the server, command-line and Godot tests against the Cloudflare build on
 a local copy of Cloudflare's runtime. `npm run test:all` does both.
+
+## Limits
+
+With `BEEDUCK_PLANS=1` (set for beeduck.app in `wrangler.jsonc`, off by default
+for a server you run yourself) an account is free unless marked paid, and a
+free account has these limits (`shared/plans.ts`):
+
+| | Free | Paid |
+|---|---|---|
+| Projects owned | 5 | 100 |
+| Files per project | 100 | 5000 |
+| Text per project | 2 MB | 5 MB |
+| People who can edit a project, owner included | 3 | 200 |
+
+Viewers are not counted, and projects shared with you do not count as yours. A
+project's limits are its owner's. Being over a limit never deletes or hides
+anything, and games keep receiving the last recorded version: it only stops
+growth. That is also all that happens when a paid account goes back to free:
+no new projects, files or editors until it is under the limit, and while a
+project is over its size, changes that make it larger are not recorded.
 
 ## What works
 

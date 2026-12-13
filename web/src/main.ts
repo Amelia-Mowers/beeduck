@@ -45,8 +45,9 @@ function signInView(devLogin: boolean, providers: string[]): void {
   if (devLogin) form.querySelector('input')?.focus();
 }
 
-async function projectsView(user: User): Promise<void> {
-  const { projects } = await api<{ projects: { id: string; name: string; version: number }[] }>('GET', '/projects');
+async function projectsView(user: User, limits?: { projects: number; plan: string }): Promise<void> {
+  const { projects } = await api<{ projects: { id: string; name: string; version: number; mine: number }[] }>('GET', '/projects');
+  const owned = projects.filter((p) => p.mine).length;
   const create = inlineForm({
     label: 'New project',
     placeholder: 'Project name',
@@ -65,7 +66,10 @@ async function projectsView(user: User): Promise<void> {
             h('a', { href: fileHash(p.id) }, h('span', { class: 'project-name' }, p.name),
               h('span', { class: 'project-meta' }, p.version ? `version ${p.version}` : 'empty')))))
         : h('p', { class: 'empty-note' }, 'You have no projects yet. A project holds the files one game shares: dialogue, data, scripts.'),
-      h('section', { class: 'card' }, create)));
+      // Owned projects are what the limit counts; the list also holds projects shared with this person.
+      limits && owned >= limits.projects
+        ? h('p', { class: 'note' }, `You own ${owned} projects, the most ${limits.plan === 'free' ? 'a free account' : 'an account'} allows. Delete one to make another.`)
+        : h('section', { class: 'card' }, create)));
   if (!projects.length) create.querySelector('input')?.focus();
 }
 
@@ -108,7 +112,7 @@ async function route(): Promise<void> {
   // Moving between files of the open project must not rebuild the workspace.
   if (match && workspace?.projectId === match[1]) return workspace.navigate(path);
 
-  let me: { user: User | null; devLogin: boolean; providers?: string[] };
+  let me: { user: User | null; devLogin: boolean; providers?: string[]; limits?: { projects: number; plan: string } };
   try {
     me = await api('GET', '/me');
   } catch (e) {
@@ -118,7 +122,7 @@ async function route(): Promise<void> {
   if (turn !== routing) return;
   shownFor = me.user?.id ?? null;
   if (!me.user) return signInView(me.devLogin, me.providers ?? []);
-  if (!match) return projectsView(me.user);
+  if (!match) return projectsView(me.user, me.limits);
 
   page(h('main', { class: 'welcome' }, h('p', { class: 'lede' }, 'Opening project…')));
   // The workspace calls back when the server says this person may no longer have the project open.

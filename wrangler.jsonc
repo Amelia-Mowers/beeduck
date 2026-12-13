@@ -15,6 +15,6 @@
   },
   "durable_objects": { "bindings": [{ "name": "APP", "class_name": "BeeDuckApp" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BeeDuckApp"] }],
-  "vars": { "BEEDUCK_URL": "https://beeduck.app" },
+  "vars": { "BEEDUCK_URL": "https://beeduck.app", "BEEDUCK_PLANS": "1" },
   "observability": { "enabled": true }
 }

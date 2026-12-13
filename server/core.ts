@@ -8,6 +8,7 @@ import { type Db, fileAt, filesAt, settingsAt, transaction, validPath } from './
 import { typeFor } from '../shared/filetypes.ts';
 import { contentVersion, fileStatus, goodFileVersion, goodProjectVersion, recordReport, ReportError } from './reports.ts';
 import { MAX_CONNECTIONS, Rooms, type Socket, type Who } from './sync.ts';
+import { PLANS, type Limits, type PlanName } from '../shared/plans.ts';
 import { zip } from './zip.ts';
 
 /** What a sign-in provider needs. The addresses default to the real service; tests point them at a stand-in. */
@@ -31,6 +32,8 @@ export type Options = {
   oauth?: Partial<Record<ProviderName, OAuthClient>>;
   /** The address people reach the site at, such as https://beeduck.app. Worked out from each request when not given. */
   publicUrl?: string;
+  /** Hold accounts to the limits of their plan (free unless marked paid). Off, as for a self-hosted server, everyone has the larger limits. */
+  plans?: boolean;
 };
 
 type User = { id: number; login: string };
@@ -72,7 +75,14 @@ const routeName = (pathname: string): string => pathname.split('/').map((part, i
 export type Core = ReturnType<typeof createCore>;
 
 export function createCore(db: Db, options: Options) {
-  const rooms = new Rooms(db, options.flushMs ?? 2000);
+  /** The limits of one account, by id. */
+  const limitsFor = (userId: number): Limits & { plan: PlanName } => {
+    const plan: PlanName = options.plans && (db.prepare('SELECT plan FROM users WHERE id = ?').get(userId) as { plan: string } | undefined)?.plan !== 'paid' ? 'free' : 'paid';
+    return { ...PLANS[plan], plan };
+  };
+  const ownerLimits = (projectId: string): Limits & { plan: PlanName } =>
+    limitsFor((db.prepare('SELECT owner_id FROM projects WHERE id = ?').get(projectId) as { owner_id: number } | undefined)?.owner_id ?? 0);
+  const rooms = new Rooms(db, options.flushMs ?? 2000, ownerLimits);
   const rateLimit = options.rawRateLimit ?? 600;
   const rawHits = new Map<number, { windowStart: number; count: number }>();
   const everything = rateLimiter(options.rateLimit ?? 1200);
@@ -289,12 +299,20 @@ export function createCore(db: Db, options: Options) {
         return json(200, { ok: true });
 
       // A deliberate failure, so tests and a first set-up can see an alert arrive. Development sign-in only.
+      // Development sign-in only: mark the signed-in account paid or free, so tests and a first set-up can try both.
+      case 'POST dev-plan': {
+        if (!options.devLogin) throw new HttpError(404, 'Not found');
+        const { plan } = await readBody(request);
+        db.prepare('UPDATE users SET plan = ? WHERE id = ?').run(plan === 'paid' ? 'paid' : 'free', requireUser(request).id);
+        return json(200, {});
+      }
+
       case 'POST dev-error':
         if (!options.devLogin) throw new HttpError(404, 'Not found');
         throw new Error('A test failure, asked for on purpose');
 
       case 'GET me':
-        return json(200, { user: sessionUser(request), devLogin: Boolean(options.devLogin), providers: (['github', 'google'] as const).filter((name) => options.oauth?.[name]) });
+        return json(200, { user: sessionUser(request), limits: sessionUser(request) ? limitsFor(sessionUser(request)!.id) : undefined, devLogin: Boolean(options.devLogin), providers: (['github', 'google'] as const).filter((name) => options.oauth?.[name]) });
 
       case 'POST dev-login': {
         if (!options.devLogin) throw new HttpError(404, 'Not found');
@@ -337,7 +355,7 @@ export function createCore(db: Db, options: Options) {
       case 'GET projects': {
         const user = requireUser(request);
         const projects = db.prepare(`
-          SELECT p.id, p.name, p.version FROM projects p
+          SELECT p.id, p.name, p.version, p.owner_id = m.user_id AS mine FROM projects p
           JOIN members m ON m.project_id = p.id AND m.user_id = ? ORDER BY p.created_at DESC`).all(user.id);
         return json(200, { projects });
       }
@@ -346,7 +364,10 @@ export function createCore(db: Db, options: Options) {
         const user = requireUser(request);
         const { name } = await readBody(request);
         if (typeof name !== 'string' || name.trim().length === 0 || name.length > 80) throw new HttpError(400, 'Name must be 1-80 characters');
-        if (count('SELECT COUNT(*) AS n FROM projects WHERE owner_id = ?', user.id) >= MAX_PROJECTS) throw new HttpError(403, `An account can own ${MAX_PROJECTS} projects. Delete one to make another.`);
+        const mine = limitsFor(user.id);
+        if (count('SELECT COUNT(*) AS n FROM projects WHERE owner_id = ?', user.id) >= mine.projects) {
+          throw new HttpError(403, `${mine.plan === 'free' ? 'A free account' : 'An account'} can own ${mine.projects} projects. Delete one to make another.`);
+        }
         const id = randomId(6);
         transaction(db, () => {
           db.prepare('INSERT INTO projects (id, name, owner_id, created_at) VALUES (?, ?, ?, ?)').run(id, name.trim(), user.id, Date.now());
@@ -362,6 +383,14 @@ export function createCore(db: Db, options: Options) {
     const project = memberProject(user, parts[1]);
     const isOwner = project.owner_id === user.id;
     const canEdit = isOwner || project.role !== 'viewer';
+    /** Refuse when the project already has all the people who can edit that its owner's plan allows. */
+    const roomForEditor = (joining: number): void => {
+      const limits = ownerLimits(project.id);
+      const editors = count("SELECT COUNT(*) AS n FROM members WHERE project_id = ? AND user_id != ? AND (role = 'editor' OR user_id = ?)", project.id, joining, project.owner_id);
+      if (editors >= limits.editors) {
+        throw new HttpError(403, `${limits.plan === 'free' ? 'A project on a free account' : 'A project'} can have ${limits.editors} people who can edit, the owner included. Add them with "Can view" instead; viewers are not counted.`);
+      }
+    };
     const roleFrom = (value: unknown): Role => {
       if (value === undefined || value === 'editor') return 'editor';
       if (value === 'viewer') return 'viewer';
@@ -375,7 +404,7 @@ export function createCore(db: Db, options: Options) {
           JOIN users u ON u.id = m.user_id JOIN projects p ON p.id = m.project_id
           WHERE m.project_id = ? ORDER BY u.login`).all(project.id);
         const snapshots = db.prepare('SELECT name, version, created_at FROM snapshots WHERE project_id = ? ORDER BY created_at DESC').all(project.id);
-        return json(200, { project: { id: project.id, name: project.name, version: currentVersion(project) }, isOwner, canEdit, members, snapshots });
+        return json(200, { project: { id: project.id, name: project.name, version: currentVersion(project) }, isOwner, canEdit, members, snapshots, limits: ownerLimits(project.id) });
       }
 
       case 'PATCH projects/:id': {
@@ -400,6 +429,7 @@ export function createCore(db: Db, options: Options) {
         const other = db.prepare('SELECT id FROM users WHERE login = ?').get(String(login)) as { id: number } | undefined;
         if (!other) throw new HttpError(404, 'No account with that login. They need to sign in once first.');
         if (count('SELECT COUNT(*) AS n FROM members WHERE project_id = ?', project.id) >= MAX_MEMBERS) throw new HttpError(403, `A project can have ${MAX_MEMBERS} members`);
+        if (as === 'editor') roomForEditor(other.id);
         db.prepare('INSERT OR IGNORE INTO members (project_id, user_id, role) VALUES (?, ?, ?)').run(project.id, other.id, as);
         return json(200, {});
       }
@@ -411,6 +441,7 @@ export function createCore(db: Db, options: Options) {
         if (!other) throw new HttpError(404, 'No such member');
         if (other.id === project.owner_id) throw new HttpError(400, 'The owner can always edit');
         const as = roleFrom(role ?? null);
+        if (as === 'editor') roomForEditor(other.id);
         db.prepare('UPDATE members SET role = ? WHERE project_id = ? AND user_id = ?').run(as, project.id, other.id);
         // Their open connections were let in under the old role; they reconnect under the new one.
         rooms.get(project.id)?.kick(other.login, 'role changed');

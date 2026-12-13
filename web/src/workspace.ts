@@ -18,6 +18,7 @@ import { accountMenu, api, ApiError, colorFor, fileHash, PATH_RULES, validPath, 
 import { confirmButton, copyText, errorMessage, h, icon, iconButton, inlineForm, put, timeAgo, toast } from './ui.ts';
 import { editorTheme } from './themes.ts';
 import { lightFor } from '../../shared/presence.ts';
+import { megabytes, type Limits } from '../../shared/plans.ts';
 import { locateJson, schemaCheck, schemaProblems, type Problem } from '../../shared/schema.ts';
 
 export type Workspace = { projectId: string; navigate: (path: string | null) => void; destroy: () => void };
@@ -29,6 +30,8 @@ type ProjectInfo = {
   /** False for a viewer: they see everything and change nothing. */
   canEdit: boolean;
   snapshots: { name: string; version: number; created_at: number }[];
+  /** What the owner's account allows this project to hold. */
+  limits: Limits & { plan: 'free' | 'paid' };
 };
 type HistoryEntry = { version: number; authors: string[]; created_at: number; deleted: number };
 type Token = { id: number; label: string; created_at: number; last_used_at: number | null };
@@ -173,6 +176,21 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   const peers = h('span', { class: 'peers' });
   const tree = h('nav', { class: 'tree', 'aria-label': 'Files' });
   const offline = h('div', { class: 'notice warn', hidden: true }, 'Connection lost. Keep typing: your edits stay in this tab and sync when it returns.');
+  /** Shown while the project holds more than its owner's account allows. Nothing is lost; it only cannot grow. */
+  const full = h('div', { class: 'notice warn', hidden: true });
+  const allowance = (): string => (info.limits.plan === 'free' ? 'a free account' : 'this account');
+  let fullTimer: ReturnType<typeof setTimeout> | undefined;
+  function showFull(): void {
+    const encoder = new TextEncoder();
+    let bytes = 0;
+    for (const text of files.values()) bytes += encoder.encode(text.toString()).length;
+    const said: string[] = [];
+    if (files.size > info.limits.files) said.push(`This project has ${files.size} files, and ${allowance()} allows ${info.limits.files}. New files cannot be added until some are deleted.`);
+    if (bytes > info.limits.bytes) said.push(`This project holds ${megabytes(bytes)} of text, and ${allowance()} allows ${megabytes(info.limits.bytes)}. You can still edit and delete, but changes that make it larger are not saved or sent to games until it is smaller.`);
+    full.hidden = said.length === 0;
+    full.textContent = said.join(' ');
+  }
+  doc.on('update', () => { clearTimeout(fullTimer); fullTimer = setTimeout(showFull, 1500); });
   const crumb = h('span', { class: 'crumb' });
   const saved = h('span', { class: 'saved' });
   const typePick = h('select', { class: 'type-pick', 'aria-label': 'File type', title: 'What this file is: how it is highlighted and whether a game reads it as data', onchange: () => {
@@ -207,7 +225,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       accountMenu(user)),
     h('div', { class: 'scrim', onclick: () => shell.classList.remove('files-open') }),
     tree,
-    h('main', { class: 'main' }, offline, filebar, banner, gameSays, stage),
+    h('main', { class: 'main' }, offline, full, filebar, banner, gameSays, stage),
     panel);
 
   // ---- saving indicator ---------------------------------------------------
@@ -438,6 +456,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   /** Start a schema file for a type, with one rule to show the way, and open it. */
   function createSchema(type: FileType): void {
     if (!type.schema || files.has(type.schema) || !info.canEdit) return;
+    if (files.size >= info.limits.files) return void toast(`This project has ${files.size} files, and ${allowance()} allows ${info.limits.files}. Delete a file to add another.`, { error: true });
     const one = { type: 'object', required: ['id'], properties: { id: { type: 'string', minLength: 1 } } };
     const starter = type.format === 'csv'
       ? { description: `What every row of a ${type.name} file must look like. Each row is an object named by the header row.`, type: 'array', items: one }
@@ -509,6 +528,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
 
   function createFile(path: string): void {
     if (!info.canEdit) throw new Error(VIEW_ONLY);
+    if (!files.has(path) && files.size >= info.limits.files) throw new Error(`This project has ${files.size} files, and ${allowance()} allows ${info.limits.files}. Delete a file to add another.`);
     if (!validPath(path)) throw new Error(PATH_RULES);
     if (!files.has(path)) files.set(path, new Y.Text());
     goto(path);
@@ -984,6 +1004,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     navigate,
     destroy: () => {
       clearTimeout(saveTimer);
+      clearTimeout(fullTimer);
       clearInterval(reportTimer);
       document.removeEventListener('keydown', onKey);
       revealedToken = null;

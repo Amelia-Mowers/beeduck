@@ -48,6 +48,7 @@ export class BeeDuckApp extends DurableObject {
       flushMs: number('BEEDUCK_FLUSH_MS'),
       rawRateLimit: number('BEEDUCK_RAW_RATE_LIMIT'),
       rateLimit: number('BEEDUCK_RATE_LIMIT'),
+      plans: env.BEEDUCK_PLANS === '1',
       alertWebhook: typeof env.BEEDUCK_ALERT_WEBHOOK === 'string' && env.BEEDUCK_ALERT_WEBHOOK !== '' ? env.BEEDUCK_ALERT_WEBHOOK : undefined,
       publicUrl: typeof env.BEEDUCK_URL === 'string' && env.BEEDUCK_URL !== '' ? env.BEEDUCK_URL : undefined,
       oauth: oauthFrom(env),
@@ -69,7 +70,7 @@ export class BeeDuckApp extends DurableObject {
     const given = /^Bearer (.+)$/.exec(request.headers.get('authorization') ?? '')?.[1] ?? '';
     const digest = async (text: string): Promise<string> => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))].join(',');
     if (typeof key !== 'string' || key.length < 32 || request.method !== 'POST' || await digest(given) !== await digest(key)) return new Response('Not found', { status: 404 });
-    const body = await request.json().catch(() => ({})) as { bookmark?: unknown; time?: unknown; text?: unknown };
+    const body = await request.json().catch(() => ({})) as { bookmark?: unknown; time?: unknown; text?: unknown; login?: unknown; plan?: unknown };
     const storage = ctx.storage;
     const reply = (value: unknown, status = 200): Response => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
     if (path === 'bookmark') return reply({ bookmark: await storage.getCurrentBookmark() });
@@ -78,6 +79,12 @@ export class BeeDuckApp extends DurableObject {
       if (typeof body.text === 'string') storage.sql.exec('INSERT INTO restore_checks (text, at) VALUES (?, ?)', body.text.slice(0, 200), Date.now());
       if (body.text === null) storage.sql.exec('DELETE FROM restore_checks');
       return reply({ marks: storage.sql.exec('SELECT text FROM restore_checks ORDER BY at').toArray().map((row: { text: string }) => row.text) });
+    }
+    // Which limits an account has: { login, plan: 'paid' | 'free' }. Until there is billing, this is how an account is marked paid.
+    if (path === 'plan') {
+      if (typeof body.login !== 'string' || (body.plan !== 'paid' && body.plan !== 'free')) return reply({ error: 'Give a login and a plan of "paid" or "free"' }, 400);
+      storage.sql.exec('UPDATE users SET plan = ? WHERE login = ?', body.plan, body.login);
+      return reply({ accounts: storage.sql.exec('SELECT login, plan FROM users WHERE login = ?', body.login).toArray() });
     }
     if (path === 'restore') {
       let bookmark = body.bookmark;
