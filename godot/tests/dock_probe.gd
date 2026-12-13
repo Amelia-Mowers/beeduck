@@ -37,6 +37,26 @@ func _ready() -> void:
 	dock.load_form()
 	_say("reloaded", { "server": dock.server_edit.text, "project": dock.project_edit.text, "field": dock.token_edit.text, "message": await dock.test_connection() })
 
+	_say("token file", { "text": FileAccess.get_file_as_string(dock.root.path_join(".beeduck-token")) })
+
+	# The committed settings now name another server, as a pulled commit could make them.
+	var good: String = FileAccess.get_file_as_string(dock.root.path_join("beeduck.json"))
+	var other: String = OS.get_environment("DOCK_OTHER")
+	var changed := FileAccess.open(dock.root.path_join("beeduck.json"), FileAccess.WRITE)
+	changed.store_string(JSON.stringify({ "server": other, "project": dock.project_edit.text, "dir": "data", "live": ["json"] }))
+	changed.close()
+	dock.load_form()
+	_say("moved", { "message": await dock.test_connection(), "note": dock._unsaved_note.visible, "warning": dock._unsaved_note.text })
+	dock.server_edit.text = "http://content.example"
+	_say("plain http", { "message": dock.save() })
+	dock.server_edit.text = "https://user:secret@content.example"
+	_say("not an address", { "message": dock.save() })
+	var restored := FileAccess.open(dock.root.path_join("beeduck.json"), FileAccess.WRITE)
+	restored.store_string(good)
+	restored.close()
+	dock.load_form()
+	_say("moved back", { "message": await dock.test_connection(), "note": dock._unsaved_note.visible })
+
 	dock.server_edit.text = "https://example.invalid"
 	dock.server_edit.text_changed.emit(dock.server_edit.text)
 	_say("edited", { "note": dock._unsaved_note.visible })

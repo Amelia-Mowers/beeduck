@@ -3,6 +3,8 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -332,7 +334,12 @@ test('editor panel: checks the form, tests the connection, and saves the token o
   const root = mkdtempSync(join(tmpdir(), 'beeduck-dock-'));
   writeFileSync(join(root, 'beeduck.json'), JSON.stringify({ server: 'http://old.example', project: 'old', dir: 'data', live: ['json'] }));
   writeFileSync(join(root, '.gitignore'), '.godot/');
-  const env = { ...process.env, BEEDUCK_DOCK_ROOT: root, DOCK_SERVER: server.base, DOCK_TOKEN: token };
+  // A server the token was never approved for: it notes everything it is sent.
+  const heard: string[] = [];
+  const other = createServer((req, res) => { heard.push(`${req.url} ${req.headers.authorization ?? 'no token'}`); res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"version":1,"files":[]}'); });
+  await new Promise<void>((resolve) => other.listen(0, '127.0.0.1', resolve));
+  const elsewhere = `http://127.0.0.1:${(other.address() as AddressInfo).port}`;
+  const env = { ...process.env, BEEDUCK_DOCK_ROOT: root, DOCK_SERVER: server.base, DOCK_TOKEN: token, DOCK_OTHER: elsewhere };
   for (const name of ['BEEDUCK_TOKEN', 'BEEDUCK_SERVER', 'BEEDUCK_PROJECT', 'BEEDUCK_SOURCE']) delete (env as any)[name];
   // Not spawnSync: the server runs in this process and must keep answering.
   const child = spawn('godot', ['--headless', '--path', project, 'res://tests/dock_probe.tscn'], { env, stdio: ['ignore', 'pipe', 'ignore'], timeout: 60_000 });
@@ -354,12 +361,53 @@ test('editor panel: checks the form, tests the connection, and saves the token o
     assert.deepEqual([steps['reloaded'].server, steps['reloaded'].project, steps['reloaded'].field], [server.base, projectId, '']);
     assert.match(steps['reloaded'].message, /^Connected\./);
     assert.match(steps['forgotten'].message, /Paste a read token/);
+    // The token is saved with the server it was approved for, and is not sent to any other.
+    assert.equal(steps['token file'].text, `${token}\nserver ${server.base}\n`);
+    assert.match(steps['moved'].message, new RegExp(`name the server ${elsewhere}, but the read token on this computer was approved for ${server.base}, so it was not sent`));
+    assert.deepEqual([steps['moved'].note, steps['moved back'].note], [true, false]);
+    assert.match(steps['moved'].warning, /save only if you trust that server/);
+    assert.deepEqual(heard, [], 'the other server heard nothing');
+    assert.match(steps['plain http'].message, /Use an https:\/\/ address/);
+    assert.match(steps['not an address'].message, /should look like https:\/\/beeduck\.app/);
+    assert.match(steps['moved back'].message, /^Connected\./);
 
     assert.deepEqual(JSON.parse(readFileSync(join(root, 'beeduck.json'), 'utf8')), { server: server.base, project: projectId, dir: 'data', live: ['json'] });
     assert.equal(readFileSync(join(root, '.gitignore'), 'utf8'), '.godot/\n.beeduck-token\n');
     assert.equal(existsSync(join(root, '.beeduck-token')), false, 'forgetting removes the file');
     assert.ok(!readFileSync(join(project, 'project.godot'), 'utf8').includes(token), 'the token never reaches project.godot');
   } finally {
+    other.close();
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('a token is sent only to the server it was approved for, and only encrypted or to this computer', { skip: !hasGodot }, async () => {
+  const cases: [string, string, RegExp][] = [
+    ['https://beeduck.app', 'https://beeduck.app', /^$/],
+    ['https://BeeDuck.app:443/', 'https://beeduck.app', /^$/],
+    ['http://127.0.0.1:4477', 'http://127.0.0.1:4477', /^$/],
+    ['http://localhost:4477', 'http://localhost:4477', /^$/],
+    ['https://evil.example', 'https://beeduck.app', /approved for https:\/\/beeduck\.app, so it was not sent/],
+    ['https://beeduck.app:8443', 'https://beeduck.app', /so it was not sent/],
+    ['http://127.0.0.1:4478', 'http://127.0.0.1:4477', /so it was not sent/],
+    ['http://beeduck.app', 'http://beeduck.app', /not HTTPS/],
+    ['http://127.0.0.1.evil.example', 'http://127.0.0.1.evil.example', /not HTTPS/],
+    ['http://localhost:80@evil.example', 'http://localhost:80@evil.example', /not a server address/],
+    ['https://beeduck.app@evil.example', 'https://beeduck.app', /not a server address/],
+    ['https://beeduck.app/path', 'https://beeduck.app', /not a server address/],
+    ['', 'https://beeduck.app', /not a server address/],
+  ];
+  const env = { ...process.env, CREDENTIAL_CASES: JSON.stringify(cases.map(([to, approved]) => [to, approved])), CREDENTIAL_FILE: '\n bd_a_b \nserver https://mine.example\n' };
+  const run = spawnSync('godot', ['--headless', '--path', project, 'res://tests/credentials_probe.tscn'], { env, encoding: 'utf8', timeout: 60_000 });
+  const line = run.stdout.split('\n').find((l) => l.startsWith('BD|'));
+  assert.ok(line, `the probe said nothing:\n${run.stdout}`);
+  const said = JSON.parse(line.slice(3));
+  cases.forEach(([to, approved, expected], i) => assert.match(said.results[i], expected, `${approved} -> ${to}`));
+  assert.deepEqual(said.parsed, { token: 'bd_a_b', server: 'https://mine.example' });
+  assert.equal(said.composed, 'bd_a_b\nserver https://example.com\n');
+
+  // In the game: a server that is not HTTPS gets no token, and the game says why.
+  const refused = await explained({ BEEDUCK_SERVER: 'http://content.example', BEEDUCK_PROJECT: projectId, BEEDUCK_TOKEN: token }, 'data/nowhere.json', 'slime');
+  assert.equal(refused.source, 'local');
+  assert.match(refused.text, /http:\/\/content\.example is not HTTPS/);
 });

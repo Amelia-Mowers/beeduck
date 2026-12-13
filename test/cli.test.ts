@@ -1,7 +1,9 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -58,8 +60,15 @@ test('init writes the config and keeps the token out of git', async () => {
   assert.equal(readFileSync(join(repo, '.gitignore'), 'utf8'), '.godot/\n.beeduck-token\n');
   assert.match((await beeduck('init', '--server', server.base, '--project', projectId)).out, /already exists/);
   assert.match((await beeduck('pull')).out, /No token found/);
-  assert.match((await beeduck('pull', '--token', 'bd_wrong_token')).out, /refused the token/);
+  // A token given directly is for the public server unless its server is named with it.
+  assert.match((await beeduck('pull', '--token', 'bd_wrong_token')).out, /approved for https:\/\/beeduck\.app\. Nothing was sent/);
+  assert.match((await beeduck('pull', '--token', 'bd_wrong_token', '--server', server.base)).out, /refused the token/);
+  // So is a token file written by hand; "trust" approves this project's server for it, on this computer.
   writeFileSync(join(repo, '.beeduck-token'), token + '\n');
+  assert.match((await beeduck('status')).out, /approved for https:\/\/beeduck\.app\. Nothing was sent\. If you trust .* run "beeduck trust"/);
+  assert.match((await beeduck('trust')).out, new RegExp(`will be sent to ${server.base} and nowhere else`));
+  assert.equal(readFileSync(join(repo, '.beeduck-token'), 'utf8'), `${token}\nserver ${server.base}\n`);
+  if (process.platform !== 'win32') assert.equal(statSync(join(repo, '.beeduck-token')).mode & 0o077, 0, 'only its owner can read the token');
 });
 
 test('first pull writes the files and a lock file', async () => {
@@ -135,6 +144,119 @@ test('paths from the server cannot leave the content folder', () => {
   assert.equal(safeTarget(root, 'a/b.txt'), join(root, 'a', 'b.txt'));
   for (const bad of ['../x', '/etc/passwd', 'a/../../x', 'a\\b', 'C:x', '', 'a//b', '.']) {
     assert.throws(() => safeTarget(root, bad), /unsafe file path/, bad);
+  }
+});
+
+test('the token goes only to the server it was approved for, whatever the config says', async () => {
+  // A server that should never hear from us: it notes every request and whether a token came with it.
+  const heard: string[] = [];
+  const other = createServer((req, res) => { heard.push(`${req.url} ${req.headers.authorization ?? 'no token'}`); res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"project":"x","version":1,"files":[]}'); });
+  await new Promise<void>((resolve) => other.listen(0, '127.0.0.1', resolve));
+  const elsewhere = `http://127.0.0.1:${(other.address() as AddressInfo).port}`;
+  const config = join(repo, 'beeduck.json');
+  const good = readFileSync(config, 'utf8');
+  const tokenFile = readFileSync(join(repo, '.beeduck-token'), 'utf8');
+  const before = JSON.stringify([local('dialogue/intro.txt'), readFileSync(join(repo, 'beeduck.lock'), 'utf8')]);
+  const point = (address: string): void => writeFileSync(config, JSON.stringify({ ...JSON.parse(good), server: address }));
+  try {
+    // The config now names another server, as a pulled commit could make it.
+    point(elsewhere);
+    for (const argv of [['status'], ['pull'], ['pull', '--force'], ['pull', '--force', '--snapshot', 'playtest-1']]) {
+      assert.match((await beeduck(...argv)).out, /Nothing was sent/, argv.join(' '));
+    }
+    // The same for a token from the environment or the command line, unless that server is named with it.
+    process.env.BEEDUCK_TOKEN = token;
+    assert.match((await beeduck('status')).out, /token from BEEDUCK_TOKEN was approved for https:\/\/beeduck\.app/);
+    process.env.BEEDUCK_SERVER = server.base;
+    assert.match((await beeduck('pull', '--force')).out, /Nothing was sent/);
+    delete process.env.BEEDUCK_TOKEN;
+    delete process.env.BEEDUCK_SERVER;
+    assert.match((await beeduck('pull', '--force', '--token', token, '--server', server.base)).out, /Nothing was sent/);
+    // First use: a token saved by hand, never approved for anything.
+    writeFileSync(join(repo, '.beeduck-token'), token + '\n');
+    assert.match((await beeduck('pull', '--force')).out, /Nothing was sent/);
+    assert.deepEqual(heard, [], 'the other server heard nothing at all');
+
+    // Plain HTTP to another machine is refused outright, even once "trusted".
+    point('http://content.example');
+    assert.match((await beeduck('trust')).out, /not HTTPS/);
+    assert.match((await beeduck('pull', '--force', '--token', token, '--server', 'http://content.example')).out, /not HTTPS/);
+    point('https://user:secret@content.example');
+    assert.match((await beeduck('status')).out, /user name or password/);
+
+    // Approving the other server here, by hand, is what sends it there.
+    point(elsewhere);
+    assert.equal((await beeduck('trust')).code, 0);
+    await beeduck('status');
+    assert.deepEqual(heard, [`/raw/${projectId}/manifest Bearer ${token}`]);
+    assert.equal(JSON.stringify([local('dialogue/intro.txt'), readFileSync(join(repo, 'beeduck.lock'), 'utf8')]), before, 'no file changed through any of it');
+  } finally {
+    delete process.env.BEEDUCK_TOKEN;
+    delete process.env.BEEDUCK_SERVER;
+    writeFileSync(config, good);
+    writeFileSync(join(repo, '.beeduck-token'), tokenFile);
+    other.close();
+  }
+  assert.equal((await beeduck('status')).code, 0);
+});
+
+test('nothing is written or deleted through a link', { skip: process.platform === 'win32' }, async () => {
+  const outside = mkdtempSync(join(tmpdir(), 'beeduck-outside-'));
+  const content = join(repo, 'content');
+  const listing = (): string => JSON.stringify(readdirSync(outside, { recursive: true }).sort().map((name) => [name, statSync(join(outside, String(name))).isFile() ? readFileSync(join(outside, String(name)), 'utf8') : 'folder']));
+  assert.equal((await beeduck('pull', '--force')).code, 0);
+  try {
+    // A linked folder: a new file upstream would land outside the content folder.
+    mkdirSync(join(outside, 'target'));
+    writeFileSync(join(outside, 'target', 'keep.txt'), 'mine');
+    symlinkSync(join(outside, 'target'), join(content, 'linked'));
+    client.write('linked/new.txt', 'from the cloud');
+    client.write('plain/also-new.txt', 'from the cloud');
+    await sleep(80);
+    const untouched = listing();
+    for (const argv of [['pull'], ['pull', '--force']]) {
+      assert.match((await beeduck(...argv)).out, /content\/linked is a link to somewhere else/, argv.join(' '));
+      assert.equal(listing(), untouched);
+      assert.equal(existsSync(join(content, 'plain')), false, 'and nothing else was written either');
+    }
+    rmSync(join(content, 'linked'));
+    client.files.delete('linked/new.txt');
+    await sleep(80);
+    assert.equal((await beeduck('pull')).code, 0);
+    assert.equal(local('plain/also-new.txt'), 'from the cloud');
+
+    // A linked file: a change upstream would overwrite what it points at.
+    writeFileSync(join(outside, 'precious.txt'), 'from the cloud');
+    rmSync(join(content, 'plain', 'also-new.txt'));
+    symlinkSync(join(outside, 'precious.txt'), join(content, 'plain', 'also-new.txt'));
+    client.write('plain/also-new.txt', 'changed upstream');
+    await sleep(80);
+    for (const argv of [['pull'], ['pull', '--force']]) assert.match((await beeduck(...argv)).out, /also-new\.txt is a link to somewhere else/, argv.join(' '));
+    assert.equal(readFileSync(join(outside, 'precious.txt'), 'utf8'), 'from the cloud');
+
+    // A folder swapped for a link: a deletion upstream would delete outside.
+    mkdirSync(join(outside, 'plain'));
+    writeFileSync(join(outside, 'plain', 'also-new.txt'), 'from the cloud');
+    rmSync(join(content, 'plain'), { recursive: true });
+    symlinkSync(join(outside, 'plain'), join(content, 'plain'));
+    client.files.delete('plain/also-new.txt');
+    await sleep(80);
+    for (const argv of [['pull'], ['pull', '--force']]) assert.match((await beeduck(...argv)).out, /content\/plain is a link to somewhere else/, argv.join(' '));
+    assert.equal(readFileSync(join(outside, 'plain', 'also-new.txt'), 'utf8'), 'from the cloud');
+    rmSync(join(content, 'plain'));
+
+    // The content folder itself as a link.
+    rmSync(content, { recursive: true });
+    mkdirSync(join(outside, 'all'));
+    symlinkSync(join(outside, 'all'), content);
+    assert.match((await beeduck('pull', '--force')).out, /content is a link to somewhere else/);
+    assert.deepEqual(readdirSync(join(outside, 'all')), []);
+    rmSync(content);
+    // Back to where the tests before this one left the folder.
+    assert.equal((await beeduck('pull', '--force', '--version', '1')).code, 0);
+    assert.equal(local('dialogue/intro.txt'), '~ start\nNathan: Hello.\n');
+  } finally {
+    rmSync(outside, { recursive: true, force: true });
   }
 });
 

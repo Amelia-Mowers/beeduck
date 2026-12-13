@@ -19,6 +19,9 @@ MIT, at https://github.com/Amelia-Mowers/beeduck).
 
 The token is saved in `.beeduck-token`, which is added to `.gitignore`. It is
 never written to `project.godot`. Each person on the team pastes their own.
+The token is sent only to the server shown when you chose Save: if the project's
+settings come to name another server, the game uses the local copy and says so
+until you choose Save again.
 
 A step-by-step version with pictures: https://beeduck.app/docs/godot
 

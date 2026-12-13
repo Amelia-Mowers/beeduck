@@ -176,7 +176,7 @@ repo:
 ```sh
 alias beeduck="node /path/to/beeduck/cli/beeduck.ts"
 beeduck init --project <project id>      # add --server <url> if you host your own
-echo "<read token from the Access panel>" > .beeduck-token
+beeduck trust --token <read token from the Access panel>
 beeduck status                 # what changed upstream, what you edited locally
 beeduck pull                   # write the files into content/ and update beeduck.lock
 beeduck pull --snapshot playtest-1
@@ -186,6 +186,23 @@ beeduck pull --snapshot playtest-1
 pulled file) are meant to be committed; `init` adds `.beeduck-token` to
 `.gitignore`. A pull that would overwrite or delete a file you edited locally
 changes nothing and exits with code 2; `--force` discards the local edits.
+
+The token is this computer's secret and `beeduck.json` is a committed file
+anyone with the repo can change, so the two are kept apart:
+
+- `.beeduck-token` holds the token and the server it was approved for.
+  `beeduck trust` (and Save on the addon's BeeDuck tab) records the server in
+  `beeduck.json` as approved. A token file with no server line is for
+  `https://beeduck.app`.
+- If `beeduck.json` names any other server, nothing is sent, with or without
+  `--force`, until `trust` or Save is run again on this computer.
+- A token from `--token` or `BEEDUCK_TOKEN` is for `--server` or
+  `BEEDUCK_SERVER`, or the public server when neither is given.
+- Servers must be HTTPS unless they are on this computer (`127.0.0.1`,
+  `localhost`).
+- The tool does not write or delete through a link: if any part of the path to
+  a file under the content folder is a symlink, it stops before changing
+  anything.
 
 ## Loading content in Godot
 

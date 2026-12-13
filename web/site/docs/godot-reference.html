@@ -127,7 +127,7 @@ func _process(_delta: float) -> void:
     <table>
       <tr><th>Where</th><th>What</th></tr>
       <tr><td>BeeDuck tab</td><td>Read token, project ID, content source and server.</td></tr>
-      <tr><td><code>.beeduck-token</code></td><td>The read token. Listed in <code>.gitignore</code>; never written to <code>project.godot</code>.</td></tr>
+      <tr><td><code>.beeduck-token</code></td><td>The read token and the server it was approved for when you chose Save. Listed in <code>.gitignore</code>; never written to <code>project.godot</code>. The token is sent only to that server: if <code>beeduck.json</code> comes to name another, the game uses the local copy and says so until you choose Save again.</td></tr>
       <tr><td><code>beeduck.json</code></td><td>Server, project ID and the folder of the local copy. Meant to be committed.</td></tr>
       <tr><td><code>beeduck/show_status</code></td><td>Project setting: show the status label.</td></tr>
       <tr><td><code>beeduck/report</code></td><td>Project setting: tell the server whether files parsed.</td></tr>

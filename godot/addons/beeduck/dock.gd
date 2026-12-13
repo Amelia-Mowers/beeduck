@@ -9,6 +9,7 @@ extends VBoxContainer
 
 const CONFIG_FILE := "beeduck.json"
 const TOKEN_FILE := ".beeduck-token"
+const Credentials := preload("res://addons/beeduck/credentials.gd")
 ## Where projects live unless someone runs their own server.
 const DEFAULT_SERVER := "https://beeduck.app"
 const SOURCES := [
@@ -94,6 +95,7 @@ func _init() -> void:
 	add_child(status_label)
 
 	_http.timeout = 8.0
+	_http.max_redirects = 0
 	add_child(_http)
 
 
@@ -128,10 +130,25 @@ func _config() -> Dictionary:
 	return {}
 
 
-func _saved_token() -> String:
+func _saved() -> Dictionary:
 	if FileAccess.file_exists(_path(TOKEN_FILE)):
-		return FileAccess.get_file_as_string(_path(TOKEN_FILE)).strip_edges()
-	return ""
+		return Credentials.parse(FileAccess.get_file_as_string(_path(TOKEN_FILE)))
+	return { "token": "", "server": Credentials.DEFAULT_SERVER }
+
+
+func _saved_token() -> String:
+	return _saved()["token"]
+
+
+## The server the token that would be used was approved for: the one in the
+## form for a token just typed, the one named beside a token from the
+## environment, the one recorded with a saved token.
+func _approved_server() -> String:
+	if token_edit.text.strip_edges() != "":
+		return server_edit.text
+	if OS.get_environment("BEEDUCK_TOKEN") != "":
+		return OS.get_environment("BEEDUCK_SERVER") if OS.get_environment("BEEDUCK_SERVER") != "" else Credentials.DEFAULT_SERVER
+	return _saved()["server"]
 
 
 ## The project a token belongs to, or "" when it is not a BeeDuck read token.
@@ -210,8 +227,10 @@ func _problem(need_token: bool) -> String:
 	var server: String = server_edit.text.strip_edges()
 	var project: String = project_edit.text.strip_edges()
 	var typed: String = token_edit.text.strip_edges()
-	if server != "" and not (server.begins_with("http://") or server.begins_with("https://")):
-		return "The server address must start with https:// or http://."
+	if Credentials.origin(server) == "":
+		return "The server address should look like https://beeduck.app: https://, a name, and nothing after it."
+	if not Credentials.is_private(server):
+		return "Use an https:// address. Plain http is only for a server on this computer (127.0.0.1 or localhost), because the token would be sent unencrypted."
 	if typed != "":
 		var owner_project: String = token_project(typed)
 		if owner_project == "":
@@ -227,6 +246,10 @@ func _problem(need_token: bool) -> String:
 			return "Enter the project ID, or paste a token to fill it in."
 		if _token_to_use() == "":
 			return "Paste a read token first."
+		# Testing sends the token: only to the server it was approved for.
+		var refusal: String = Credentials.refusal(server, _approved_server())
+		if refusal != "":
+			return "%s Choose Save first if you trust this server, or paste the token again." % refusal
 	return ""
 
 
@@ -253,7 +276,9 @@ func _unsaved() -> bool:
 
 ## Keep the reminder beside the Save button in step with the form.
 func _show_unsaved() -> void:
-	_unsaved_note.visible = _unsaved()
+	var changed: String = _server_changed_note()
+	_unsaved_note.text = changed if changed != "" else "Not saved. The game uses these settings only after Save."
+	_unsaved_note.visible = _unsaved() or changed != ""
 
 
 func _source_value() -> String:
@@ -262,11 +287,15 @@ func _source_value() -> String:
 	return SOURCES[source_option.selected][1]
 
 
-func _plain_http_warning() -> String:
-	var server: String = server_edit.text.strip_edges()
-	if server.begins_with("http://") and not (server.begins_with("http://127.0.0.1") or server.begins_with("http://localhost") or server.begins_with("http://[::1]")):
-		return " Warning: this address is not https, so the token is sent unencrypted."
-	return ""
+## What to say when the saved token was approved for another server than the one in the form.
+func _server_changed_note() -> String:
+	if token_edit.text.strip_edges() != "" or _saved_token() == "" or OS.get_environment("BEEDUCK_TOKEN") != "":
+		return ""
+	var approved: String = Credentials.origin(_saved()["server"])
+	var shown: String = Credentials.origin(server_edit.text)
+	if shown == "" or shown == approved:
+		return ""
+	return "The saved token was approved for %s. Saving sends it to %s from now on: save only if you trust that server." % [approved, shown]
 
 
 ## Write the form to disk. Returns "" on success or what went wrong.
@@ -280,7 +309,7 @@ func save() -> String:
 	token_edit.text = ""
 	_show_token_state()
 	_show_unsaved()
-	_say("Saved. The game uses these settings the next time it starts." + _plain_http_warning())
+	_say("Saved. The game uses these settings the next time it starts.")
 	return ""
 
 
@@ -302,7 +331,10 @@ func _write() -> String:
 				ignore += "\n"
 			if not _write_file(".gitignore", ignore + TOKEN_FILE + "\n"):
 				return "Could not add %s to .gitignore, so the token was not saved." % TOKEN_FILE
-		if not _write_file(TOKEN_FILE, typed + "\n"):
+	# Saving here is this computer's owner approving the server for the token.
+	var token: String = typed if typed != "" else _saved_token()
+	if token != "":
+		if not _write_file(TOKEN_FILE, Credentials.compose(token, config["server"])):
 			return "Could not write %s." % _path(TOKEN_FILE)
 		FileAccess.set_unix_permissions(_path(TOKEN_FILE), FileAccess.UNIX_READ_OWNER | FileAccess.UNIX_WRITE_OWNER)
 
@@ -376,7 +408,6 @@ func test_connection() -> String:
 			message = "The server answered %d. Check the address." % result[1]
 	_testing = false
 	if not failed:
-		message += _plain_http_warning()
 		if _unsaved():
 			message += " Not saved yet: choose Save, or the game will not use these settings."
 	_say(message, failed)

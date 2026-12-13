@@ -38,7 +38,7 @@ alias beeduck="node $PWD/cli/beeduck.ts"</code></pre>
     <h2>Pull the content</h2>
     <p>Run these in your game’s folder, the one with <code>project.godot</code>. If you set up the addon on the BeeDuck tab, the first two are already done: skip to <code>status</code>.</p>
 <pre><code>beeduck init --project &lt;project id&gt;
-echo "&lt;read token&gt;" &gt; .beeduck-token
+beeduck trust --token &lt;read token&gt;
 beeduck status
 beeduck pull</code></pre>
     <table>
@@ -51,7 +51,8 @@ beeduck pull</code></pre>
       <li><b>Commit</b> <code>beeduck.json</code>, <code>beeduck.lock</code> and the <code>content</code> folder. Do not commit <code>.beeduck-token</code>.</li>
       <li><b>Local edits are safe.</b> A pull that would overwrite or delete a file you edited locally changes nothing and exits with code 2. <code>--force</code> discards the local edits.</li>
       <li><b>A fixed point.</b> <code>beeduck pull --snapshot &lt;name&gt;</code> pulls a named snapshot, and <code>--version &lt;number&gt;</code> a numbered version.</li>
-      <li><b>On a build machine.</b> Give the token in the <code>BEEDUCK_TOKEN</code> environment variable; no file is needed.</li>
+      <li><b>On a build machine.</b> Give the token in the <code>BEEDUCK_TOKEN</code> environment variable; no file is needed. If you host your own server, also set <code>BEEDUCK_SERVER</code> to its address: a token given this way is sent only to the server named beside it.</li>
+      <li><b>The token goes to one server.</b> <code>beeduck trust</code> records, on your computer, the server the token is for. If <code>beeduck.json</code> later names a different server, the tool stops and sends nothing until you run <code>beeduck trust</code> again. Servers must use HTTPS unless they run on your own computer. The tool also refuses to write or delete through a link (symlink) in the content folder.</li>
     </ul>
 
     <h2>Before each release</h2>

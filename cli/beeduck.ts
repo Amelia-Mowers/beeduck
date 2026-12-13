@@ -8,9 +8,9 @@
 //   GET /raw/<project>/files/<path>      -> the file as plain text
 // Both take "Authorization: Bearer <token>" and ?version=N or ?snapshot=name.
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { appendFile, mkdir, readFile, readdir, rm, rmdir, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve, sep } from 'node:path';
+import { constants, existsSync } from 'node:fs';
+import { appendFile, chmod, lstat, mkdir, open, readFile, readdir, realpath, rm, rmdir, writeFile } from 'node:fs/promises';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 
 export const CONFIG_FILE = 'beeduck.json';
 export const LOCK_FILE = 'beeduck.lock';
@@ -70,14 +70,61 @@ async function loadConfig(cwd: string): Promise<Config> {
   return config;
 }
 
-async function loadToken(cwd: string, flags: Flags): Promise<string> {
-  if (typeof flags.token === 'string') return flags.token;
-  if (process.env.BEEDUCK_TOKEN) return process.env.BEEDUCK_TOKEN.trim();
-  try {
-    return (await readFile(join(cwd, TOKEN_FILE), 'utf8')).trim();
-  } catch {
-    throw new CliError(`No token found. Create a read token in the editor (Access panel), then put it in ${TOKEN_FILE} or the BEEDUCK_TOKEN environment variable.`);
+/**
+ * A token and the one server it may be sent to. ${CONFIG_FILE} is committed and
+ * can be changed by anyone who can change the repo; the token is this
+ * computer's secret. So the server is approved here, beside the token, and the
+ * token goes nowhere else whatever the config says.
+ */
+type Credential = { token: string; approved: string; from: string };
+
+/** The token file: the token on a line of its own, and "server <address>" for the server it was approved for. */
+export function parseTokenFile(text: string): { token: string; server: string | null } {
+  let token = '';
+  let server: string | null = null;
+  for (const line of text.split(/\r?\n/).map((entry) => entry.trim())) {
+    if (line.startsWith('server ')) server = line.slice(7).trim();
+    else if (line && !token) token = line;
   }
+  return { token, server };
+}
+
+async function loadToken(cwd: string, flags: Flags): Promise<Credential> {
+  // A token handed over directly is for the server named with it, or else the public one.
+  const named = typeof flags.server === 'string' ? flags.server : process.env.BEEDUCK_SERVER?.trim() || DEFAULT_SERVER;
+  if (typeof flags.token === 'string') return { token: flags.token, approved: named, from: '--token' };
+  if (process.env.BEEDUCK_TOKEN) return { token: process.env.BEEDUCK_TOKEN.trim(), approved: named, from: 'BEEDUCK_TOKEN' };
+  let text = '';
+  try { text = await readFile(join(cwd, TOKEN_FILE), 'utf8'); } catch { /* none saved */ }
+  const { token, server } = parseTokenFile(text);
+  if (!token) throw new CliError(`No token found. Create a read token in the editor (Access panel), then run "beeduck trust --token <token>", or set the BEEDUCK_TOKEN environment variable.`);
+  // A file with no server line was made before servers were recorded, or by hand: it is for the public server.
+  return { token, approved: server ?? DEFAULT_SERVER, from: TOKEN_FILE };
+}
+
+/** The address as scheme, host and port, or an error naming what is wrong with it. */
+function serverOrigin(address: string, where: string): string {
+  let url: URL;
+  try { url = new URL(address); } catch { throw new CliError(`${where} is not a full server address: "${address}".`); }
+  if (url.username || url.password) throw new CliError(`${where} has a user name or password in it. Give the plain address of the server.`);
+  const local = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && local)) {
+    throw new CliError(`${where} is ${url.origin}, which is not HTTPS. A token is only sent encrypted, or to this computer (127.0.0.1 or localhost). Nothing was sent.`);
+  }
+  return url.origin;
+}
+
+/** The token, if it may go to the server the config names. Otherwise an error, and nothing is sent. */
+function approvedToken(config: Config, credential: Credential): string {
+  const wanted = serverOrigin(config.server, `The server in ${CONFIG_FILE}`);
+  const approved = serverOrigin(credential.approved, `The server the token was approved for`);
+  if (wanted !== approved) {
+    const fix = credential.from === TOKEN_FILE
+      ? `If you trust ${wanted} with your token, run "beeduck trust".`
+      : `If you trust ${wanted} with your token, name it beside the token: --server ${wanted} or BEEDUCK_SERVER=${wanted}.`;
+    throw new CliError(`${CONFIG_FILE} names the server ${wanted}, but the token from ${credential.from} was approved for ${approved}. Nothing was sent. ${fix}`);
+  }
+  return credential.token;
 }
 
 function client(config: Config, token: string) {
@@ -196,14 +243,53 @@ async function init(cwd: string, flags: Flags, out: (line: string) => void): Pro
     await appendFile(ignore, `${current && !current.endsWith('\n') ? '\n' : ''}${TOKEN_FILE}\n`);
     out(`Added ${TOKEN_FILE} to .gitignore.`);
   }
-  out(`Next: save a read token in ${TOKEN_FILE} (create one in the editor's Access panel), then run "beeduck pull".`);
+  out(`Next: create a read token in the editor's Access panel, run "beeduck trust --token <token>", then "beeduck pull".`);
+}
+
+/** Say, on this computer, that the saved token may be sent to the server the config names. Optionally save the token too. */
+async function trust(cwd: string, flags: Flags, out: (line: string) => void): Promise<void> {
+  const config = await loadConfig(cwd);
+  const server = serverOrigin(config.server, `The server in ${CONFIG_FILE}`);
+  const file = join(cwd, TOKEN_FILE);
+  await refuseLinks(cwd, file);
+  const saved = parseTokenFile(await readFile(file, 'utf8').catch(() => '')).token;
+  const token = typeof flags.token === 'string' ? flags.token.trim() : saved;
+  if (!token) throw new CliError('No token is saved yet. Create a read token in the editor (Access panel) and run "beeduck trust --token <token>".');
+  const ignore = join(cwd, '.gitignore');
+  const current = existsSync(ignore) ? await readFile(ignore, 'utf8') : '';
+  if (!current.split(/\r?\n/).includes(TOKEN_FILE)) await appendFile(ignore, `${current && !current.endsWith('\n') ? '\n' : ''}${TOKEN_FILE}\n`);
+  await writeFile(file, `${token}\nserver ${server}\n`, { mode: 0o600 });
+  await chmod(file, 0o600).catch(() => { /* not every file system has permissions */ });
+  out(`The token in ${TOKEN_FILE} will be sent to ${server} and nowhere else.`);
+}
+
+/**
+ * Refuse to work through a link. Every part of the way from the game folder to
+ * `target` that exists must be a real folder or file: a link could lead a
+ * write or a deletion to somewhere else on this computer.
+ */
+async function refuseLinks(cwd: string, target: string): Promise<void> {
+  let at = resolve(cwd);
+  for (const part of relative(at, target).split(sep)) {
+    at = join(at, part);
+    const info = await lstat(at).catch(() => null);
+    if (!info) return;
+    if (info.isSymbolicLink()) throw new CliError(`${relative(cwd, at)} is a link to somewhere else. BeeDuck only writes and deletes real files in real folders, so it stopped.`);
+  }
+}
+
+/** The folder must be where its path says it is, not somewhere a link swapped in since it was checked. */
+async function refuseMovedFolder(cwd: string, folder: string): Promise<void> {
+  if (await realpath(folder) !== join(await realpath(cwd), relative(resolve(cwd), folder))) {
+    throw new CliError(`${relative(cwd, folder)} leads somewhere else through a link. BeeDuck stopped before changing anything there.`);
+  }
 }
 
 async function status(cwd: string, flags: Flags, out: (line: string) => void): Promise<number> {
   const config = await loadConfig(cwd);
   const root = resolve(cwd, config.dir);
   const lock = await readJson<Lock>(join(cwd, LOCK_FILE));
-  const manifest = await client(config, await loadToken(cwd, flags)).manifest(versionQuery(flags));
+  const manifest = await client(config, approvedToken(config, await loadToken(cwd, flags))).manifest(versionQuery(flags));
   const p = await plan(root, lock, manifest);
   const target = typeof flags.snapshot === 'string' ? `snapshot ${flags.snapshot} (version ${manifest.version})` : `version ${manifest.version}`;
   out(lock ? `Pulled: version ${lock.version}${lock.snapshot ? ` (snapshot ${lock.snapshot})` : ''}. Upstream: ${target}.` : `Nothing pulled yet. Upstream: ${target}.`);
@@ -219,7 +305,8 @@ async function status(cwd: string, flags: Flags, out: (line: string) => void): P
 async function pull(cwd: string, flags: Flags, out: (line: string) => void): Promise<number> {
   const config = await loadConfig(cwd);
   const root = resolve(cwd, config.dir);
-  const api = client(config, await loadToken(cwd, flags));
+  // Whether the token may go to this server is settled first, and --force has no say in it.
+  const api = client(config, approvedToken(config, await loadToken(cwd, flags)));
   const lock = await readJson<Lock>(join(cwd, LOCK_FILE));
   if (lock && (lock.project !== config.project || lock.server !== config.server) && !flags.force) {
     throw new CliError(`${LOCK_FILE} was written for another server or project. Delete it, or pull with --force, if the change is intended.`);
@@ -240,13 +327,21 @@ async function pull(cwd: string, flags: Flags, out: (line: string) => void): Pro
     if (sha256(content) !== hash) throw new CliError(`${path} did not match its checksum from the server. Nothing was changed; try again.`);
     downloads.set(path, content);
   }
+  // Nothing is written or deleted through a link. All of it is checked before the first change, and each file again as its turn comes.
+  for (const path of [...downloads.keys(), ...p.toDelete]) await refuseLinks(cwd, safeTarget(root, path));
+  await refuseLinks(cwd, join(cwd, LOCK_FILE));
   for (const [path, content] of downloads) {
     const target = safeTarget(root, path);
+    await refuseLinks(cwd, target);
     await mkdir(dirname(target), { recursive: true });
-    await writeFile(target, content);
+    await refuseMovedFolder(cwd, dirname(target));
+    const file = await open(target, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0));
+    try { await file.writeFile(content); } finally { await file.close(); }
   }
   for (const path of p.toDelete) {
     const target = safeTarget(root, path);
+    await refuseLinks(cwd, target);
+    if (existsSync(dirname(target))) await refuseMovedFolder(cwd, dirname(target));
     await rm(target, { force: true });
     // Tidy folders the deletion left empty, never the content folder itself.
     for (let dir = dirname(target); dir !== root && dir.startsWith(root + sep); dir = dirname(dir)) {
@@ -276,11 +371,16 @@ const HELP = `beeduck: pull content from a BeeDuck project into a game repo
 
 Usage:
   beeduck init --server <url> --project <id> [--dir content]
+  beeduck trust [--token <token>]
   beeduck status [--snapshot <name> | --version <n>]
   beeduck pull   [--snapshot <name> | --version <n>] [--force]
 
 The token comes from --token, the BEEDUCK_TOKEN environment variable, or a
-${TOKEN_FILE} file. "pull" exits with 2 and changes nothing when it would
+${TOKEN_FILE} file. It is sent only to the server it was approved for:
+"trust" approves the server in ${CONFIG_FILE} for the saved token, and a token
+given by --token or BEEDUCK_TOKEN is for --server or BEEDUCK_SERVER (the
+public server when neither is given). Servers must be HTTPS unless they are
+on this computer. "pull" exits with 2 and changes nothing when it would
 overwrite local edits; --force discards them.`;
 
 export async function run(argv: string[], cwd: string, out: (line: string) => void = console.log): Promise<number> {
@@ -295,6 +395,7 @@ export async function run(argv: string[], cwd: string, out: (line: string) => vo
   }
   switch (command) {
     case 'init': await init(cwd, flags, out); return 0;
+    case 'trust': await trust(cwd, flags, out); return 0;
     case 'status': return status(cwd, flags, out);
     case 'pull': return pull(cwd, flags, out);
     case undefined: case 'help': case '--help': case '-h': out(HELP); return 0;

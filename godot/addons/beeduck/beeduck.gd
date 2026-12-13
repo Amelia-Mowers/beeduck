@@ -30,6 +30,7 @@ const CONFIG_PATH := "res://beeduck.json"
 const TOKEN_PATH := "res://.beeduck-token"
 ## Where projects live unless beeduck.json or BEEDUCK_SERVER names another server.
 const DEFAULT_SERVER := "https://beeduck.app"
+const Credentials := preload("res://addons/beeduck/credentials.gd")
 ## How long the game may wait at startup for the project before carrying on without it.
 const FIRST_LOAD_MSEC := 4000
 const LOCK_PATH := "res://beeduck.lock"
@@ -79,6 +80,7 @@ var _checks: Dictionary = {}     # path -> Array of Callable: the game's own rul
 var _http: HTTPRequest
 var _timer: Timer
 var _busy: bool = false
+var _token_refusal: String = ""   # why the saved token was not used, when the server is not the one it was approved for
 var _setup_problem: String = ""   # why the game is on the local copy when it was not asked to be
 var _said: Dictionary = {}        # problems already reported, so one mistake is one error and not one a frame
 var _first: HTTPClient = null     # set only while the first load is running
@@ -105,6 +107,8 @@ func _ready() -> void:
 		return
 	_http = HTTPRequest.new()
 	_http.timeout = 10.0
+	# The token is for one server: never carry it along to wherever a redirect points.
+	_http.max_redirects = 0
 	add_child(_http)
 	_timer = Timer.new()
 	_timer.wait_time = maxf(0.2, float(_setting("BEEDUCK_POLL_SECONDS", "beeduck/poll_seconds", 3.0)))
@@ -305,9 +309,19 @@ func _load_config() -> void:
 	if _server.strip_edges() == "":
 		_server = DEFAULT_SERVER
 	_server = _server.trim_suffix("/")
+	# A token from the environment is for the server named beside it, or else the public one.
 	_token = OS.get_environment("BEEDUCK_TOKEN").strip_edges()
+	var approved: String = OS.get_environment("BEEDUCK_SERVER") if OS.get_environment("BEEDUCK_SERVER") != "" else DEFAULT_SERVER
 	if _token == "" and FileAccess.file_exists(TOKEN_PATH):
-		_token = FileAccess.get_file_as_string(TOKEN_PATH).strip_edges()
+		var saved: Dictionary = Credentials.parse(FileAccess.get_file_as_string(TOKEN_PATH))
+		_token = saved["token"]
+		approved = saved["server"]
+	# The token goes only to the server it was approved for on this computer.
+	_token_refusal = ""
+	if _token != "":
+		_token_refusal = Credentials.refusal(_server, approved)
+		if _token_refusal != "":
+			_token = ""
 	# A read token names its project (bd_<project>_<secret>), so a token alone is enough to connect.
 	if _project == "":
 		var parts: PackedStringArray = _token.split("_")
@@ -347,7 +361,9 @@ func _choose_source() -> void:
 			source = "local"
 		return
 	var tab: String = "In the Godot editor, open the BeeDuck tab (beside 2D, 3D and Script), paste a read token and choose Save."
-	if _token == "" and _project == "":
+	if _token_refusal != "":
+		_setup_problem = "%s If you trust that server, open the BeeDuck tab in the Godot editor (beside 2D, 3D and Script) and choose Save." % _token_refusal
+	elif _token == "" and _project == "":
 		_setup_problem = "This game is not connected to a BeeDuck project yet. %s" % tab
 	elif _token == "":
 		_setup_problem = "This game is set to BeeDuck project %s, but no read token is saved on this computer. Tokens are not committed, so everyone pastes their own. %s" % [_project, tab]
@@ -731,6 +747,7 @@ func _report(remote_version: int, paths: Array) -> void:
 		"files": files,
 	})
 	var request := HTTPRequest.new()
+	request.max_redirects = 0
 	request.timeout = 10.0
 	add_child(request)
 	request.request_completed.connect(func(_result: int, _code: int, _headers: PackedStringArray, _body: PackedByteArray) -> void: request.queue_free())
