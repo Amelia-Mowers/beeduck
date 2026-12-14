@@ -21,105 +21,313 @@
   <main class="doc">
     <p class="docnav"><a href="/docs/godot">Get started</a><a href="/docs/godot-reference">Addon reference</a><a href="/docs/dialogue" aria-current="page">Dialogue</a><a href="/docs/releases">Releases and playtests</a><a href="/docs/self-hosting">Run your own server</a></p>
     <h1>Dialogue</h1>
-    <p class="intro">BeeDuck Talk is a small dialogue language for files ending in <code>.bdtalk</code>. You can edit a file while the game is in the middle of the conversation, and the game keeps its place. It needs version 0.3 of the Godot addon.</p>
+    <p class="intro">BeeDuck Talk is a dialogue language for files ending in <code>.bdtalk</code>. You write conversations in the BeeDuck editor, the game plays them, and you can edit a conversation while the game is in the middle of it: the game keeps its place. It needs version 0.3 of the Godot addon.</p>
+    <p>On this page: <a href="#first">a first conversation</a> · <a href="#writing">writing</a> · <a href="#code">conditions, values and changes</a> · <a href="#game">in the game</a> · <a href="#box">a dialogue box</a> · <a href="#saving">saving</a> · <a href="#live">editing live</a> · <a href="#keys">keys</a> · <a href="#problems">problems</a> · <a href="#release">releases</a> · <a href="#dm">coming from Dialogue Manager</a> · <a href="#limits">not there yet</a></p>
 
-    <h2>Writing</h2>
-<pre><code>~ gate
-Guard: [#stern] Halt. You have {{player.gold}} gold.
+    <h2 id="first">A first conversation</h2>
+    <ol>
+      <li>In the app, make a file named <code>dialogue/gate.bdtalk</code> and type:
+<pre><code>Guard: Halt. Who goes there?
 - A friend.
     Guard: Then pass, friend.
-    $&gt; guard.trust += 1
-    =&gt; inside
-- Bribe him. [if player.gold &gt;= 5]
-    $&gt; player.gold -= 5
-    =&gt; inside
-- Leave. =&gt; END
+- Nobody.
+    Guard: Very funny.
+Guard: Move along.</code></pre></li>
+      <li>In your game, with the addon <a href="/docs/godot">connected</a>, put this on any node:
+<pre><code>func _ready() -&gt; void:
+    var box := preload("res://addons/beeduck/talk_box.gd").new()
+    add_child(box)
+    box.play(BeeDuck.open_dialogue("dialogue/gate.bdtalk").start())</code></pre></li>
+      <li>Run the game. The guard speaks; Space, Enter or a click goes on; the choices are buttons.</li>
+      <li>With the game still running, change “Halt.” in the editor. The line on screen changes.</li>
+    </ol>
+
+    <h2 id="writing">Writing</h2>
+    <p>A file is read from the top, one line at a time. Each line is one of the things below.</p>
+
+    <h3>Lines</h3>
+<pre><code>Guard: Halt.
+The gate creaks open.
+Guard: [#stern] I said halt.</code></pre>
+    <ul>
+      <li>A name, a colon and a space, then what is said. The name can be several words, up to 60 characters.</li>
+      <li>Text with no name is narration: the line’s speaker is empty.</li>
+      <li>A colon later in the text is just a colon: <code>See you at 10:30</code> is narration.</li>
+      <li><code>[#stern]</code> right after the name is a tag. Tags are for the game: which portrait, which voice. Several go in one pair of brackets, <code>[#stern, #loud]</code>.</li>
+      <li>A line that has to start with something that means something else can start with a backslash: <code>\- a dash, spoken</code>, <code>\if only…</code>, <code>\# not a comment</code>.</li>
+    </ul>
+
+    <h3>Choices</h3>
+<pre><code>Guard: Who goes there?
+- A friend.
+    Guard: Then pass, friend.
+- A merchant. [if player.has_cart]
+    Guard: Cart tax is five gold.
+- Nobody. =&gt; END
+Guard: Move along.</code></pre>
+    <ul>
+      <li>A choice starts with a dash and a space.</li>
+      <li>Choices belong to the line directly above them and are shown with it. With something else in between (a condition, a <code>$&gt;</code> line), the choices are shown on their own, with no text.</li>
+      <li>Lines indented under a choice happen when it is picked. Indent with four spaces or a tab, the same way throughout.</li>
+      <li>When those lines are done, the conversation carries on below the whole list of choices: here, at “Move along.”</li>
+      <li><code>[if …]</code> at the end of a choice offers it only when the condition is true. Otherwise the game is not given that choice at all.</li>
+      <li>A jump can end a choice’s line. It happens after the lines indented under it.</li>
+      <li>Choices can sit under choices, as deep as you like.</li>
+    </ul>
+
+    <h3>Sections and jumps</h3>
+<pre><code>~ gate
+Guard: Halt.
+=&gt; inside
+
+~ rules
+Guard: No running. No shouting.
 
 ~ inside
-if guard.trust &gt; 2
-    Guard: Good to see you again.
-else
-    Guard: Mind the dog.</code></pre>
+Guard: Welcome.
+=&gt;&lt; rules
+Guard: Enjoy your stay.
+=&gt; END</code></pre>
     <table>
       <tr><th>You write</th><th>It means</th></tr>
-      <tr><td><code>~ gate</code></td><td>A section named gate. Lines before the first section are the start of the file.</td></tr>
-      <tr><td><code>Guard: Halt.</code></td><td>A line spoken by Guard. Text with no name in front is narration.</td></tr>
-      <tr><td><code>- A friend.</code></td><td>A choice. Choices belong to the line just before them. Indented lines under a choice are what happens when it is picked; afterwards the conversation carries on below the choices.</td></tr>
-      <tr><td><code>=&gt; inside</code></td><td>Go to a section. It can end a choice’s line.</td></tr>
-      <tr><td><code>=&gt;&lt; rules</code></td><td>Go to a section and come back here when it ends.</td></tr>
-      <tr><td><code>=&gt; END</code></td><td>End. Inside a section reached with <code>=&gt;&lt;</code> this goes back; <code>=&gt; END!</code> ends the whole conversation.</td></tr>
-      <tr><td><code>if</code>, <code>elif</code>, <code>else</code></td><td>The indented lines under it happen only when the condition is true.</td></tr>
-      <tr><td><code>[if player.gold &gt;= 5]</code></td><td>At the end of a choice: offer it only when true.</td></tr>
-      <tr><td><code>{{player.gold}}</code></td><td>A value from the game, put into the text.</td></tr>
-      <tr><td><code>[#stern]</code></td><td>A tag for the game to read, such as which portrait to show. Several: <code>[#stern, #loud]</code>.</td></tr>
-      <tr><td><code>$&gt; guard.trust += 1</code></td><td>Change something in the game, or call something: <code>$&gt; door.open()</code>.</td></tr>
-      <tr><td><code># a note</code></td><td>A comment.</td></tr>
+      <tr><td><code>~ gate</code></td><td>A section: a place to start from or jump to. Its name is letters, digits and <code>_</code>.</td></tr>
+      <tr><td><code>=&gt; inside</code></td><td>Go to that section.</td></tr>
+      <tr><td><code>=&gt;&lt; rules</code></td><td>Go to that section, and come back to the next line when it is done.</td></tr>
+      <tr><td><code>=&gt; END</code></td><td>End. In a section reached with <code>=&gt;&lt;</code>, go back instead.</td></tr>
+      <tr><td><code>=&gt; END!</code></td><td>End the whole conversation, wherever it is.</td></tr>
     </table>
     <ul>
-      <li>The end of a section is the end of the conversation. It does not run on into the next section.</li>
-      <li>A line that has to begin with <code>if</code>, <code>-</code> or <code>#</code> as words can start with a backslash: <code>\if only…</code></li>
-      <li>The editor marks a jump to a section that does not exist, a section named twice, indentation that does not line up and an unclosed <code>{{</code>. The game does not take a version with one of these; it keeps the last good one.</li>
+      <li>A section is a marker, not a room. A conversation that reaches the next <code>~</code> line walks straight on into it. In the example, without the <code>=&gt; inside</code>, the gate would run on into the rules. End a section with a jump or <code>=&gt; END</code> when it should stop.</li>
+      <li>A section reached with <code>=&gt;&lt;</code> is done at <code>=&gt; END</code> or at the end of the file. So give one that others come back from an <code>=&gt; END</code> of its own.</li>
+      <li>Lines above the first <code>~</code> are where a conversation starts when the game names no section.</li>
+      <li>Jumps go to sections of the same file.</li>
     </ul>
 
-    <h2>Conditions, values and changes are GDScript</h2>
-    <p>What is inside <code>{{ }}</code>, after <code>if</code> and after <code>$&gt;</code> is run by Godot in your game. A name in it is looked up in this order:</p>
+    <h3>Conditions</h3>
+<pre><code>if guard.trust &gt; 2
+    Guard: Good to see you again.
+elif guard.trust &lt; 0
+    Guard: You again.
+    =&gt; END
+else
+    Guard: State your business.</code></pre>
+    <ul>
+      <li>The indented lines under the first true condition happen; then the conversation carries on below the whole block.</li>
+      <li><code>elif</code> and <code>else</code> are optional and line up with their <code>if</code>.</li>
+    </ul>
+
+    <h3>Values, changes and comments</h3>
+<pre><code># The toll scene
+Guard: That will be {{toll.price}} gold. You have {{player.gold}}.
+$&gt; player.gold -= toll.price
+$&gt; gate.open()</code></pre>
+    <ul>
+      <li><code>{{ }}</code> puts a value into the text of a line or a choice.</li>
+      <li><code>$&gt;</code> changes or calls something in the game. It shows nothing; the conversation goes straight on.</li>
+      <li>A line starting with <code>#</code> is a comment.</li>
+    </ul>
+
+    <h2 id="code">Conditions, values and changes are GDScript</h2>
+    <p>What is inside <code>{{ }}</code>, after <code>if</code> and <code>elif</code>, inside <code>[if ]</code> and after <code>$&gt;</code> is a GDScript expression, run by Godot in your game. BeeDuck does not keep any state for a conversation: what a conversation knows and changes is your game’s own objects.</p>
+
+    <h3>Names</h3>
+    <p>A name in an expression is looked up in this order:</p>
     <ol>
-      <li>Names given to this conversation: <code>talk.start("gate", { "guard": $Guard })</code>.</li>
-      <li>Names registered for every conversation: <code>BeeDuck.register_name("player", player)</code>.</li>
-      <li>Autoloads, by their own names.</li>
+      <li>Names given to this conversation: <code>gate.start("gate", { "guard": $Guard, "toll": toll })</code>.</li>
+      <li>Names registered for every conversation: <code>BeeDuck.register_name("player", player)</code>. Take one away with <code>BeeDuck.unregister_name("player")</code>.</li>
+      <li>Autoloads, by their own names. They need no registering.</li>
     </ol>
     <ul>
-      <li>Nothing else can be named: not <code>OS</code>, not files, not bare functions of the engine’s. A name that is not known is reported and the conversation carries on: a condition counts as false, a value is left as written, a change is skipped.</li>
-      <li><code>$&gt;</code> can set with <code>=</code>, <code>+=</code>, <code>-=</code>, <code>*=</code> and <code>/=</code>, on a property (<code>guard.trust</code>) or an entry (<code>flags["met"]</code>).</li>
-      <li>If a <code>$&gt;</code> calls a function that takes time (one with <code>await</code> in it, such as a camera move), the conversation waits for it to finish.</li>
-      <li>Anyone who can edit the project can write these lines, and they run in the game of everyone on the team. Add people you would trust with the game’s code.</li>
+      <li>A name can stand for a node, any other object, or a Dictionary. Dots read properties and Dictionary entries alike: <code>flags.met_guard</code>.</li>
+      <li>Methods can be called: <code>player.has_item("key")</code>. So can GDScript’s own functions: <code>max(player.gold, 10)</code>, <code>str(…)</code>.</li>
+      <li>Nothing else can be named: not <code>OS</code>, not <code>FileAccess</code>, not <code>load()</code>, not the scene tree. What a conversation can reach is what you gave it.</li>
     </ul>
 
-    <h2>In the game</h2>
+    <h3>Changes</h3>
+    <table>
+      <tr><th>You write</th><th>It does</th></tr>
+      <tr><td><code>$&gt; guard.trust = 3</code></td><td>Sets a property of an object, or an entry of a Dictionary.</td></tr>
+      <tr><td><code>$&gt; guard.trust += 1</code></td><td>Also <code>-=</code>, <code>*=</code> and <code>/=</code>.</td></tr>
+      <tr><td><code>$&gt; flags["met guard"] = true</code></td><td>Sets an entry by any key.</td></tr>
+      <tr><td><code>$&gt; gate.open()</code></td><td>Calls a method.</td></tr>
+      <tr><td><code>$&gt; visits += 1</code></td><td>Sets a name itself. Only for a name given to this conversation in <code>start()</code>; the game reads the new value from the Dictionary it passed.</td></tr>
+    </table>
+    <ul>
+      <li>Setting a property an object does not have is reported and skipped, not made up.</li>
+      <li><b>A change that takes time holds the conversation.</b> If <code>$&gt; camera.pan_to(door)</code> calls a function with <code>await</code> in it, the next line waits until it finishes. Write the function as you normally would. The value of a slow function can be used too: <code>$&gt; player.answer = quiz.ask()</code>.</li>
+    </ul>
+    <p>Anyone who can edit the project can write these lines, and they run in the game of everyone on the team. Add people you would trust with the game’s code.</p>
+
+    <h3>When an expression fails</h3>
+    <p>The conversation carries on, and says what happened:</p>
+    <ul>
+      <li>A condition that fails counts as false.</li>
+      <li>A value that fails is left in the text as written, braces and all.</li>
+      <li>A change that fails is skipped.</li>
+      <li>The run’s <code>problem</code> signal gives the file, the line and the reason, and Godot prints it as a warning. A name nobody gave reads: <i>"guard" is not a name this conversation knows.</i></li>
+    </ul>
+
+    <h2 id="game">In the game</h2>
 <pre><code>var gate: BeeDuckTalk = BeeDuck.open_dialogue("dialogue/gate.bdtalk")
+var run: BeeDuckTalkRun
 
 func talk_to_guard() -&gt; void:
-    var run := gate.start("gate", { "guard": $Guard })
+    run = gate.start("gate", { "guard": $Guard })
     run.line_shown.connect(show_line)
-    run.line_changed.connect(show_line)   # the line on screen was edited
-    run.ended.connect(hide_box)
+    run.line_changed.connect(show_line)
+    run.ended.connect(func(_reason: String) -&gt; void: box.hide())
     run.begin()
 
 func show_line(line: Dictionary) -&gt; void:
     name_label.text = line.speaker
     text_label.text = line.text
-    # line.tags, and line.choices: each has .text and .key</code></pre>
+    portrait.texture = portraits.get(line.tags[0]) if line.tags else null
+    show_buttons(line.choices)          # each has .text and .key
+
+func _on_next_pressed() -&gt; void:
+    run.advance()
+
+func _on_choice_pressed(choice: Dictionary) -&gt; void:
+    run.choose(choice)</code></pre>
+    <p>Keep the run in a variable for as long as the conversation lasts.</p>
+
+    <h3>BeeDuckTalk: a dialogue file</h3>
     <table>
-      <tr><th>On the run</th><th>What it does</th></tr>
-      <tr><td><code>begin()</code></td><td>Shows the first line. Call it after connecting.</td></tr>
-      <tr><td><code>advance()</code></td><td>Goes on. Does nothing, and returns false, when the line has choices or the run is waiting.</td></tr>
-      <tr><td><code>choose(choice)</code></td><td>Takes a choice: its place in <code>line.choices</code>, its key, or the choice itself.</td></tr>
-      <tr><td><code>line</code></td><td>The line on screen: <code>key</code>, <code>speaker</code>, <code>text</code>, <code>tags</code>, <code>choices</code>, <code>section</code>.</td></tr>
-      <tr><td><code>position</code></td><td>Where the conversation is, for a save file. Hand it to <code>gate.start_at(position, names)</code> to pick up there.</td></tr>
-      <tr><td><code>waiting</code>, <code>waiting_changed</code></td><td>True while a <code>$&gt;</code> line is busy. Hide or grey the box meanwhile.</td></tr>
-      <tr><td><code>ended(reason)</code></td><td>The conversation is over. The reason is empty unless something went wrong.</td></tr>
-      <tr><td><code>problem(message)</code></td><td>An expression failed. Also printed as a warning.</td></tr>
+      <tr><th>Call</th><th>Gives</th></tr>
+      <tr><td><code>BeeDuck.open_dialogue(path)</code></td><td>The file, kept current. The same object for the same path.</td></tr>
+      <tr><td><code>BeeDuckTalk.from_text(text)</code></td><td>A dialogue from text of the game’s own, not a file.</td></tr>
+      <tr><td><code>start(section, names)</code></td><td>A run from the start of a section. With no section: from the top of the file.</td></tr>
+      <tr><td><code>start_at(position, names)</code></td><td>A run picked up from a saved position.</td></tr>
+      <tr><td><code>section_names()</code></td><td>The sections, in the order written.</td></tr>
+      <tr><td><code>has_line(key)</code></td><td>Whether a line with that key is in the file.</td></tr>
+      <tr><td><code>sections</code></td><td>The whole file as a tree of Dictionaries and Arrays, for a game that wants to walk it itself.</td></tr>
+      <tr><td><code>problems</code></td><td>What is wrong with the newest text, if anything.</td></tr>
+      <tr><td><code>changed</code></td><td>A signal: a new version of the file is in use.</td></tr>
     </table>
-    <p>To see a conversation before you have a box of your own, the addon has a plain one:</p>
+
+    <h3>BeeDuckTalkRun: a conversation in progress</h3>
+    <table>
+      <tr><th>Call or signal</th><th>What it does</th></tr>
+      <tr><td><code>begin()</code></td><td>Shows the first line. Call it after connecting to the signals.</td></tr>
+      <tr><td><code>advance()</code></td><td>Goes on to what follows. Does nothing, and returns false, if the line has choices, the run is waiting, or it is over.</td></tr>
+      <tr><td><code>choose(choice)</code></td><td>Takes a choice: its place in <code>line.choices</code>, its key, or the choice itself.</td></tr>
+      <tr><td><code>stop()</code></td><td>Ends the conversation now.</td></tr>
+      <tr><td><code>line_shown(line)</code></td><td>A line to show.</td></tr>
+      <tr><td><code>line_changed(line)</code></td><td>The line on screen was edited: show it again.</td></tr>
+      <tr><td><code>waiting_changed(waiting)</code></td><td>A <code>$&gt;</code> line started something slow, or it finished.</td></tr>
+      <tr><td><code>ended(reason)</code></td><td>Over. The reason is empty unless something went wrong.</td></tr>
+      <tr><td><code>problem(message)</code></td><td>An expression failed.</td></tr>
+      <tr><td><code>line</code>, <code>waiting</code>, <code>finished</code>, <code>position</code></td><td>The same things, to read at any time.</td></tr>
+    </table>
+    <p>A line is a Dictionary:</p>
+    <table>
+      <tr><th>Entry</th><th>Holds</th></tr>
+      <tr><td><code>speaker</code></td><td>The name, or "" for narration.</td></tr>
+      <tr><td><code>text</code></td><td>What is said, with every <code>{{ }}</code> filled in.</td></tr>
+      <tr><td><code>tags</code></td><td>An Array of the tags, without the <code>#</code>.</td></tr>
+      <tr><td><code>choices</code></td><td>An Array of <code>{ "key", "text" }</code>: the choices on offer. Empty for a plain line.</td></tr>
+      <tr><td><code>key</code></td><td>The line’s key.</td></tr>
+      <tr><td><code>section</code></td><td>The section it is written in.</td></tr>
+    </table>
+
+    <h2 id="box">A dialogue box</h2>
+    <p>The run draws nothing. The addon has one plain box to start with:</p>
 <pre><code>var box := preload("res://addons/beeduck/talk_box.gd").new()
 add_child(box)
-box.play(gate.start("gate", { "guard": $Guard }))</code></pre>
+box.play(gate.start("gate", { "guard": $Guard }))
+await box.finished</code></pre>
+    <p>For your own, copy <code>talk_box.gd</code> out of the addon folder and change it, or write one from nothing. A box has four jobs:</p>
+    <ul>
+      <li>Show the line on <code>line_shown</code> and again on <code>line_changed</code>.</li>
+      <li>Call <code>advance()</code> when the player goes on, or <code>choose()</code> when they pick.</li>
+      <li>Step aside on <code>waiting_changed(true)</code> and come back on <code>false</code>.</li>
+      <li>Close on <code>ended</code>.</li>
+    </ul>
 
-    <h2>Editing while the game is talking</h2>
+    <h2 id="saving">Saving and loading</h2>
+<pre><code>save["talk"] = run.position                    # an Array of keys
+…
+run = gate.start_at(save["talk"], { "guard": $Guard })
+run.begin()                                    # shows the line it was on</code></pre>
+    <ul>
+      <li>The position is the key of the line on screen, after the keys of any <code>=&gt;&lt;</code> the conversation is inside.</li>
+      <li>It survives edits to the file, because keys do.</li>
+      <li>If the line has since been deleted, the run ends at once with a reason.</li>
+    </ul>
+
+    <h2 id="live">Editing while the game is talking</h2>
     <table>
       <tr><th>You edit</th><th>In the running game</th></tr>
       <tr><td>The line on screen, its tags or its choices</td><td><code>line_changed</code>: the same place, shown again.</td></tr>
       <tr><td>Anything not reached yet</td><td>It is what the player meets when they get there.</td></tr>
-      <tr><td>Delete the line on screen</td><td>Back to the line before it, shown again. Any <code>$&gt;</code> between the two runs again on the way forward.</td></tr>
+      <tr><td>Clear the line on screen and type it again</td><td>It empties, then fills, in place.</td></tr>
+      <tr><td>Delete the line on screen</td><td>Back to the line above it in the file, shown again. Any <code>$&gt;</code> between the two runs again on the way forward.</td></tr>
       <tr><td>Delete the first line of a section</td><td>On to the next line.</td></tr>
       <tr><td>Delete the whole section</td><td>The conversation ends and says why.</td></tr>
+      <tr><td>Delete a <code>=&gt;&lt;</code> the conversation is inside</td><td>When the section ends, the conversation goes back one level further up, or ends.</td></tr>
+      <tr><td>Anything, while a slow <code>$&gt;</code> is running</td><td>Taken when the next line is shown.</td></tr>
     </table>
-    <p>This works because every line carries a key. BeeDuck writes the keys and the editor hides them; in the file itself a line looks like <code>[k3f9x2] Guard: Halt.</code> A game holds its place by key, so lines added above it move nothing.</p>
+    <p>A dialogue file is live by default. To hold one still, turn off “live” for its type in the app’s File types panel.</p>
+
+    <h2 id="keys">Keys</h2>
+    <p>All of this works because every line a conversation can stop on carries a key. In the file itself, a line looks like this:</p>
+<pre><code>[k3f9x2] Guard: Halt.</code></pre>
+    <p>BeeDuck writes the keys and the editor hides them. A game holds its place by key, so lines added or removed above it move nothing.</p>
+    <table>
+      <tr><th>You do</th><th>The key</th></tr>
+      <tr><td>Edit a line</td><td>Stays.</td></tr>
+      <tr><td>Press Enter at the start of a line</td><td>Stays with the line as it moves down.</td></tr>
+      <tr><td>Clear a line’s text and retype it</td><td>Stays, as long as the cursor does not leave the empty line.</td></tr>
+      <tr><td>Move off an empty line</td><td>Goes: the line is deleted.</td></tr>
+      <tr><td>Split a line in the middle</td><td>The first half keeps it; the second half is a new line.</td></tr>
+      <tr><td>Join two lines</td><td>The first one’s stays.</td></tr>
+      <tr><td>Paste a line</td><td>A new key, also when it was cut from the same file.</td></tr>
+      <tr><td>Two people add the same line at once</td><td>Two lines, two keys.</td></tr>
+      <tr><td>Restore an old version from History</td><td>The old keys come back with it.</td></tr>
+    </table>
     <ul>
-      <li>Editing a line keeps its key. A pasted line is a new line with a new key, also when it was cut from the same file.</li>
-      <li>Splitting a line gives the second half a new key. Joining two lines keeps the first one’s.</li>
-      <li>A key is used once in a project.</li>
-      <li>Keys are part of the file: they are in what <code>beeduck pull</code> writes and in a save file’s position. Leave them as they are.</li>
+      <li>A key is six characters and is used once in a project.</li>
+      <li>Keys are in what <code>beeduck pull</code> writes, in a zip export, and in save files. Leave them as they are.</li>
+    </ul>
+
+    <h2 id="problems">Problems</h2>
+    <p>The editor marks these as you type:</p>
+    <ul>
+      <li>A jump to a section that is not in the file.</li>
+      <li>Two sections with one name.</li>
+      <li>A line indented under something that cannot have lines under it, or indented to a depth that matches nothing above.</li>
+      <li>An <code>elif</code> or <code>else</code> with no <code>if</code>.</li>
+      <li>An unclosed <code>{{</code>, an empty condition, an empty <code>$&gt;</code>, a jump to nowhere.</li>
+    </ul>
+    <p>A version with one of these is not taken by a running game. It keeps the last good version, as it does for data, and <code>BeeDuck.errors</code> has the reason.</p>
+    <p>A running game also reports back, and the editor shows it on the line:</p>
+    <ul>
+      <li>An expression Godot cannot read, such as <code>player.gold +</code>. The version is still taken; that one expression fails when reached.</li>
+    </ul>
+    <p>What nothing can check ahead of time: a name that is only wrong when the line runs, because names are given by the game while it plays.</p>
+
+    <h2 id="release">Release builds</h2>
+    <p>An exported game reads dialogue from the copy that <a href="/docs/releases"><code>beeduck pull</code></a> puts in the game’s folder, like every other file. The same code plays it; nothing is live.</p>
+
+    <h2 id="dm">Coming from Dialogue Manager</h2>
+    <p>BeeDuck Talk is written to be readable by anyone who knows Dialogue Manager’s language. What is the same: <code>~</code> sections that conversations walk through, <code>=&gt;</code>, <code>=&gt;&lt;</code>, <code>=&gt; END</code> and <code>=&gt; END!</code>, <code>- </code> choices attached to the line above, <code>if</code> / <code>elif</code> / <code>else</code>, <code>{{ }}</code>, <code>[#tags]</code> and <code>$&gt;</code>.</p>
+    <table>
+      <tr><th>Different here</th><th>How</th></tr>
+      <tr><td>Line IDs</td><td>Written for you on every line, and hidden. No <code>[ID:…]</code> to type.</td></tr>
+      <tr><td>A choice’s condition</td><td><code>[if cond]</code>, with no <code>/</code>. A choice that is not allowed is left out, not handed over as disabled.</td></tr>
+      <tr><td>State</td><td>Autoloads work the same. Other objects are named with <code>register_name()</code> or in <code>start()</code>; there is no <code>using</code> and no reach into the current scene.</td></tr>
+      <tr><td>Running it</td><td>A run with signals, not <code>await get_next_dialogue_line()</code>.</td></tr>
+      <tr><td>The file</td><td>Lives in BeeDuck and ends in <code>.bdtalk</code>, not <code>.dialogue</code>.</td></tr>
+    </table>
+
+    <h2 id="limits">Not there yet</h2>
+    <ul>
+      <li>Conditions and changes in the middle of a line’s text.</li>
+      <li>Random lines, loops and <code>match</code>.</li>
+      <li>Jumps to another file.</li>
+      <li>Translation export. Every line already has the key it will use.</li>
+      <li>Jumping a running game to a line from the editor.</li>
+      <li>Engines other than Godot.</li>
     </ul>
   </main>
 

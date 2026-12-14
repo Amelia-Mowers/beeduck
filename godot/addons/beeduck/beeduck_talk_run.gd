@@ -169,7 +169,7 @@ func _go(id: int) -> void:
 	_busy = true
 	while not finished:
 		if id < 0:
-			# The end of a section: back to whoever jumped here meaning to return, or the end.
+			# The end of the file, or => END: back to whoever jumped here meaning to return, or the end.
 			id = _return()
 			if id < 0:
 				_end("")

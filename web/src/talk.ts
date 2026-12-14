@@ -30,10 +30,37 @@ function decorate(view: EditorView): { all: DecorationSet; keys: DecorationSet }
   return { all: Decoration.set(all, true), keys: Decoration.set(keys, true) };
 }
 
+/** True for a line that is a key and nothing else. */
+function emptyKeyed(text: string): boolean {
+  const read = readLine(text, 0, 0);
+  return read.key !== null && text.slice(read.keyTo).trim() === '';
+}
+
 const plugin = ViewPlugin.fromClass(class {
   sets: { all: DecorationSet; keys: DecorationSet };
   constructor(view: EditorView) { this.sets = decorate(view); }
-  update(update: ViewUpdate): void { if (update.docChanged || update.viewportChanged) this.sets = decorate(update.view); }
+  update(update: ViewUpdate): void {
+    if (update.docChanged || update.viewportChanged) this.sets = decorate(update.view);
+    if (update.selectionSet || update.docChanged) this.left(update);
+  }
+  /**
+   * A line emptied of its text keeps its key while the cursor is on it, so it can be
+   * rewritten in place. Once the cursor leaves an empty line, the line is gone: its key goes.
+   */
+  left(update: ViewUpdate): void {
+    const { state, view } = update;
+    if (state.readOnly) return;
+    const was = state.doc.lineAt(update.changes.mapPos(update.startState.selection.main.head));
+    if (was.number === state.doc.lineAt(state.selection.main.head).number || !emptyKeyed(was.text)) return;
+    const at = was.from;
+    setTimeout(() => {
+      if (at > view.state.doc.length) return;
+      const line = view.state.doc.lineAt(at);
+      if (line.number === view.state.doc.lineAt(view.state.selection.main.head).number || !emptyKeyed(line.text)) return;
+      const read = readLine(line.text, 0, line.from);
+      view.dispatch({ changes: { from: read.keyFrom, to: read.keyTo } });
+    }, 0);
+  }
 }, {
   decorations: (value) => value.sets.all,
   provide: (self) => EditorView.atomicRanges.of((view) => view.plugin(self)?.sets.keys ?? Decoration.none),
@@ -64,6 +91,17 @@ const aroundKeys = Prec.high(keymap.of([
       const from = indent > 0 ? found.keyFrom - (indent % 4 || 4) : found.line.from - 1;
       if (from < 0) return true;
       view.dispatch({ changes: { from, to: found.keyFrom }, selection: { anchor: found.keyTo - (found.keyFrom - from) }, scrollIntoView: true, userEvent: 'delete.backward' });
+      return true;
+    },
+  },
+  {
+    key: 'Enter',
+    run: (view) => {
+      const found = keyAtCursor(view);
+      // At the start of a line's text: the new line goes above, and the line keeps its key.
+      if (!found || found.at < found.keyFrom || found.at > found.keyTo || found.keyTo >= found.line.to) return false;
+      const insert = '\n' + view.state.doc.sliceString(found.line.from, found.keyFrom);
+      view.dispatch({ changes: { from: found.keyFrom, insert }, selection: { anchor: found.keyTo + insert.length }, scrollIntoView: true, userEvent: 'input' });
       return true;
     },
   },

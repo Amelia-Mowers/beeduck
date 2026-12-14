@@ -68,8 +68,8 @@ test('talk keys: a key is taken off a line that should not have one, and out of 
 });
 
 test('talk keys: ordinary typing does not cost a line its key', () => {
-  assert.equal(keyed('[b2b2b2] \nOne.\n'), '\n[b2b2b2] One.\n', 'Enter at the start of a line');
-  assert.equal(keyed('    [b2b2b2] \n    One.\n'), '    \n    [b2b2b2] One.\n', 'the same, indented');
+  assert.match(keyed('[b2b2b2] \nOne.\n'), /^\[b2b2b2\] \n\[(?!b2b2b2)[a-z0-9]{6}\] One\.\n$/, 'a line emptied of its text keeps its key, to be rewritten');
+  assert.equal(keyed('[b2b2b2]\n'), '[b2b2b2]\n');
   assert.equal(keyed('Oh, [b2b2b2] One.\n'), '[b2b2b2] Oh, One.\n', 'typing in front of the key');
   assert.match(keyed('[b2b2b2] One.\n\n\nTwo.\n'), /^\[b2b2b2\] One\.\n\n\n\[(?!b2b2b2)[a-z0-9]{6}\] Two\.\n$/, 'a new line below is a new line');
 });

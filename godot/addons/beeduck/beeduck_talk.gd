@@ -213,13 +213,17 @@ static func _key_of(node: Dictionary) -> String:
 ## conversation is a walk from one step to the next.
 func _compile(tree: Array) -> Dictionary:
 	var program: Dictionary = { "nodes": [], "keys": {}, "returns": {}, "starts": {}, "order": [], "first": "" }
-	for i: int in tree.size():
+	# A section is a marker, not a room: a conversation that reaches the end of one walks on
+	# into the next. So the last is compiled first, and each is told where the next begins.
+	var after: int = -1
+	for i: int in range(tree.size() - 1, -1, -1):
 		var section: Dictionary = tree[i]
-		if i == 0:
-			program["first"] = section["name"]
-		if not program["starts"].has(section["name"]):
-			program["starts"][section["name"]] = _compile_body(program, section["body"], -1, section["name"])
+		after = _compile_body(program, section["body"], after, section["name"])
+		program["starts"][section["name"]] = after
+	for section: Dictionary in tree:
 		_note_order(program, section["body"], section["name"])
+	if not tree.is_empty():
+		program["first"] = tree[0]["name"]
 	_expressions = {}
 	return program
 

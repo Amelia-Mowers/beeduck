@@ -441,6 +441,11 @@ Guard: [#stern] Halt. You have {{player.gold}} gold.
   keeps each one unique in the project; the editor hides them
   (`web/src/talk.ts`). A game holds its place by key, so an edit above the
   line it is on moves nothing.
+- A section (`~ name`) is a marker, as in Dialogue Manager: a conversation
+  that reaches the next one walks on into it. Choices belong to the line
+  directly above them.
+- A line emptied of its text keeps its key while the cursor is on it, so it can
+  be rewritten in place; the editor removes the key when the cursor leaves.
 - One hand-written parser, twice: `shared/talk.ts` for the editor and the
   server, `godot/addons/beeduck/talk_parser.gd` for the game. Both are held to
   `test/talk-cases.json`.

@@ -116,7 +116,11 @@ export function readLine(raw: string, number: number, from: number, problems: Pr
     }
   };
 
-  if (body === '') return line;
+  if (body === '') {
+    // A line emptied of its text is still that line while it has its key: someone is rewriting it.
+    if (key) Object.assign(line, { kind: 'line', speaker: '', tags: [], text: '' });
+    return line;
+  }
   let found: RegExpExecArray | null;
   if (body.startsWith('#')) {
     line.kind = 'comment';
@@ -319,29 +323,24 @@ export function keyEdits(text: string, taken: Set<string>, make: () => string, m
   const fresh = (): string => {
     for (;;) { const key = make(); if (!taken.has(key)) { taken.add(key); return key; } }
   };
-  // Ordinary typing can part a line from its key without the line being a new one: Enter at the
-  // start of a line leaves the key on the blank line above, and typing before a key or joining
-  // two lines leaves a key in the middle. The line keeps its key in each case.
-  let orphan: string | null = null;
   let from = 0;
   for (const [number, raw] of text.split('\n').entries()) {
     const line = readLine(raw.endsWith('\r') ? raw.slice(0, -1) : raw, number, from);
     from += raw.length + 1;
     const usable = (key: string | null): key is string => key !== null && !taken.has(key) && mayKeep(key);
-    let strays = line.strays;
+    const strays = line.strays;
     if (line.key && !wantsKey(line)) {
       edits.push({ from: line.keyFrom, to: line.keyTo, insert: '' });
-      orphan = line.kind === 'blank' ? line.key : null;
     } else {
       if (line.key && usable(line.key)) taken.add(line.key);
       else if (line.key) edits.push({ from: line.keyFrom, to: line.keyTo, insert: `[${fresh()}] ` });
       else if (wantsKey(line)) {
         const first = strays.length > 0 ? text.slice(strays[0].from + 1, strays[0].from + 1 + KEY_LENGTH) : null;
-        const kept = usable(orphan) ? orphan : usable(first) ? first : null;
+        // Typing in front of a key, or joining two lines, leaves a key in the middle: the line keeps it.
+        const kept = usable(first) ? first : null;
         if (kept) taken.add(kept);
         edits.push({ from: line.keyFrom, to: line.keyFrom, insert: `[${kept ?? fresh()}] ` });
       }
-      if (line.kind !== 'blank') orphan = null;
     }
     for (const stray of strays) edits.push({ from: stray.from, to: stray.to, insert: '' });
   }

@@ -64,6 +64,9 @@ static func read_line(raw: String, number: int, problems: Array) -> Dictionary:
 	var problem := func(message: String) -> void:
 		problems.append({ "line": number, "message": message })
 	if body == "":
+		# A line emptied of its text is still that line while it has its key: someone is rewriting it.
+		if key != null:
+			line.merge({ "kind": "line", "speaker": "", "tags": [], "text": "" }, true)
 		return line
 	var found: RegExMatch
 	if body.begins_with("#"):
