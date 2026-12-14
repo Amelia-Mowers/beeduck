@@ -52,7 +52,7 @@ h2 { margin: 0 0 6px; font-size: 20px; font-weight: 800; }
 .plan p:last-child { margin: 0; color: var(--muted); }
 footer { padding-top: 22px; padding-bottom: 40px; border-top: 1px solid var(--line); color: var(--muted); font-size: 15px; }
 @media (max-width: 480px) {
-  nav a:not(.button) { display: none; }
+  .top nav a:not(.button) { display: none; }
   .lead p { font-size: 18px; }
 }
 
@@ -61,7 +61,13 @@ nav a[aria-current="page"] { color: var(--ink); }
 .doc { max-width: 46rem; padding-top: 5vh; padding-bottom: 56px; }
 .doc h1 { font-size: clamp(30px, 4.6vw, 44px); }
 .doc h2 { margin: 40px 0 10px; font-size: 24px; }
-.doc h3 { margin: 0 0 8px; font-size: 17px; font-weight: 800; }
+.doc h3 { margin: 28px 0 8px; font-size: 20px; font-weight: 800; }
+.doc .aside h3 { margin: 0 0 8px; font-size: 17px; }
+.doc h2[id], .doc h3[id] { scroll-margin-top: 16px; }
+.onpage { display: block; font-weight: 500; margin: 0 0 8px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); font-size: 15px; }
+.onpage b { display: block; margin-bottom: 4px; font-size: 13px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.doc .onpage ul { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 4px 18px; }
+.doc .onpage li { margin: 0; }
 .doc .intro { font-size: 19px; color: var(--muted); }
 .doc li { margin: 6px 0; }
 .doc ol, .doc ul { padding-left: 1.4em; }
@@ -80,6 +86,7 @@ nav a[aria-current="page"] { color: var(--ink); }
 .doc th, .doc td { text-align: left; vertical-align: top; padding: 8px 12px 8px 0; border-bottom: 1px solid var(--line); }
 .doc th { font-size: 13px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); font-weight: 700; }
 .doc td:first-child { white-space: nowrap; }
+.doc table.words td:first-child { white-space: normal; width: 45%; }
 @media (max-width: 640px) { .doc td:first-child { white-space: normal; } }
 /* On a phone a table's rows stack: the first cell becomes the row's heading. */
 @media (max-width: 640px) {

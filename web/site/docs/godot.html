@@ -81,7 +81,7 @@ func _process(_delta: float) -> void:
 
     <div class="aside">
       <h3>If the game reports a BeeDuck error</h3>
-      <p>The message in Godot’s Debugger says which thing is wrong and what to do: the game is not connected yet (the settings were not saved), the token was refused, the server could not be reached, the project has no file with that path (it lists the files it does have), the file could not be read, or the file has no such value (it lists the ones it has).</p>
+      <p>The message in Godot’s Debugger says which thing is wrong and what to do: the game is not connected yet (choose Connect on the BeeDuck tab), the token was refused, the server could not be reached, the project has no file with that path (it lists the files it does have), the file could not be read, or the file has no such value (it lists the ones it has).</p>
     </div>
 
     <h2>What to know next</h2>
@@ -92,7 +92,7 @@ func _process(_delta: float) -> void:
       <li><b>Mistakes.</b> If a file stops being valid, the game keeps the last version that worked and the app shows what the game said.</li>
       <li><b>Your own rules.</b> <code>BeeDuck.add_check(path, callable)</code> lets the game refuse content, such as an enemy with no health, with a message the app shows on the file.</li>
       <li><b>Releases.</b> An exported game never uses the network or the token. It reads a copy of the files kept in your game’s folder, which the <code>beeduck pull</code> command-line tool writes. See <a href="/docs/releases">Releases and playtests</a>.</li>
-      <li><b>Playtests.</b> In the app, the Snapshots panel tags the project as it stands. A build started with <code>-- --beeduck-source=snapshot:name</code> stays on that tag.</li>
+      <li><b>Playtests.</b> In the app, the Snapshots panel tags the project as it stands. A game run from the Godot editor with <code>-- --beeduck-source=snapshot:name</code> stays on that tag. For a build you hand out, pull the snapshot and export: see <a href="/docs/releases#playtests">Playtest builds</a>.</li>
     </ul>
   </main>
 
