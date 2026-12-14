@@ -225,7 +225,7 @@ static func split_assignment(code: String) -> Dictionary:
 				i += 2
 				continue
 			if prev != "!" and prev != "<" and prev != ">":
-				var compound: bool = prev == "+" or prev == "-" or prev == "*" or prev == "/"
+				var compound: bool = prev == "+" or prev == "-" or prev == "*" or prev == "/" or prev == "%"
 				return {
 					"left": code.substr(0, i - 1 if compound else i).strip_edges(),
 					"op": prev + "=" if compound else "=",

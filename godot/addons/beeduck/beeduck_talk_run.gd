@@ -374,6 +374,10 @@ func _mutate(code: String, at: int) -> void:
 	if owner == null or (owner is Object and not is_instance_valid(owner)):
 		_fail("\"%s\" is nothing, so nothing in it can be set." % target.get("owner", ""), at)
 		return
+	# A Vector2, a Color and the like are values: what the expression gave is a copy, and setting part of it changes nothing.
+	if not (owner is Object or owner is Dictionary or owner is Array):
+		_fail("\"%s\" is a %s, which is a value and not an object, so part of it cannot be set. Set the whole of it, as in %s = %s(...)." % [target["owner"], type_string(typeof(owner)), target["owner"], type_string(typeof(owner))], at)
+		return
 	if owner is Object and not ((key is String or key is StringName) and key in owner):
 		_fail("\"%s\" has no \"%s\" to set." % [target["owner"], key], at)
 		return
@@ -386,6 +390,7 @@ func _mutate(code: String, at: int) -> void:
 		"-=": owner[key] = owner[key] - value
 		"*=": owner[key] = owner[key] * value
 		"/=": owner[key] = owner[key] / value
+		"%=": owner[key] = owner[key] % value
 
 
 func _on_changed() -> void:

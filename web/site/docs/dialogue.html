@@ -21,9 +21,9 @@
   <main class="doc">
     <p class="docnav"><a href="/docs/godot">Get started</a><a href="/docs/godot-reference">Addon reference</a><a href="/docs/dialogue" aria-current="page">Dialogue</a><a href="/docs/releases">Releases and playtests</a><a href="/docs/self-hosting">Run your own server</a></p>
     <h1>Dialogue</h1>
-    <p class="intro">BeeDuck Talk is a dialogue language for files ending in <code>.bdtalk</code>. You write conversations in the BeeDuck editor, the game plays them, and you can edit a conversation while the game is in the middle of it: the game keeps its place. It needs version 0.3 or later of the Godot addon.</p>
+    <p class="intro">BeeDuck Talk is a dialogue language for files ending in <code>.bdtalk</code>. You write conversations in the BeeDuck editor, the game plays them, and you can edit a conversation while the game is in the middle of it: the game keeps its place. It needs version 0.3 or later of the Godot addon; formatted text, tags with values and tags in the middle of a line need 0.5.</p>
     <nav class="onpage" aria-label="On this page"><b>On this page</b><ul>
-      <li><a href="#first">A first conversation</a></li><li><a href="#names">Giving dialogue your game’s objects</a></li><li><a href="#writing">Writing</a></li><li><a href="#code">Expressions</a></li><li><a href="#game">In the game</a></li><li><a href="#box">A dialogue box</a></li><li><a href="#saving">Saving</a></li><li><a href="#live">Editing live and jumping to a line</a></li><li><a href="#keys">Keys</a></li><li><a href="#problems">Problems</a></li><li><a href="#release">Releases</a></li><li><a href="#dm">Coming from Dialogue Manager</a></li><li><a href="#limits">Not there yet</a></li>
+      <li><a href="#first">A first conversation</a></li><li><a href="#names">Giving dialogue your game’s objects</a></li><li><a href="#writing">Writing</a></li><li><a href="#text">Formatting and tags in a line</a></li><li><a href="#code">Expressions</a></li><li><a href="#game">In the game</a></li><li><a href="#box">A dialogue box</a></li><li><a href="#saving">Saving</a></li><li><a href="#live">Editing live and jumping to a line</a></li><li><a href="#keys">Keys</a></li><li><a href="#problems">Problems</a></li><li><a href="#release">Releases</a></li><li><a href="#dm">Coming from Dialogue Manager</a></li><li><a href="#limits">Not there yet</a></li>
     </ul></nav>
 
     <h2 id="first">A first conversation</h2>
@@ -84,8 +84,20 @@ Guard: [#stern] I said halt.</code></pre>
       <li>A name, a colon and a space, then what is said. The name can be several words, up to 60 characters.</li>
       <li>Text with no name is narration: the line’s speaker is empty.</li>
       <li>A colon later in the text is just a colon: <code>See you at 10:30</code> is narration.</li>
-      <li><code>[#stern]</code> right after the name is a tag. Tags are for the game: which portrait, which voice. Several go in one pair of brackets, <code>[#stern, #loud]</code>.</li>
-      <li>A line that has to start with something that means something else can start with a backslash: <code>\- a dash, spoken</code>, <code>\if only…</code>, <code>\# not a comment</code>.</li>
+      <li>The name can be a value, or have one in it: <code>{{player.name}}: Hello.</code></li>
+      <li><code>[#stern]</code> right after the name is a tag. Tags are for the game: which portrait, which voice. Several go in one pair of brackets, <code>[#stern, #loud]</code>. A tag can have a value: <code>[#mood=angry]</code>.</li>
+      <li>A line that has to start with something that means something else can start with a backslash: <code>\- a dash, spoken</code>, <code>\if only…</code>, <code>\# not a comment</code>. After a backslash nothing is read as a speaker either: <code>\Remember: the gate closes at dusk.</code></li>
+    </ul>
+
+    <h3 id="text">Formatting, and tags in the middle of a line</h3>
+<pre><code class="lang-talk">Guard: [#stern] [b]Halt.[/b] [#wait=0.5] Who goes [wave]there[/wave]?
+Guard: [#speed=0.4] I… [#speed] I did not see you. [#sfx=gasp]</code></pre>
+    <ul>
+      <li><b>The text is BBCode</b>, the formatting Godot’s RichTextLabel draws: <code>[b]</code>, <code>[i]</code>, <code>[color=red]</code>, <code>[wave]</code>, and effects of your own. BeeDuck passes it to the game as written. To show a real square bracket, write <code>[lb]</code>.</li>
+      <li><b>A tag in the middle of the text belongs to that point in the line.</b> The game gets the text without it, and a list of marks saying where each one stood. What a mark means is up to the game: a pause, a sound, a camera shake.</li>
+      <li>The <a href="#box">box that comes with the addon</a> knows two: <code>[#wait=0.5]</code> pauses the writing for half a second, and <code>[#speed=0.4]</code> writes what follows at 0.4 of the usual speed until <code>[#speed]</code>.</li>
+      <li>A tag’s value is text up to the next comma or bracket: <code>[#sfx=gasp, #shake=2]</code>. A value can come from the game: <code>[#wait={{pace.beat}}]</code>.</li>
+      <li>A value put in with <code>{{ }}</code> is put in as it is, so it can carry BBCode. A player’s own text that might hold a <code>[</code> needs it replaced first: <code>{{player.name.replace("[", "[lb]")}}</code>.</li>
     </ul>
 
     <h3>Choices</h3>
@@ -104,7 +116,8 @@ Guard: Move along.</code></pre>
       <li><code>[if …]</code> at the end of a choice says when it may be taken. When the condition is false the game still gets the choice, marked not allowed, to show greyed out.</li>
       <li><code>[show_if …]</code> says when a choice is there at all. When false, the game is not given it. A choice can have both: <code>- Pay the toll. [show_if toll.asked] [if player.gold &gt;= 5]</code></li>
       <li>If every choice of a line is not allowed, the player has nothing to pick and the conversation cannot go on. Leave one that always can be taken.</li>
-      <li>A jump can end a choice’s line. It happens after the lines indented under it.</li>
+      <li>A jump can end a choice’s line, before or after its conditions. It happens after the lines indented under it.</li>
+      <li>Tags before a choice’s text are that choice’s own: <code>- [#evil, #cost=5] Kill him.</code></li>
       <li>Choices can sit under choices, as deep as you like.</li>
     </ul>
 
@@ -175,13 +188,14 @@ $&gt; gate.open()</code></pre>
     <table>
       <tr><th>You write</th><th>It does</th></tr>
       <tr><td><code>$&gt; guard.trust = 3</code></td><td>Sets a property of an object, or an entry of a Dictionary.</td></tr>
-      <tr><td><code>$&gt; guard.trust += 1</code></td><td>Also <code>-=</code>, <code>*=</code> and <code>/=</code>.</td></tr>
+      <tr><td><code>$&gt; guard.trust += 1</code></td><td>Also <code>-=</code>, <code>*=</code>, <code>/=</code> and <code>%=</code>.</td></tr>
       <tr><td><code>$&gt; flags["met guard"] = true</code></td><td>Sets an entry by any key.</td></tr>
       <tr><td><code>$&gt; gate.open()</code></td><td>Calls a method.</td></tr>
       <tr><td><code>$&gt; visits += 1</code></td><td>Sets a name itself. Only for a name given to this conversation in <code>start()</code>; the game reads the new value from the Dictionary it passed.</td></tr>
     </table>
     <ul>
       <li>Setting a property an object does not have is reported and skipped, not made up.</li>
+      <li>Part of a value cannot be set: <code>$&gt; player.position.x = 5</code> is reported and skipped, because a Vector2 is a value. Set the whole of it: <code>$&gt; player.position = Vector2(5, player.position.y)</code>.</li>
       <li><b>A change that takes time holds the conversation.</b> If <code>$&gt; camera.pan_to(door)</code> calls a function with <code>await</code> in it, the next line waits until it finishes. Write the function as you normally would. The value of a slow function can be used too: <code>$&gt; player.answer = quiz.ask()</code>.</li>
     </ul>
     <p>Anyone who can edit the project can write these lines, and they run in the game of everyone on the team. Add people you would trust with the game’s code.</p>
@@ -208,18 +222,19 @@ func talk_to_guard() -&gt; void:
 
 func show_line(line: Dictionary) -&gt; void:
     name_label.text = line.speaker
+    # A RichTextLabel with BBCode turned on.
     text_label.text = line.text
-    # A choice has .text, .key and .allowed.
+    # A choice has .text, .key, .allowed, .tags and .properties.
     show_buttons(line.choices)
-    if line.tags:
-        portrait.texture = portraits.get(line.tags[0])
+    if line.properties.has("mood"):
+        portrait.texture = portraits[line.properties.mood]
 
 func _on_next_pressed() -&gt; void:
     run.advance()
 
 func _on_choice_pressed(choice: Dictionary) -&gt; void:
     run.choose(choice)</code></pre>
-    <p>Keep the run in a variable for as long as the conversation lasts.</p>
+    <p>Keep the run in a variable for as long as the conversation lasts. <code>advance()</code> and <code>choose()</code> can be called from anywhere, the <code>line_shown</code> handler included: a game that skips a line goes on from there.</p>
 
     <h3>BeeDuckTalk: a dialogue file</h3>
     <table>
@@ -260,9 +275,11 @@ func _on_choice_pressed(choice: Dictionary) -&gt; void:
     <table>
       <tr><th>Entry</th><th>Holds</th></tr>
       <tr><td><code>speaker</code></td><td>The name, or "" for narration.</td></tr>
-      <tr><td><code>text</code></td><td>What is said, with every <code>{{ }}</code> filled in.</td></tr>
-      <tr><td><code>tags</code></td><td>An Array of the tags, without the <code>#</code>.</td></tr>
-      <tr><td><code>choices</code></td><td>An Array of <code>{ "key", "text", "allowed" }</code>. Empty for a plain line. <code>allowed</code> is false for a choice whose <code>[if]</code> is false: show it greyed out. <code>choose()</code> refuses it.</td></tr>
+      <tr><td><code>text</code></td><td>What is said, as BBCode, with every <code>{{ }}</code> filled in and the tags in the middle of it taken out.</td></tr>
+      <tr><td><code>tags</code></td><td>An Array of the line’s tags as written, without the <code>#</code>: <code>["stern", "mood=angry"]</code>.</td></tr>
+      <tr><td><code>properties</code></td><td>The same tags by name: <code>{ "stern": true, "mood": "angry" }</code>. A value is text; a tag with none is <code>true</code>.</td></tr>
+      <tr><td><code>marks</code></td><td>The tags from the middle of the text, in order: an Array of <code>{ "at", "name", "value" }</code>. <code>at</code> is where the tag stood, counted in characters of <code>text</code>.</td></tr>
+      <tr><td><code>choices</code></td><td>An Array of <code>{ "key", "text", "tags", "properties", "allowed" }</code>. Empty for a plain line. <code>allowed</code> is false for a choice whose <code>[if]</code> is false: show it greyed out. <code>choose()</code> refuses it.</td></tr>
       <tr><td><code>key</code></td><td>The line’s key.</td></tr>
       <tr><td><code>section</code></td><td>The section it is written in.</td></tr>
     </table>
@@ -273,6 +290,16 @@ func _on_choice_pressed(choice: Dictionary) -&gt; void:
 add_child(box)
 box.play(gate.start("gate", { "guard": $Guard }))
 await box.finished</code></pre>
+    <table>
+      <tr><th>On the box</th><th>What it does</th></tr>
+      <tr><td><code>play(run)</code></td><td>Shows a conversation from its first line to its end.</td></tr>
+      <tr><td><code>letters_per_second</code></td><td>How fast a line is written: 40 to begin with. 0 shows each line whole. Pressing on while a line is being written shows the rest of it.</td></tr>
+      <tr><td><code>mark_reached(mark)</code></td><td>A signal: the writing reached a tag in the middle of the line. <code>wait</code> and <code>speed</code> the box acts on itself; the rest are yours.</td></tr>
+      <tr><td><code>finished</code></td><td>A signal: the conversation is over and the box has hidden.</td></tr>
+    </table>
+<pre><code class="lang-gdscript">box.mark_reached.connect(func(mark: Dictionary) -&gt; void:
+    if mark.name == "sfx":
+        sounds.play(mark.value))</code></pre>
     <p>For your own, copy <code>talk_box.gd</code> out of the addon folder and change it, or write one from nothing. A box has four jobs:</p>
     <ul>
       <li>Show the line on <code>line_shown</code> and again on <code>line_changed</code>.</li>
@@ -280,6 +307,16 @@ await box.finished</code></pre>
       <li>Step aside on <code>waiting_changed(true)</code> and come back on <code>false</code>.</li>
       <li>Close on <code>ended</code>.</li>
     </ul>
+    <p>A box that writes letter by letter needs to know how many letters come before each mark, and BBCode makes <code>at</code> a place in the markup, not a count of letters. Let the label count: add the text in pieces, cut at each mark.</p>
+<pre><code class="lang-gdscript">label.clear()
+var stops: Array = []
+var from := 0
+for mark: Dictionary in line.marks:
+    label.append_text(line.text.substr(from, mark.at - from))
+    from = mark.at
+    # Letters on screen before this mark.
+    stops.append([label.get_parsed_text().length(), mark])
+label.append_text(line.text.substr(from))</code></pre>
 
     <h2 id="saving">Saving and loading</h2>
 <pre><code class="lang-gdscript"># Saving: the position is an Array of keys.
@@ -373,18 +410,20 @@ run.begin()</code></pre>
     <p>An exported game reads dialogue from the copy that <a href="/docs/releases"><code>beeduck pull</code></a> puts in the game’s folder, like every other file. The same code plays it; nothing is live.</p>
 
     <h2 id="dm">Coming from Dialogue Manager</h2>
-    <p>BeeDuck Talk is written to be readable by anyone who knows Dialogue Manager’s language. What is the same: <code>~</code> sections that conversations walk through, <code>=&gt;</code>, <code>=&gt;&lt;</code>, <code>=&gt; END</code> and <code>=&gt; END!</code>, <code>- </code> choices attached to the line above, <code>if</code> / <code>elif</code> / <code>else</code>, <code>{{ }}</code>, <code>[#tags]</code> and <code>$&gt;</code>.</p>
+    <p>BeeDuck Talk is written to be readable by anyone who knows Dialogue Manager’s language. What is the same: <code>~</code> sections that conversations walk through, <code>=&gt;</code>, <code>=&gt;&lt;</code>, <code>=&gt; END</code> and <code>=&gt; END!</code>, <code>- </code> choices attached to the line above, <code>if</code> / <code>elif</code> / <code>else</code>, <code>{{ }}</code>, <code>[#tags]</code>, BBCode in the text and <code>$&gt;</code>.</p>
     <table>
       <tr><th>Different here</th><th>How</th></tr>
       <tr><td>Line IDs</td><td>Written for you on every line, and hidden. No <code>[ID:…]</code> to type.</td></tr>
       <tr><td>A choice’s condition</td><td><code>[if cond]</code>, with no <code>/</code>. As there, a choice that is not allowed is handed over marked so. <code>[show_if cond]</code> leaves one out.</td></tr>
       <tr><td>State</td><td>Autoloads work the same. Other objects are named with <code>register_name()</code> or in <code>start()</code>; there is no <code>using</code> and no reach into the current scene.</td></tr>
+      <tr><td>Pauses and speed</td><td><code>[#wait=0.5]</code> and <code>[#speed=0.4]</code>, with the <code>#</code>: every tag for the game is written the same way, and anything in brackets without one is BBCode.</td></tr>
       <tr><td>Running it</td><td>A run with signals, not <code>await get_next_dialogue_line()</code>.</td></tr>
       <tr><td>The file</td><td>Lives in BeeDuck and ends in <code>.bdtalk</code>, not <code>.dialogue</code>.</td></tr>
     </table>
 
     <h2 id="limits">Not there yet</h2>
     <ul>
+      <li>Memory of its own: a choice offered only once, or how often a section was visited. For now, keep such things in a Dictionary of your game’s and test it.</li>
       <li>Conditions and changes in the middle of a line’s text.</li>
       <li>Random lines, loops and <code>match</code>.</li>
       <li>Jumps to another file.</li>

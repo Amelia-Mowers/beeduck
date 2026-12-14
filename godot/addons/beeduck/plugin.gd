@@ -6,6 +6,8 @@ const SETTINGS := {
 	"beeduck/show_status": true,
 	"beeduck/report": true,
 	"beeduck/poll_seconds": 3.0,
+	"beeduck/push": true,
+	"beeduck/live_scripts": true,
 }
 
 
