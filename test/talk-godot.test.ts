@@ -28,13 +28,18 @@ test('talk in Godot: the same cases, and conversations that keep their place thr
     if (entry.sections) assert.deepEqual(parsed[i].sections, entry.sections, entry.name);
   });
 
-  // The example box: a line with choices, a choice taken, the accept key, and the end.
+  // The example box: a line with choices (its BBCode rendered), a choice taken, the accept key, and the end.
   const boxed = spawnSync('godot', ['--headless', '--path', project, 'res://tests/talk_box_probe.tscn'], { encoding: 'utf8', timeout: 60_000 });
   const box = boxed.stdout.split('\n').filter((l) => l.startsWith('BD|')).map((l) => JSON.parse(l.slice(3)));
   assert.deepEqual(box, [
     { kind: 'box', what: 'first', speaker: 'Guard', text: 'Halt. You have 12 gold.', buttons: ['A friend.', 'Leave.'] },
     { kind: 'box', what: 'second', text: 'Then pass, friend.', buttons: 0 },
     { kind: 'box', what: 'finished' },
+    // Written letter by letter: held at the wait after "One two." with the choices not yet offered...
+    { kind: 'box', what: 'held', shown: 8, reached: ['wait'], writing: true, buttons: false },
+    // ...then pressing on shows the rest, reaching the marks left, and stays on the line.
+    { kind: 'box', what: 'whole', text: 'One two. Three four.', shown: -1, reached: ['wait', 'ping', 'late'], writing: false, buttons: true, on: 'One [wave]two[/wave]. Three four.' },
+    { kind: 'box', what: 'freed', problem: ['this dialogue line 1: "main" was given to this conversation, but the object has since been freed. Register it again when it is made, or call BeeDuck.unregister_name("main").'] },
   ], boxed.stdout + boxed.stderr);
 
   // The demo's talk scene, from the local copy of the content, played with key presses.

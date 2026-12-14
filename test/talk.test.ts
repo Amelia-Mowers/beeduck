@@ -91,6 +91,20 @@ test('talk: spans cover the key, the speaker, tags, values and targets, in the r
   assert.deepEqual(cut('section'), ['~ rules']);
 });
 
+test('talk: BBCode and tags in the middle of a line are coloured, and stay in the text for the game', () => {
+  const text = '[k3f9x2] Guard: [#stern, #mood=angry] [b]Halt.[/b] [#wait=0.5] Who [color=red]goes[/color] [there] at 10:30?\n[b7d2rt] - [i]Run.[/i] [if fast]\n';
+  const talk = parse(text);
+  const cut = (kind: string): string[] => talk.lines.flatMap((line) => line.spans).filter((span) => span.kind === kind).map((span) => text.slice(span.from, span.to));
+  assert.deepEqual(cut('tag'), ['[#stern, #mood=angry]', '[#wait=0.5]']);
+  assert.deepEqual(cut('markup'), ['[b]', '[/b]', '[color=red]', '[/color]', '[there]', '[i]', '[/i]']);
+  assert.deepEqual(talk.problems, []);
+  const line = talk.sections[0].body[0];
+  assert.ok(line.kind === 'line');
+  assert.deepEqual(line.tags, ['stern', 'mood=angry']);
+  assert.equal(line.text, '[b]Halt.[/b] [#wait=0.5] Who [color=red]goes[/color] [there] at 10:30?');
+  assert.equal(line.choices[0].text, '[i]Run.[/i]');
+});
+
 test('talk: every line number in the tree points at its own line', () => {
   const text = '~ a\n[b2b2b2] One.\n[c3c3c3] - Pick.\n    $> x = 1\n';
   const talk = parse(text);

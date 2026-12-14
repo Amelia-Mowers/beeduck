@@ -9,7 +9,11 @@ class_name BeeDuckTalkRun extends RefCounted
 ## screen is edited, [signal line_changed] says so. If it is deleted, the run
 ## goes back to the line before it and shows that again.
 
-## A line to show: [code]{ "key", "speaker", "text", "tags", "choices", "section" }[/code].
+## A line to show: [code]{ "key", "speaker", "text", "tags", "properties", "marks", "choices", "section" }[/code].
+## The text is BBCode, for a RichTextLabel. A tag with a value, [code][#mood=happy][/code], is also in
+## [code]properties[/code]: [code]{ "mood": "happy" }[/code]; one with no value is there as true.
+## A tag written in the middle of the text is taken out of it and listed in [code]marks[/code] as
+## [code]{ "at", "name", "value" }[/code], [code]at[/code] being where in the text it stood.
 ## Each choice is [code]{ "key", "text", "allowed" }[/code]. A choice whose [code][if][/code] is false
 ## is there with allowed false, to show greyed out; one whose [code][show_if][/code] is false is left out.
 signal line_shown(line: Dictionary)
@@ -56,13 +60,17 @@ var _begun: bool = false
 class Lookup extends RefCounted:
 	var locals: Dictionary = {}
 	var missing: Array = []
+	## Names that were given, but for an object that has since been freed.
+	var gone: Array = []
 
 	func _get(property: StringName) -> Variant:
 		var name := String(property)
-		if locals.has(name):
-			return locals[name]
-		if BeeDuckTalk.registered.has(name):
-			return BeeDuckTalk.registered[name]
+		for given: Dictionary in [locals, BeeDuckTalk.registered]:
+			if given.has(name):
+				if typeof(given[name]) == TYPE_OBJECT and not is_instance_valid(given[name]):
+					gone.append(name)
+					return null
+				return given[name]
 		if ProjectSettings.has_setting("autoload/" + name):
 			var loop: MainLoop = Engine.get_main_loop()
 			if loop is SceneTree:
@@ -262,9 +270,15 @@ func _render(node: Dictionary) -> Dictionary:
 			continue
 		choices.append({ "key": choice["key"], "text": _fill(choice["text"], choice["line"]), "allowed": choice["code"] == null or _true(choice["code"], choice["line"]) })
 		firsts.append(choice["first"])
+	var properties: Dictionary = {}
+	for tag: String in node["tags"]:
+		var named: Array = BeeDuckTalk.split_tag(tag)
+		properties[named[0]] = named[1]
+	var marked: Array = BeeDuckTalk.take_marks(_fill(node["text"], node["line"]))
 	return {
-		"key": node["key"], "speaker": node["speaker"], "text": _fill(node["text"], node["line"]),
-		"tags": node["tags"].duplicate(), "choices": choices, "section": node["section"], "_firsts": firsts,
+		"key": node["key"], "speaker": node["speaker"], "text": marked[0],
+		"tags": node["tags"].duplicate(), "properties": properties, "marks": marked[1],
+		"choices": choices, "section": node["section"], "_firsts": firsts,
 	}
 
 
@@ -296,9 +310,12 @@ func _eval(code: String, at: int) -> Array:
 		_fail("Godot cannot read \"%s\"." % code, at)
 		return [false, null]
 	_names.missing.clear()
+	_names.gone.clear()
 	var value: Variant = expression.execute([], _names, false)
 	if expression.has_execute_failed():
-		if not _names.missing.is_empty():
+		if not _names.gone.is_empty():
+			_fail("\"%s\" was given to this conversation, but the object has since been freed. Register it again when it is made, or call BeeDuck.unregister_name(\"%s\")." % [_names.gone[0], _names.gone[0]], at)
+		elif not _names.missing.is_empty():
 			_fail("\"%s\" is not a name this conversation knows. Pass it to start(), register it with BeeDuck.register_name(\"%s\", ...), or make it an autoload." % [_names.missing[0], _names.missing[0]], at)
 		else:
 			_fail("\"%s\" failed: %s" % [code, expression.get_error_text()], at)

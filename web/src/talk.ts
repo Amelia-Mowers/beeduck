@@ -9,7 +9,7 @@ import type { Problem } from './checks.ts';
 
 const CLASSES: Record<Exclude<SpanKind, 'key'>, string> = {
   comment: 'ts-comment', section: 'ts-type talk-section', speaker: 'ts-function talk-speaker', tag: 'ts-attribute',
-  code: 'ts-property talk-code', keyword: 'ts-keyword', target: 'ts-type',
+  code: 'ts-property talk-code', keyword: 'ts-keyword', target: 'ts-type', markup: 'talk-markup',
 };
 const marks = new Map<string, Decoration>(Object.entries(CLASSES).map(([kind, cls]) => [kind, Decoration.mark({ class: cls })]));
 const hidden = Decoration.replace({});

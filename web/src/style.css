@@ -198,6 +198,8 @@ button.item { display: grid; gap: 0; justify-content: stretch; }
 .ts-property, .ts-parameter { color: var(--variable); }
 .ts-operator, .ts-punctuation { color: var(--muted); }
 .talk-section, .talk-speaker { font-weight: 600; }
+/* BBCode in a line: the game draws it, so here it steps back. */
+.talk-markup { color: var(--muted); }
 /* The line a running game is on. */
 .cm-line.talk-here { background: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
 .cm-line.talk-here::after { content: attr(data-game); float: right; margin-left: 1em; padding: 0 6px; font-size: 11px; color: var(--muted); }

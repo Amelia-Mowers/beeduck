@@ -164,6 +164,39 @@ static func values_in(text: String) -> Array:
 	return codes
 
 
+## A tag as written, [code]mood=happy[/code] or [code]stern[/code], as its name and its value: the
+## text after the =, or true when there is none.
+static func split_tag(tag: String) -> Array:
+	var equals: int = tag.find("=")
+	if equals < 0:
+		return [tag.strip_edges(), true]
+	return [tag.substr(0, equals).strip_edges(), tag.substr(equals + 1).strip_edges()]
+
+
+## Take the tags out of the middle of a line's text: [code][text, marks][/code], each mark
+## [code]{ "at", "name", "value" }[/code] with [code]at[/code] its place in the text that is left.
+## A mark with a space on both sides takes the one after it along, so the words keep one space between them.
+static func take_marks(text: String) -> Array:
+	var marks: Array = []
+	var out: String = ""
+	var from: int = 0
+	var open: int = text.find("[#")
+	while open >= 0:
+		var close: int = text.find("]", open)
+		if close < 0:
+			break
+		out += text.substr(from, open - from)
+		for tag: String in text.substr(open + 2, close - open - 2).split(","):
+			var named: Array = split_tag(tag.strip_edges().trim_prefix("#"))
+			if named[0] != "":
+				marks.append({ "at": out.length(), "name": named[0], "value": named[1] })
+		from = close + 1
+		if out.ends_with(" ") and from < text.length() and text[from] == " ":
+			from += 1
+		open = text.find("[#", from)
+	return [out + text.substr(from), marks]
+
+
 ## Split [code]a.b += c[/code] into what is set, how, and the value. Empty if
 ## the code sets nothing (a call, say). Godot's expressions cannot assign, so
 ## this is done here.

@@ -99,7 +99,7 @@ footer .legal { float: right; display: inline-flex; gap: 16px; }
 @media (prefers-color-scheme: dark) {
   :root { --hl-comment: #928374; --hl-keyword: #fb4934; --hl-string: #b8bb26; --hl-number: #d3869b; --hl-fn: #83a598; --hl-attr: #fe8019; --hl-type: #8ec07c; }
 }
-.hl-comment, .hl-key { color: var(--hl-comment); }
+.hl-comment, .hl-key, .hl-markup { color: var(--hl-comment); }
 .hl-comment { font-style: italic; }
 .hl-keyword { color: var(--hl-keyword); }
 .hl-string { color: var(--hl-string); }

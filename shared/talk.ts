@@ -4,12 +4,16 @@
 // it moves nothing.
 //
 //     ~ gate
-//     [k3f9x2] Guard: [#stern] Halt. You have {{player.gold}} gold.
+//     [k3f9x2] Guard: [#stern] Halt. [#wait=0.5] You have [b]{{player.gold}}[/b] gold.
 //     [b7d0rt] - A friend.
 //         [c2e1pz] Guard: Then pass, friend.
 //         $> guard.trust += 1
 //         => inside
 //     [x4t8vb] - Leave. => END
+//
+// A line's text is BBCode, passed to the game as written. A tag after the
+// speaker belongs to the line; a tag further in belongs to that point in it,
+// and the game takes it out of the text. Either can have a value: [#mood=angry].
 //
 // Keys are written by the server and hidden by the editor; nobody types one.
 // What is inside `{{ }}`, after `if` and after `$>` is the game's business:
@@ -42,7 +46,7 @@ export function newKey(pick: (n: number) => number): string {
   }
 }
 
-export type SpanKind = 'key' | 'comment' | 'section' | 'speaker' | 'tag' | 'code' | 'keyword' | 'target';
+export type SpanKind = 'key' | 'comment' | 'section' | 'speaker' | 'tag' | 'code' | 'keyword' | 'target' | 'markup';
 /** A stretch of a line to colour, in offsets from the start of the text. */
 export type Span = { from: number; to: number; kind: SpanKind };
 export type Problem = { from: number; to: number; message: string };
@@ -118,6 +122,15 @@ export function readLine(raw: string, number: number, from: number, problems: Pr
       at = text.indexOf('{{', end + 2);
     }
   };
+  /**
+   * Colour what is in square brackets in a line's text: a tag in the middle of it ([#wait=0.5],
+   * which the game is told of at that point), and BBCode ([b], [/b], [color=red]), which is the game's to draw.
+   */
+  const brackets = (text: string, start: number): void => {
+    for (const found of text.matchAll(/\[#[^\]{}]*\]|\[\/?[A-Za-z_][A-Za-z0-9_]*(?:[= ][^\][{}]*)?\]/g)) {
+      span(start + found.index, found[0].length, found[0].startsWith('[#') ? 'tag' : 'markup');
+    }
+  };
 
   if (body === '') {
     // A line emptied of its text is still that line while it has its key: someone is rewriting it.
@@ -171,6 +184,7 @@ export function readLine(raw: string, number: number, from: number, problems: Pr
     }
     line.text = text.trim();
     values(text, 1);
+    brackets(text, 1);
     if (line.text === '') problem('A choice needs some text for the player to pick');
   } else {
     line.kind = 'line';
@@ -193,6 +207,7 @@ export function readLine(raw: string, number: number, from: number, problems: Pr
     }
     line.text = text;
     values(text, at);
+    brackets(text, at);
   }
   return line;
 
