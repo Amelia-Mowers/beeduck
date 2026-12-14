@@ -337,18 +337,15 @@ test('scripts: live only where this computer allowed them; a change swaps in whi
   await sleep(200);
   const said = (check: (e: any) => boolean) => (e: any) => e.kind === 'script' && check(e);
 
-  // The project says scripts are live, but this computer has not allowed them: the script never arrives.
-  launch({ PROBE_SCRIPT: 'scripts/ability.gd' });
-  const refused = await seen('the script on a computer that did not allow it', said(() => true));
+  // A computer can still say no, and then the script never arrives.
+  launch({ PROBE_SCRIPT: 'scripts/ability.gd', BEEDUCK_SCRIPTS: 'off' });
+  const refused = await seen('the script on a computer that turned live scripts off', said(() => true));
   assert.deepEqual([refused.live, refused.loaded], [false, false]);
   await quit();
-  // Allowing another project's scripts allows nothing here.
-  launch({ PROBE_SCRIPT: 'scripts/ability.gd', BEEDUCK_SCRIPTS: 'someoneelse' });
-  assert.equal((await seen('the script under another project\'s permission', said(() => true))).live, false);
-  await quit();
 
-  launch({ PROBE_SCRIPT: 'scripts/ability.gd', BEEDUCK_SCRIPTS: projectId });
-  const first = await seen('the script once allowed', said((e) => e.loaded));
+  // Otherwise the project's own setting is what makes its scripts live, as with any other file type.
+  launch({ PROBE_SCRIPT: 'scripts/ability.gd' });
+  const first = await seen('the script, live because the project says so', said((e) => e.loaded));
   assert.deepEqual([first.live, first.answer, first.error], [true, 1, '']);
   await helpers.eventually(async () => assert.equal((await report())?.ok, true), 10_000);
 
@@ -461,8 +458,8 @@ test('every way a value can be missing gets its own explanation', { skip: !hasGo
   assert.match((await explained(cloud, 'data/broken.json', 'oops')).text, /cannot use data\/broken\.json: line \d+.*No earlier version of it worked/);
   assert.match((await explained(cloud, 'notes/readme.md', 'title')).text, /is not a data file.*BeeDuck\.get_text\(\)/);
   assert.match((await explained(cloud, '', 'slime')).text, /has no path/);
-  // In the project, but a kind of file that never loads live (engine code): the game reads the local copy.
-  assert.match((await explained(cloud, 'scripts/not_pulled.gd')).text, /It is in the project, but it is not a file that loads live.*beeduck pull/);
+  // In the project, but not loading live here (engine code, on a computer that turned live scripts off): the game reads the local copy.
+  assert.match((await explained({ ...cloud, BEEDUCK_SCRIPTS: 'off' }, 'scripts/not_pulled.gd')).text, /It is in the project, but it is not a file that loads live.*beeduck pull/);
 });
 
 test('editor panel: checks the form, tests the connection, and saves the token outside project.godot', { skip: !hasGodot }, async () => {
@@ -497,14 +494,6 @@ test('editor panel: checks the form, tests the connection, and saves the token o
     assert.deepEqual([steps['reloaded'].server, steps['reloaded'].project, steps['reloaded'].field], [server.base, projectId, '']);
     assert.match(steps['reloaded'].message, /^Connected\./);
     assert.match(steps['forgotten'].message, /Paste a read token/);
-    // Scripts are off until ticked and saved; the choice names the project and lives in the token file only.
-    assert.deepEqual([steps['scripts off'].checked, steps['scripts off'].note, steps['scripts ticked'].note], [false, false, true]);
-    assert.equal(steps['scripts saved'].message, '');
-    assert.equal(steps['scripts saved'].text, `${token}\nserver ${server.base}\nscripts ${projectId}\n`);
-    assert.deepEqual([steps['scripts reloaded'].checked, steps['scripts reloaded'].note], [true, false]);
-    assert.equal(steps['scripts cleared'].text, `${token}\nserver ${server.base}\n`);
-    assert.match(steps['scripts without a token'].message, /only with a token saved here/);
-    assert.ok(!readFileSync(join(root, 'beeduck.json'), 'utf8').includes('scripts'), 'nothing a commit carries can turn scripts on');
     // The token is saved with the server it was approved for, and is not sent to any other.
     assert.equal(steps['token file'].text, `${token}\nserver ${server.base}\n`);
     assert.match(steps['moved'].message, new RegExp(`name the server ${elsewhere}, but the read token on this computer was approved for ${server.base}, so it was not sent`));
@@ -547,7 +536,7 @@ test('a token is sent only to the server it was approved for, and only encrypted
   assert.ok(line, `the probe said nothing:\n${run.stdout}`);
   const said = JSON.parse(line.slice(3));
   cases.forEach(([to, approved, expected], i) => assert.match(said.results[i], expected, `${approved} -> ${to}`));
-  assert.deepEqual(said.parsed, { token: 'bd_a_b', server: 'https://mine.example', scripts: 'a' });
+  assert.deepEqual(said.parsed, { token: 'bd_a_b', server: 'https://mine.example' }, 'a scripts line written by addon 0.2 is ignored');
   assert.equal(said.composed, 'bd_a_b\nserver https://example.com\n');
 
   // The game's schema checker says the same sentences as the editor's, case for case.

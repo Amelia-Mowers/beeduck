@@ -30,8 +30,6 @@ var token_edit := LineEdit.new()
 var source_option := OptionButton.new()
 var snapshot_edit := LineEdit.new()
 var status_label := Label.new()
-## Whether this computer lets the project's scripts run in the game. Kept with the token, never in the repository.
-var scripts_check := CheckBox.new()
 
 var _token_note := Label.new()
 var _snapshot_row: Control
@@ -66,12 +64,9 @@ func _init() -> void:
 	snapshot_edit.placeholder_text = "snapshot name"
 	_snapshot_row = _row("Snapshot", snapshot_edit)
 
-	scripts_check.text = "Run this project's scripts live on this computer"
-	scripts_check.tooltip_text = "Only matters if the project marks its GDScript type live. Debug builds only."
-	scripts_check.toggled.connect(func(_on: bool) -> void: _show_unsaved())
-	add_child(scripts_check)
+	# Live scripts are the project's decision, not this panel's: say so where people look for a switch.
 	var scripts_note := Label.new()
-	scripts_note.text = "Off unless you turn it on. With it on, anyone who can edit the project can run code on this computer whenever you play the game. Turn it on only for a team you trust."
+	scripts_note.text = "If the project marks its GDScript live, its scripts run live in debug builds: anyone who can edit the project can change code that runs here, as anyone who can push to your repository can. To turn that off on this computer, set BEEDUCK_SCRIPTS=off."
 	scripts_note.add_theme_font_size_override("font_size", 12)
 	scripts_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	scripts_note.modulate.a = 0.7
@@ -146,7 +141,7 @@ func _config() -> Dictionary:
 func _saved() -> Dictionary:
 	if FileAccess.file_exists(_path(TOKEN_FILE)):
 		return Credentials.parse(FileAccess.get_file_as_string(_path(TOKEN_FILE)))
-	return { "token": "", "server": Credentials.DEFAULT_SERVER, "scripts": "" }
+	return { "token": "", "server": Credentials.DEFAULT_SERVER }
 
 
 func _saved_token() -> String:
@@ -199,7 +194,6 @@ func load_form() -> void:
 	elif wanted == "good-project":
 		index = 5
 	source_option.select(index)
-	scripts_check.set_pressed_no_signal(_scripts_saved())
 	_show_snapshot_row()
 	_show_token_state()
 	_show_unsaved()
@@ -276,12 +270,6 @@ func _token_to_use() -> String:
 	return _saved_token()
 
 
-## True when this computer has allowed the scripts of the project that is saved here.
-func _scripts_saved() -> bool:
-	var project: String = str(_config().get("project", ""))
-	return project != "" and str(_saved().get("scripts", "")) == project
-
-
 ## True when the form differs from what is on disk, which is what the game reads.
 func _unsaved() -> bool:
 	var config: Dictionary = _config()
@@ -289,7 +277,6 @@ func _unsaved() -> bool:
 	if saved_server == "":
 		saved_server = DEFAULT_SERVER
 	return token_edit.text.strip_edges() != "" \
-		or scripts_check.button_pressed != _scripts_saved() \
 		or server_edit.text.strip_edges().trim_suffix("/") != saved_server \
 		or project_edit.text.strip_edges() != str(config.get("project", "")) \
 		or _source_value() != str(ProjectSettings.get_setting("beeduck/source", ""))
@@ -354,10 +341,8 @@ func _write() -> String:
 				return "Could not add %s to .gitignore, so the token was not saved." % TOKEN_FILE
 	# Saving here is this computer's owner approving the server for the token.
 	var token: String = typed if typed != "" else _saved_token()
-	if scripts_check.button_pressed and token == "":
-		return "Scripts can run live only with a token saved here. Paste a read token first."
 	if token != "":
-		if not _write_file(TOKEN_FILE, Credentials.compose(token, config["server"], config["project"] if scripts_check.button_pressed else "")):
+		if not _write_file(TOKEN_FILE, Credentials.compose(token, config["server"])):
 			return "Could not write %s." % _path(TOKEN_FILE)
 		FileAccess.set_unix_permissions(_path(TOKEN_FILE), FileAccess.UNIX_READ_OWNER | FileAccess.UNIX_WRITE_OWNER)
 

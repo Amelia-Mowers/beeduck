@@ -809,6 +809,8 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
             h('p', { class: 'field-hint' }, type.format ? 'The path of a JSON Schema file in this project. Files of this type are checked against it: which properties they need, and what values are allowed. ' : 'Only JSON and CSV types can have a schema.',
               type.format && type.schema && !files.has(type.schema) && info.canEdit && h('button', { type: 'button', class: 'link', onclick: () => createSchema(type) }, `Create ${type.schema}`)),
             h('label', { class: 'check' }, live, 'A running game takes changes to these files live'),
+            // Code is the one kind of file where "live" means running what someone else just typed.
+            type.patterns.some((pattern) => pattern.endsWith('.gd')) ? h('p', { class: 'field-hint' }, 'These are scripts. With this on, a game that loads them with BeeDuck.load_script() runs each edit as it is made, on every teammate’s computer, in debug builds. Everyone who can edit this project can then change code that runs there, as everyone who can push to your repository can.') : null,
             error,
             h('p', { class: 'field-hint' }, `${count === 1 ? '1 file is' : `${count} files are`} this type now.`),
             h('div', { class: 'field-row' },
@@ -885,7 +887,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
               })
             : null))),
         info.isOwner
-          ? inlineForm({ label: 'Add a person', placeholder: 'their login', action: 'Add', extra: newRole, hint: 'They need to have signed in to this server once. "Can edit" lets them change every file; "Can view" lets them read everything and change nothing.', submit: async (login) => {
+          ? inlineForm({ label: 'Add a person', placeholder: 'their login', action: 'Add', extra: newRole, hint: 'They need to have signed in to this server once. "Can edit" lets them change every file; "Can view" lets them read everything and change nothing. What an editor changes reaches teammates’ running games at once, and that can include code, so give "Can edit" only to people you would let push to your game’s repository.', submit: async (login) => {
               const role = newRole.value;
               await api('POST', `/projects/${projectId}/members`, { login: login.toLowerCase(), role });
               toast(role === 'viewer' ? `${login} can now view this project.` : `${login} can now edit this project.`);

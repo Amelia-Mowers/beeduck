@@ -62,19 +62,6 @@ func _ready() -> void:
 	_say("edited", { "note": dock._unsaved_note.visible })
 	dock.load_form()
 
-	# Scripts: off until this computer's owner turns them on, and the choice is kept with the token.
-	_say("scripts off", { "checked": dock.scripts_check.button_pressed, "note": dock._unsaved_note.visible })
-	dock.scripts_check.button_pressed = true
-	_say("scripts ticked", { "note": dock._unsaved_note.visible })
-	_say("scripts saved", { "message": dock.save(), "text": FileAccess.get_file_as_string(dock.root.path_join(".beeduck-token")) })
-	dock.load_form()
-	_say("scripts reloaded", { "checked": dock.scripts_check.button_pressed, "note": dock._unsaved_note.visible })
-	dock.scripts_check.button_pressed = false
-	_say("scripts cleared", { "message": dock.save(), "text": FileAccess.get_file_as_string(dock.root.path_join(".beeduck-token")) })
-
 	dock.forget_token()
-	dock.scripts_check.button_pressed = true
-	_say("scripts without a token", { "message": dock.save() })
-	dock.scripts_check.button_pressed = false
 	_say("forgotten", { "message": await dock.test_connection() })
 	get_tree().quit()

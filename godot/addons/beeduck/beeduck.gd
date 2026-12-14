@@ -93,7 +93,7 @@ var _first: HTTPClient = null     # set only while the first load is running
 var _first_deadline: int = 0
 var _first_tried: bool = false
 var _report_owed: Array = []      # files of the first load, reported once the game is running
-var _scripts_trusted: bool = false  # this computer allowed this project's scripts to run in the game
+var _scripts_trusted: bool = false  # a debug build with a token, on a computer that has not turned live scripts off
 var _scripts: Dictionary = {}     # path -> GDScript handed to the game, swapped in place when the file changes
 var _script_log: Logger = null    # hears the compiler while a project script is compiled
 var _script_problems: Dictionary = {}  # path -> diagnostics of the newest text, when it did not compile
@@ -169,9 +169,9 @@ func scripts_are_live() -> bool:
 ## A GDScript file of the project, ready to use:
 ## [code]BeeDuck.load_script("scripts/abilities.gd").new()[/code].
 ##
-## Where the project marks the script's type live and this computer has
-## allowed this project's scripts (the BeeDuck panel in the editor, debug
-## builds only), the script is the cloud's text, and when someone edits it
+## Where the project marks the script's type live (debug builds only, and
+## not where BEEDUCK_SCRIPTS=off or beeduck/live_scripts is false), the
+## script is the cloud's text, and when someone edits it
 ## the same script object takes the new code while the game runs: objects
 ## made from it keep their values and get the new functions. Text that does
 ## not compile is never swapped in; the last version that compiled stays.
@@ -420,13 +420,11 @@ func _load_config() -> void:
 	_server = _server.trim_suffix("/")
 	# A token from the environment is for the server named beside it, or else the public one.
 	_token = OS.get_environment("BEEDUCK_TOKEN").strip_edges()
-	var trusted_project: String = OS.get_environment("BEEDUCK_SCRIPTS").strip_edges()
 	var approved: String = OS.get_environment("BEEDUCK_SERVER") if OS.get_environment("BEEDUCK_SERVER") != "" else DEFAULT_SERVER
 	if _token == "" and FileAccess.file_exists(TOKEN_PATH):
 		var saved: Dictionary = Credentials.parse(FileAccess.get_file_as_string(TOKEN_PATH))
 		_token = saved["token"]
 		approved = saved["server"]
-		trusted_project = saved["scripts"]
 	# The token goes only to the server it was approved for on this computer.
 	_token_refusal = ""
 	if _token != "":
@@ -438,8 +436,11 @@ func _load_config() -> void:
 		var parts: PackedStringArray = _token.split("_")
 		if parts.size() == 3 and parts[0] == "bd":
 			_project = parts[1]
-	# Scripts run only in a debug build, for the one project this computer allowed, on the server its token is for.
-	_scripts_trusted = OS.is_debug_build() and _token != "" and _project != "" and trusted_project == _project
+	# The project decides whether its scripts are live, as a repository decides what code its
+	# contributors can push: whoever can edit the project is trusted as a teammate is. Only in
+	# a debug build, and a computer or a game can still say no (BEEDUCK_SCRIPTS=off, or the
+	# beeduck/live_scripts project setting).
+	_scripts_trusted = OS.is_debug_build() and _token != "" and _project != "" and _on("BEEDUCK_SCRIPTS", "beeduck/live_scripts")
 
 
 func _choose_source() -> void:

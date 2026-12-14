@@ -419,19 +419,21 @@ The logo is in `assets/`.
 ### Scripts from the project (addon 0.2.0)
 
 `BeeDuck.load_script("scripts/abilities.gd")` returns a GDScript file of the
-project. It is the cloud's text, swapped in while the game runs, only when all
+project. It is the cloud's text, swapped in while the game runs, when both
 of these hold; otherwise it is the committed copy, loaded as Godot loads any
 script:
 
 - the project marks the GDScript type live (File types panel);
-- this computer has allowed this project's scripts: a checkbox in the BeeDuck
-  panel, saved in `.beeduck-token` (git-ignored) as `scripts <project id>`, or
-  `BEEDUCK_SCRIPTS=<project id>` in the environment. Nothing in the repository
-  can turn it on, and it is off by default, because anyone who can edit the
-  project can then run code on that computer;
 - the game is a debug build.
 
-On a computer that has not allowed them, scripts are never downloaded. When a
+The trust asked for is the trust a repository asks for: whoever can edit the
+project can change code that runs on teammates' computers, as whoever can push
+can. The app says so where editors are added and where a script type is marked
+live. A computer opts out with `BEEDUCK_SCRIPTS=off`, a game with the project
+setting `beeduck/live_scripts = false`. (Addon 0.2.0 instead asked each
+computer to allow scripts; 0.3.0 removed that switch.)
+
+Where scripts are not live they are never downloaded. When a
 live script changes, the new text is compiled on its own first. If it compiles,
 the script object the game holds takes it, and objects already made from it
 keep their values. If it does not, nothing is swapped, the last version that
