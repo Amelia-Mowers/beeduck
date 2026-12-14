@@ -84,6 +84,7 @@ Guard: Halt.
 
 ~ rules
 Guard: No running. No shouting.
+=&gt; END
 
 ~ inside
 Guard: Welcome.
@@ -100,7 +101,7 @@ Guard: Enjoy your stay.
     </table>
     <ul>
       <li>A section is a marker, not a room. A conversation that reaches the next <code>~</code> line walks straight on into it. In the example, without the <code>=&gt; inside</code>, the gate would run on into the rules. End a section with a jump or <code>=&gt; END</code> when it should stop.</li>
-      <li>A section reached with <code>=&gt;&lt;</code> is done at <code>=&gt; END</code> or at the end of the file. So give one that others come back from an <code>=&gt; END</code> of its own.</li>
+      <li>A section reached with <code>=&gt;&lt;</code> is done at <code>=&gt; END</code> or at the end of the file. So give one that others come back from an <code>=&gt; END</code> of its own, as the rules have here: without it, the rules would run on into <code>~ inside</code> and never come back.</li>
       <li>Lines above the first <code>~</code> are where a conversation starts when the game names no section.</li>
       <li>Jumps go to sections of the same file.</li>
     </ul>
