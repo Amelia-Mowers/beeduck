@@ -1,0 +1,557 @@
+// The app in a real browser, worked as a person works it: clicks where things
+// are on screen, keys typed into whatever has the caret. These are the tests
+// that see what the others cannot: that a caret shows on a teammate's screen,
+// that a panel opens, that nothing on the page crashed quietly.
+//
+// Needs Chromium on the PATH (nix shell nixpkgs#chromium); skipped without it.
+// Every test ends with `clean`: no page reported an error, wrote to
+// console.error, or opened a native dialog.
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import * as helpers from './helpers.ts';
+import { hasBrowser, openBrowser, type Browser, type Page } from './browser.ts';
+
+const root = join(import.meta.dirname, '..');
+const server = helpers.testServer(100_000, { BEEDUCK_STATIC: join(root, 'web/dist') });
+const call = (method: string, path: string, opts?: Parameters<typeof helpers.call>[3]) => helpers.call(server.base, method, path, opts);
+const { eventually } = helpers;
+let browser: Browser;
+const cookies: Record<string, string> = {};
+const opened: Page[] = [];
+const links: { close: () => Promise<void> }[] = [];
+
+before(async () => {
+  if (!hasBrowser) return;
+  // The Node server serves the app as built; the Cloudflare run builds it itself first.
+  if (helpers.TARGET === 'node') assert.equal(spawnSync('node', [join(root, 'web/build.mjs')], { stdio: 'ignore' }).status, 0, 'the app builds');
+  await server.start();
+  browser = await openBrowser();
+  for (const login of ['mia', 'dana', 'sam']) cookies[login] = await helpers.signIn(server.base, login);
+});
+after(async () => {
+  if (!hasBrowser) return;
+  for (const link of links) await link.close().catch(() => {});
+  await browser.close();
+  await server.stop();
+});
+
+/** Someone at their own browser. Closed, and checked for trouble, by `clean`. */
+async function person(login: string | null, options: { phone?: boolean } = {}): Promise<Page> {
+  const page = await browser.person(server.base, login, options);
+  opened.push(page);
+  return page;
+}
+/** End of a test: nothing went wrong on any page that was open, and they are closed. */
+async function clean(): Promise<void> {
+  const trouble = opened.flatMap((page) => page.problems);
+  for (const page of opened.splice(0)) await page.close();
+  assert.deepEqual(trouble, [], 'no page reported an error, wrote to console.error or opened a native dialog');
+}
+
+const ENEMIES = '{\n  "warlord": { "name": "The Warlord", "health": 120 },\n  "slime": { "health": 30, "speed": 1.5 }\n}\n';
+const ITEMS = 'id,name,damage\nsword,Sword,7\nmaul,Maul,12.5\n';
+const TALK = '~ start\nOld Marlow: Welcome, traveller.\n- What closed it?\n    Old Marlow: The Warlord holds the bridge.\n- Goodbye.\n    Old Marlow: Mind the slimes.\n';
+
+/** A project of mia's with files in it, and a connection that reads what the server holds. */
+async function project(name: string, files: Record<string, string>, members: Record<string, 'editor' | 'viewer'> = {}) {
+  const id: string = (await call('POST', '/api/projects', { cookie: cookies.mia, body: { name } })).data.project.id;
+  for (const [login, role] of Object.entries(members)) assert.equal((await call('POST', `/api/projects/${id}/members`, { cookie: cookies.mia, body: { login, role } })).status, 200);
+  const link = await helpers.connect(server.base, id, cookies.mia);
+  links.push(link);
+  for (const [path, content] of Object.entries(files)) link.write(path, content);
+  const version = async (): Promise<number> => (await call('GET', `/api/projects/${id}`, { cookie: cookies.mia })).data.project.version;
+  if (Object.keys(files).length) await eventually(async () => assert.ok(await version() >= 1));
+  /** What the server's copy of a file says. */
+  const text = (path: string): string | undefined => link.files.get(path)?.toString();
+  const token = async (): Promise<string> => (await call('POST', `/api/projects/${id}/tokens`, { cookie: cookies.mia, body: { label: 'test' } })).data.token;
+  return { id, link, text, version, token };
+}
+/** Open a file of a project and wait for its editor or table. */
+async function open(page: Page, id: string, path: string): Promise<void> {
+  await page.goto(`/app#/p/${id}/${path}`);
+  await page.until(`document.querySelector('.stage .cm-content, .stage .grid') && document.querySelector('.crumb .leaf')?.textContent === ${JSON.stringify(path.split('/').at(-1))}`, `${path} to open`);
+}
+const lineWith = (page: Page, selector: string): Promise<string[]> => page.js(`[...document.querySelectorAll(${JSON.stringify(selector)})].map((e) => e.closest('.cm-line')?.textContent ?? '')`);
+
+const skip = !hasBrowser;
+
+test('browser: a new person makes a project and a file by hand, types, and it is saved', { skip }, async () => {
+  const nova = await person('nova');
+  await nova.goto('/app');
+  await nova.until(`document.querySelector('.projects-page')`, 'the projects page');
+  assert.ok(await nova.sees('.empty-note', 'You have no projects yet'));
+  await nova.fill('input', 'New project', 'First game');
+  await nova.click('button', 'Create project');
+  await nova.until(`location.hash.startsWith('#/p/') && document.querySelector('.project-title')?.textContent === 'First game'`, 'the new project to open');
+  assert.ok(await nova.sees('h2', 'Add the first file'));
+
+  await nova.fill('input', 'File path', 'data/enemies.json');
+  await nova.click('button', 'Create file');
+  await nova.until(`document.querySelector('.stage .cm-content') && document.querySelector('.crumb .leaf')?.textContent === 'enemies.json'`, 'the new file to open');
+  assert.ok(await nova.sees('.tree .row.current', 'enemies.json'));
+  await nova.click('.cm-content');
+  await nova.type('{"slime": {"health": 30}}');
+  await nova.until(`/^Saved · version \\d+$/.test(document.querySelector('.saved')?.textContent ?? '')`, 'the file to be saved');
+  const id = (await nova.js('location.hash')).split('/')[2];
+  const novaCookie = await helpers.signIn(server.base, 'nova');
+  const token = (await call('POST', `/api/projects/${id}/tokens`, { cookie: novaCookie, body: { label: 'check' } })).data.token;
+  await eventually(async () => assert.deepEqual((await call('GET', `/raw/${id}/files/data/enemies.json`, { headers: { authorization: `Bearer ${token}` } })).data, { slime: { health: 30 } }));
+
+  // Back on the projects page it is listed, and a reload comes back to the same file.
+  await nova.goto(`/app#/p/${id}/data/enemies.json`);
+  await nova.reload();
+  await nova.until(`document.querySelector('.cm-content')?.textContent.includes('"health": 30')`, 'the file to show again after a reload');
+  await nova.click('a.brand');
+  await nova.until(`document.querySelector('.projects-page')?.textContent.includes('First game')`, 'the project in the list');
+  await clean();
+});
+
+test('browser: two people in one file see each other type, and see each other\'s caret, selection and name', { skip }, async () => {
+  const made = await project('Together', { 'data/enemies.json': ENEMIES }, { dana: 'editor' });
+  const mia = await person('mia');
+  const dana = await person('dana');
+  await Promise.all([open(mia, made.id, 'data/enemies.json'), open(dana, made.id, 'data/enemies.json')]);
+
+  // Each is shown at the top of the other's screen.
+  await mia.until(`document.querySelector('.peers .avatar[title="dana is here"]')`, 'dana to show as here');
+  await dana.until(`document.querySelector('.peers .avatar[title="mia is here"]')`, 'mia to show as here');
+
+  // A caret each, on different lines: each sees the other's, with the name, on the right line.
+  await mia.caretAfter('"health": 120');
+  await dana.caretAfter('"speed": 1.5');
+  await eventually(async () => assert.deepEqual(await dana.carets(), ['mia']));
+  await eventually(async () => assert.deepEqual(await mia.carets(), ['dana']));
+  assert.match((await lineWith(dana, '.cm-ySelectionCaret'))[0], /The Warlord/);
+  assert.match((await lineWith(mia, '.cm-ySelectionCaret'))[0], /slime/);
+
+  // What one types arrives on the other's screen and on the server, and the caret moves with it.
+  await mia.type('0');
+  await dana.until(`document.querySelector('.cm-content').textContent.includes('"health": 1200')`, 'mia\'s typing to reach dana');
+  await dana.type('5');
+  await mia.until(`document.querySelector('.cm-content').textContent.includes('"speed": 1.55')`, 'dana\'s typing to reach mia');
+  await eventually(() => assert.equal(made.text('data/enemies.json'), ENEMIES.replace('120', '1200').replace('1.5', '1.55')));
+
+  // A selection shows as a selection.
+  await mia.caretAfter('The Warlord', 'Warlord'.length);
+  await dana.until(`document.querySelector('.cm-ySelection')`, 'mia\'s selection to show for dana');
+  assert.match((await lineWith(dana, '.cm-ySelection'))[0], /The Warlord/);
+
+  // It keeps working: the caret follows through many moves, not just the first.
+  for (const place of ['"slime"', '"name"', '"speed"', '"warlord"']) {
+    await mia.caretAfter(place);
+    await eventually(async () => assert.ok((await lineWith(dana, '.cm-ySelectionCaret'))[0]?.includes(place), `mia's caret follows to ${place}`));
+  }
+
+  // Moving to another file takes the caret away; leaving the project takes the name away.
+  await dana.goto('/app');
+  await mia.until(`!document.querySelector('.peers .avatar[title="dana is here"]') && !document.querySelector('.cm-ySelectionCaret')`, 'dana to be gone from mia\'s screen');
+  await clean();
+});
+
+test('browser: the line a game is on is marked, and carets are still shared while it moves', { skip }, async () => {
+  const made = await project('Marked', { 'dialogue/intro.bdtalk': TALK, 'data/enemies.json': ENEMIES }, { dana: 'editor' });
+  const mia = await person('mia');
+  const dana = await person('dana');
+  await Promise.all([open(mia, made.id, 'dialogue/intro.bdtalk'), open(dana, made.id, 'dialogue/intro.bdtalk')]);
+  await eventually(() => assert.match(made.text('dialogue/intro.bdtalk') ?? '', /^\[[a-z0-9]{6}\] Old Marlow: Welcome/m));
+  const keys = [...made.text('dialogue/intro.bdtalk')!.matchAll(/\[([a-z0-9]{6})\]/g)].map((found) => found[1]);
+  const token = await made.token();
+  const at = (key: string | null) => call('POST', `/raw/${made.id}/position`, { headers: { authorization: `Bearer ${token}` }, body: { path: 'dialogue/intro.bdtalk', key } });
+
+  await mia.caretAfter('Welcome, traveller.');
+  await dana.caretAfter('Mind the slimes.');
+  await eventually(async () => assert.deepEqual([await mia.carets(), await dana.carets()], [['dana'], ['mia']]));
+  for (const [key, line] of [[keys[0], 'Welcome, traveller.'], [keys[2], 'The Warlord holds the bridge.'], [keys[4], 'Mind the slimes.']]) {
+    assert.equal((await at(key)).status, 200);
+    for (const page of [mia, dana]) {
+      await eventually(async () => assert.deepEqual(await page.js(`[...document.querySelectorAll('.cm-line.talk-here')].map((l) => { const copy = l.cloneNode(true); for (const tag of copy.querySelectorAll('.cm-ySelectionCaret')) tag.remove(); return [copy.textContent.trim(), l.dataset.game]; })`), [[`Old Marlow: ${line}`, '▶ mia']]));
+    }
+    // The mark is drawn by the same presence that carries carets: moving it must not cost anyone theirs.
+    await mia.caretAfter(line);
+    await eventually(async () => assert.ok((await lineWith(dana, '.cm-ySelectionCaret'))[0]?.includes(line)));
+    assert.deepEqual(await mia.carets(), ['dana']);
+  }
+  // In another file there is no mark; the conversation ending takes it away.
+  await open(dana, made.id, 'data/enemies.json');
+  assert.equal(await dana.js(`document.querySelectorAll('.talk-here').length`), 0);
+  await at(null);
+  await mia.until(`!document.querySelector('.talk-here')`, 'the mark to go when the conversation ends');
+  await clean();
+});
+
+test('browser: dialogue keys stay out of sight while lines are written, split, emptied and joined', { skip }, async () => {
+  const made = await project('Dialogue', { 'dialogue/intro.bdtalk': TALK, 'data/enemies.json': ENEMIES });
+  const mia = await person('mia');
+  await open(mia, made.id, 'dialogue/intro.bdtalk');
+  const raw = (): string => made.text('dialogue/intro.bdtalk') ?? '';
+  await eventually(() => assert.equal([...raw().matchAll(/\[[a-z0-9]{6}\]/g)].length, 5));
+  // The file holds a key on each line; the screen shows none, and colours the parts.
+  await mia.until(`!document.querySelector('.cm-content').textContent.includes('[')`, 'keys to be hidden');
+  assert.equal(await mia.shown(), TALK.trimEnd() + '\n');
+  assert.ok(await mia.js(`document.querySelector('.talk-speaker')?.textContent === 'Old Marlow:' && document.querySelector('.talk-section')?.textContent.includes('start')`));
+  const keyOf = (line: string): string => new RegExp(`\\[([a-z0-9]{6})\\] ${line.replace(/[.?]/g, '\\$&')}`).exec(raw())?.[1] ?? '';
+  const welcome = keyOf('Old Marlow: Welcome');
+
+  // A new line gets a key of its own from the server, without it showing.
+  await mia.caretAfter('Welcome, traveller.');
+  await mia.type('\nOld Marlow: The road is closed.');
+  await eventually(() => assert.match(raw(), /\[[a-z0-9]{6}\] Old Marlow: The road is closed\./));
+  assert.ok(!(await mia.shown()).includes('['), await mia.shown());
+  assert.equal(keyOf('Old Marlow: Welcome'), welcome, 'the line above kept its key');
+
+  // Rewording a line keeps its key; so does emptying it and writing it again without leaving it.
+  const closed = keyOf('Old Marlow: The road is closed');
+  await mia.caretAfter('The road is closed.');
+  for (let i = 0; i < 'Old Marlow: The road is closed.'.length; i++) await mia.press('Backspace');
+  await eventually(() => assert.match(raw(), new RegExp(`^\\[${closed}\\] ?$`, 'm')));
+  await mia.type('Old Marlow: Nobody crosses.');
+  await eventually(() => assert.match(raw(), new RegExp(`\\[${closed}\\] Old Marlow: Nobody crosses\\.`)));
+
+  // Backspace at the start of a line joins it to the one above, which keeps its key; nothing of a key is left on screen or in the line.
+  await mia.caretAfter('Nobody crosses.');
+  await mia.press('Home');
+  await mia.press('Backspace');
+  await eventually(() => assert.match(raw(), new RegExp(`\\[${welcome}\\] Old Marlow: Welcome, traveller\\.Old Marlow: Nobody crosses\\.\\n`)));
+  // The joined line's own key is taken out by the server, so it can show for the moment that takes.
+  await mia.until(`!document.querySelector('.cm-content').textContent.includes('[')`, 'the joined line\'s key to go');
+  assert.equal([...raw().matchAll(/\[[a-z0-9]{6}\]/g)].length, 5);
+
+  // A jump to a section that is not there is marked as a problem.
+  await mia.caretAfter('Mind the slimes.');
+  await mia.type('\n=> nowhere');
+  await mia.until(`document.querySelector('.cm-lintRange-error, .cm-lint-marker-error')`, 'the bad jump to be marked');
+
+  // "Jump game here" is offered in a dialogue file and nowhere else, and says so when no game of this person's is running.
+  assert.ok(await mia.sees('button.tool', 'Jump game here'));
+  await mia.caretAfter('Mind the slimes.');
+  await mia.click('button.tool', 'Jump game here');
+  await mia.until(`document.querySelector('.toasts')?.textContent.includes('No game of yours is listening')`, 'the answer that no game is listening');
+  await open(mia, made.id, 'data/enemies.json');
+  assert.ok(!(await mia.sees('button.tool', 'Jump game here')));
+  await clean();
+});
+
+test('browser: a CSV file is a table; a cell changed by one person changes for the other, who sees where they are', { skip }, async () => {
+  const made = await project('Table', { 'data/items.csv': ITEMS }, { dana: 'editor' });
+  const mia = await person('mia');
+  const dana = await person('dana');
+  await Promise.all([open(mia, made.id, 'data/items.csv'), open(dana, made.id, 'data/items.csv')]);
+  const cell = (page: Page, row: number, column: number): Promise<string> => page.js(`document.querySelector('.grid input[data-row="${row}"][data-column="${column}"]')?.value`);
+  assert.deepEqual([await cell(mia, 0, 2), await cell(mia, 1, 1), await cell(mia, 2, 2)], ['damage', 'Sword', '12.5']);
+
+  await mia.fill('.grid input[data-row="1"][data-column="2"]', '', '30');
+  await mia.press('Enter');
+  await eventually(() => assert.equal(made.text('data/items.csv'), ITEMS.replace('Sword,7', 'Sword,30')));
+  await eventually(async () => assert.equal(await cell(dana, 1, 2), '30'));
+  // Dana sees which cell mia is in, by name.
+  await mia.click('.grid input[data-row="2"][data-column="1"]');
+  await dana.until(`document.querySelector('.grid .peer-name')?.textContent === 'mia'`, 'mia\'s cell to be marked for dana');
+
+  // A row added in the table is a line added to the file.
+  await dana.click('.grid-actions button', 'Add row');
+  await eventually(() => assert.equal(made.text('data/items.csv')!.trimEnd().split('\n').length, 4));
+  await mia.until(`document.querySelector('.grid input[data-row="3"][data-column="0"]')`, 'the new row to reach mia');
+
+  // The same file as text, and back.
+  await mia.click('.seg button', 'Text');
+  await mia.until(`document.querySelector('.stage .cm-content')?.textContent.includes('sword,Sword,30')`, 'the file as text');
+  await mia.click('.seg button', 'Table');
+  await mia.until(`document.querySelector('.stage .grid')`, 'the table again');
+  await clean();
+});
+
+test('browser: a mistake is marked where it is, and what the game says about a file is shown on it', { skip }, async () => {
+  const made = await project('Mistakes', { 'data/enemies.json': ENEMIES });
+  const mia = await person('mia');
+  await open(mia, made.id, 'data/enemies.json');
+  assert.equal(await mia.js(`document.querySelectorAll('.cm-lintRange-error').length`), 0);
+  await mia.caretAfter('"health": 120');
+  await mia.type(',,');
+  await mia.until(`document.querySelector('.cm-lintRange-error, .cm-lint-marker-error')`, 'the broken JSON to be marked');
+  await mia.press('Backspace');
+  await mia.press('Backspace');
+  await mia.until(`!document.querySelector('.cm-lintRange-error, .cm-lint-marker-error')`, 'the mark to go once it is mended');
+
+  // The game reports on the version it loaded: a problem shows on the file, in the game's words.
+  const token = await made.token();
+  const version = await made.version();
+  const report = (ok: boolean) => call('POST', `/raw/${made.id}/reports`, { headers: { authorization: `Bearer ${token}` }, body: { version, labels: { engine: 'Godot 4.7' },
+    files: [{ path: 'data/enemies.json', ok, diagnostics: ok ? [] : [{ line: 2, message: 'The Warlord needs health above zero.' }] }] } });
+  assert.equal((await report(false)).status, 200);
+  await mia.until(`document.querySelector('.game-says') && !document.querySelector('.game-says').hidden && document.querySelector('.game-says').textContent.includes('The Warlord needs health above zero.')`, 'what the game said to show');
+  assert.ok(await mia.sees('.filebar .pill', 'problem'));
+  assert.equal((await report(true)).status, 200);
+  await mia.until(`document.querySelector('.game-says').hidden && document.querySelector('.filebar .pill')?.textContent.includes('passed')`, 'the file to show as passed');
+  await clean();
+});
+
+test('browser: history shows each version and who made it, an old one opens read-only, and a snapshot is made', { skip }, async () => {
+  const made = await project('History', { 'data/enemies.json': ENEMIES }, { dana: 'editor' });
+  const mia = await person('mia');
+  const dana = await person('dana');
+  await open(dana, made.id, 'data/enemies.json');
+  await dana.caretAfter('"health": 120');
+  await dana.type('0');
+  await eventually(async () => assert.equal(await made.version(), 2));
+
+  await open(mia, made.id, 'data/enemies.json');
+  await mia.click('button.tool', 'History');
+  await mia.until(`document.querySelectorAll('.panel .list .item').length === 3`, 'the current file and two versions in the list');
+  const entries: string[] = await mia.js(`[...document.querySelectorAll('.panel .list .item')].map((e) => e.textContent)`);
+  assert.match(entries[0], /^Current/);
+  assert.match(entries[1], /^Version 2dana/);
+  assert.match(entries[2], /^Version 1mia/);
+  // The first version, as it was: it cannot be typed into.
+  await mia.click('.panel .item', 'Version 1');
+  await mia.until(`document.querySelector('.cm-content')?.textContent.includes('"health": 120 }') && document.querySelector('.cm-content').getAttribute('contenteditable') === 'false'`, 'version 1, read-only');
+  await mia.click('.panel .item', 'Current');
+  await mia.until(`document.querySelector('.cm-content')?.textContent.includes('"health": 1200') && document.querySelector('.cm-content').getAttribute('contenteditable') === 'true'`, 'the live file again');
+  await mia.click('.panel button', 'Close panel');
+  await mia.gone('.panel', '', 'the panel to close');
+
+  await mia.click('button.tool', 'Snapshots');
+  await mia.fill('.panel input', 'Snapshot name', 'not a name');
+  await mia.click('.panel button', 'Create');
+  await mia.until(`document.querySelector('.panel .field-error') && !document.querySelector('.panel .field-error').hidden`, 'a bad name to be refused on the page');
+  await mia.fill('.panel input', 'Snapshot name', 'playtest-1');
+  await mia.click('.panel button', 'Create');
+  await mia.until(`document.querySelector('.panel .list')?.textContent.includes('playtest-1')`, 'the snapshot in the list');
+  // A game set to that snapshot gets the project as it was then.
+  const token = await made.token();
+  assert.equal((await call('GET', `/raw/${made.id}/manifest?snapshot=playtest-1`, { headers: { authorization: `Bearer ${token}` } })).data.version, 2);
+  await clean();
+});
+
+test('browser: the Access panel shows a new token once, and a viewer can read but not change anything', { skip }, async () => {
+  const made = await project('Access', { 'data/enemies.json': ENEMIES });
+  const mia = await person('mia');
+  const sam = await person('sam');
+  await open(mia, made.id, 'data/enemies.json');
+  await mia.click('button.tool', 'Access');
+  await mia.fill('.panel input', 'New token', 'godot-laptop');
+  await mia.click('.panel form:has(input[placeholder^="Which computer"]) button', 'Create');
+  const shownToken: string = await mia.until(`document.querySelector('.panel .secret')?.textContent`, 'the new token to be shown');
+  assert.match(shownToken, new RegExp(`^bd_${made.id}_`));
+  assert.equal((await fetch(`${server.base}/raw/${made.id}/manifest`, { headers: { authorization: `Bearer ${shownToken}` } })).status, 200);
+  assert.ok(await mia.sees('.panel', 'godot-laptop'));
+  // Closing the panel takes the token off the page; opening it again does not bring it back.
+  await mia.click('.panel button', 'Close panel');
+  await mia.gone('.panel', '', 'the panel to close');
+  assert.ok(!(await mia.js('document.body.innerHTML')).includes(shownToken));
+  await mia.click('button.tool', 'Access');
+  await mia.until(`document.querySelector('.panel')?.textContent.includes('godot-laptop')`, 'the token to be listed by its label');
+  assert.ok(!(await mia.js('document.body.innerHTML')).includes(shownToken));
+
+  // Someone who is not in the project cannot open it.
+  await sam.goto(`/app#/p/${made.id}/data/enemies.json`);
+  await sam.until(`!document.querySelector('.cm-content') && /not|No such|cannot/i.test(document.body.innerText)`, 'the project to be refused to a stranger');
+
+  // Added as a viewer: they can read it, and nothing they do changes it.
+  await mia.fill('.panel input', 'Add a person', 'sam');
+  await mia.js(`(() => { const pick = document.querySelector('.panel select[aria-label="What they can do"]'); pick.value = 'viewer'; pick.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await mia.click('.panel form:has(input[placeholder="their login"]) button', 'Add');
+  await mia.until(`[...document.querySelectorAll('.panel .list .item')].some((e) => e.textContent.includes('sam'))`, 'sam in the list of people');
+  await sam.goto('/app');
+  await open(sam, made.id, 'data/enemies.json');
+  await sam.until(`document.querySelector('.cm-content').textContent.includes('The Warlord')`, 'the file to show for the viewer');
+  await sam.caretAfter('"health": 120');
+  await sam.type('999');
+  await sam.press('Backspace');
+  assert.ok(!(await sam.sees('.tree-head button', 'New file')), 'a viewer is not offered a new file');
+  assert.ok(!(await sam.sees('.tree button', 'Delete')), 'or a way to delete one');
+  await new Promise((done) => setTimeout(done, 400));
+  assert.equal(made.text('data/enemies.json'), ENEMIES);
+  assert.ok((await sam.shown()).includes('"health": 120 }'));
+
+  // Removed from the project: their open page closes it.
+  assert.equal((await call('DELETE', `/api/projects/${made.id}/members/sam`, { cookie: cookies.mia })).status, 200);
+  await sam.until(`!document.querySelector('.cm-content')`, 'the project to close for someone removed from it', 15_000);
+  await clean();
+});
+
+test('browser: files are made, renamed and deleted from the tree, and the other person\'s screen follows', { skip }, async () => {
+  const made = await project('Tree', { 'data/enemies.json': ENEMIES, 'notes.txt': 'hello\n' }, { dana: 'editor' });
+  const mia = await person('mia');
+  const dana = await person('dana');
+  await Promise.all([open(mia, made.id, 'notes.txt'), open(dana, made.id, 'notes.txt')]);
+
+  await mia.click('.tree button', 'New file in data/');
+  await mia.until(`document.activeElement?.matches('.tree input')`, 'a field for the new file\'s name');
+  await mia.type('items.csv');
+  await mia.press('Enter');
+  await mia.until(`document.querySelector('.crumb .leaf')?.textContent === 'items.csv'`, 'the new file to open');
+  await dana.until(`[...document.querySelectorAll('.tree .row-main')].some((e) => e.title === 'data/items.csv')`, 'the new file to appear for dana');
+  // A name that is taken, or not a path, is refused on the page.
+  await mia.click('.tree-head button', 'New file');
+  await mia.until(`document.activeElement?.matches('.tree input')`, 'a field for a new file');
+  await mia.press('a', { control: true });
+  await mia.type('notes.txt');
+  await mia.press('Enter');
+  await mia.until(`[...document.querySelectorAll('.tree .field-error')].some((e) => !e.hidden && e.textContent)`, 'a taken name to be refused');
+  await mia.press('Escape');
+
+  await mia.click('.tree button', 'Rename or move notes.txt');
+  await mia.until(`document.activeElement?.matches('.tree input') && document.activeElement.value === 'notes.txt'`, 'the name to be editable');
+  await mia.press('a', { control: true });
+  await mia.type('docs/readme.txt');
+  await mia.press('Enter');
+  await eventually(() => assert.deepEqual([made.text('notes.txt'), made.text('docs/readme.txt')], [undefined, 'hello\n']));
+  // Dana had the file open under its old name: it closes for her, and the tree shows where it went.
+  await dana.until(`document.querySelector('.stage')?.innerText.includes('No file open') && [...document.querySelectorAll('.tree .row-main')].some((e) => e.title === 'docs/readme.txt')`, 'dana\'s screen to follow the rename');
+  await dana.click('.tree a.row-main', 'readme.txt');
+  await dana.until(`document.querySelector('.stage .cm-content')?.textContent.includes('hello')`, 'the renamed file to open for dana');
+
+  // Deleting happens at once and can be undone from the note it leaves.
+  await mia.click('.tree button', 'Delete data/enemies.json');
+  await eventually(() => assert.equal(made.text('data/enemies.json'), undefined));
+  await mia.click('.toasts button', 'Undo');
+  await eventually(() => assert.equal(made.text('data/enemies.json'), ENEMIES));
+  await dana.until(`[...document.querySelectorAll('.tree .row-main')].some((e) => e.title === 'data/enemies.json')`, 'the file to be back for dana');
+  await mia.click('.tree button', 'Delete data/enemies.json');
+  await eventually(() => assert.equal(made.text('data/enemies.json'), undefined));
+  await dana.until(`![...document.querySelectorAll('.tree .row-main')].some((e) => e.title === 'data/enemies.json')`, 'the file to go from dana\'s tree');
+  await clean();
+});
+
+test('browser: on a phone the files are a drawer, and a typo is fixed with the thumbs', { skip }, async () => {
+  const made = await project('Phone', { 'dialogue/intro.bdtalk': TALK.replace('traveller', 'travellre'), 'data/items.csv': ITEMS });
+  const mia = await person('mia', { phone: true });
+  await mia.goto(`/app#/p/${made.id}`);
+  await mia.until(`document.querySelector('.workspace')`, 'the project to open');
+  // Nothing is wider than the screen.
+  assert.ok(await mia.js(`document.documentElement.scrollWidth <= innerWidth`), 'the page fits the phone\'s width');
+  await mia.click('button', 'Show or hide files');
+  await mia.until(`document.querySelector('.workspace').classList.contains('files-open')`, 'the drawer to open');
+  await new Promise((done) => setTimeout(done, 400)); // it slides in
+  await mia.click('.tree a.row-main', 'intro.bdtalk');
+  await mia.until(`document.querySelector('.stage .cm-content')?.textContent.includes('travellre')`, 'the file to open');
+  await mia.until(`!document.querySelector('.workspace').classList.contains('files-open')`, 'the drawer to close once a file is chosen');
+  await mia.caretAfter('travellre');
+  await mia.press('Backspace');
+  await mia.press('Backspace');
+  await mia.type('er');
+  await eventually(() => assert.match(made.text('dialogue/intro.bdtalk') ?? '', /Welcome, traveller\./));
+  assert.ok(await mia.js(`document.documentElement.scrollWidth <= innerWidth`));
+  // A table fits too, scrolling inside itself.
+  await mia.goto(`/app#/p/${made.id}/data/items.csv`);
+  await mia.until(`document.querySelector('.stage .grid')`, 'the table');
+  assert.ok(await mia.js(`document.documentElement.scrollWidth <= innerWidth`), 'the table does not widen the page');
+  await clean();
+});
+
+test('browser: the three requests a tool can make are answered on a page that says what is asked', { skip }, async () => {
+  const made = await project('Linked', { 'data/enemies.json': ENEMIES });
+  const mia = await person('mia');
+  const pretty = (code: string): string => `${code.slice(0, 4)}-${code.slice(4)}`;
+
+  // beeduck login: a read token for a project that exists.
+  const login = (await call('POST', '/api/link-start', { body: { project: made.id } })).data;
+  await mia.goto(`/app#/link/${login.code}`);
+  await mia.until(`document.querySelector('.link-code')?.textContent === ${JSON.stringify(pretty(login.code))}`, 'the code to show');
+  assert.ok(await mia.sees('h1', 'Give a command-line tool a read token?'));
+  assert.ok(await mia.sees('.lede b', 'Linked'));
+  await mia.click('button', 'Approve');
+  await mia.until(`document.querySelector('h1')?.textContent === 'Approved'`, 'the approval to show');
+  assert.match((await call('POST', '/api/link-claim', { body: login })).data.token, new RegExp(`^bd_${made.id}_`));
+
+  // The addon's Connect: choose a project, or name a new one.
+  const connect = (await call('POST', '/api/connect-start', { body: {} })).data;
+  await mia.goto(`/app#/link/${connect.code}`);
+  await mia.until(`document.querySelector('h1')?.textContent === 'Connect your game to a project?'`, 'the connect page');
+  assert.equal(await mia.js(`document.querySelector('.link-code').textContent`), pretty(connect.code));
+  assert.ok(await mia.js(`[...document.querySelectorAll('#link-project option')].some((o) => o.textContent === 'Linked')`));
+  assert.ok(!(await mia.sees('#link-new-name')), 'the name field shows only for a new project');
+  await mia.js(`(() => { const pick = document.querySelector('#link-project'); pick.value = ''; pick.dispatchEvent(new Event('change')); })()`);
+  await mia.click('button.primary', 'Connect');
+  await mia.until(`[...document.querySelectorAll('.field-error')].some((e) => !e.hidden && e.textContent === 'Give the new project a name.')`, 'a new project with no name to be refused');
+  await mia.fill('#link-new-name', '', 'From the editor');
+  await mia.click('button.primary', 'Connect');
+  await mia.until(`document.querySelector('h1')?.textContent === 'Connected'`, 'the connection to show');
+  assert.equal((await call('POST', '/api/connect-claim', { body: connect })).data.project.name, 'From the editor');
+
+  // beeduck init --create: refuse it, and nothing is made.
+  const create = (await call('POST', '/api/create-start', { body: { name: 'From a folder', files: 12, bytes: 48_300 } })).data;
+  await mia.goto(`/app#/link/${create.code}`);
+  await mia.until(`document.querySelector('h1')?.textContent === 'Make a project from a folder?'`, 'the create page');
+  assert.ok(await mia.sees('.lede', '12 files (47 KB)'));
+  await mia.click('button', 'Refuse');
+  await mia.until(`document.querySelector('h1')?.textContent === 'Refused'`, 'the refusal to show');
+  assert.equal((await call('POST', '/api/create-claim', { body: create })).status, 403);
+
+  // A code nobody is waiting on, and a link cut short.
+  await mia.goto('/app#/link/ZZZZZZZZ');
+  await mia.until(`document.querySelector('h1')?.textContent === 'Nothing to approve'`, 'an unknown code to be said so');
+  await mia.goto(`/app#/p/${made.id}/data/%E0%A4%A`);
+  await mia.until(`document.querySelector('h1')?.textContent === 'This link is broken'`, 'a broken link to be said so');
+  await clean();
+});
+
+test('browser: signed out there is a sign-in page; a link to approve waits for sign-in; signing out clears every tab', { skip }, async () => {
+  const made = await project('Private', { 'data/enemies.json': ENEMIES });
+  const nobody = await person(null);
+  await nobody.goto('/app');
+  await nobody.until(`document.querySelector('.signin-card')`, 'the sign-in card');
+  assert.ok(!(await nobody.js('document.body.innerText')).includes('Private'));
+  // A project's address shows nothing of the project.
+  await nobody.goto(`/app#/p/${made.id}/data/enemies.json`);
+  await nobody.until(`document.querySelector('.signin-card')`, 'the sign-in card in place of the project');
+  assert.ok(!(await nobody.js('document.body.innerText')).includes('Warlord'));
+
+  // Two tabs of one person: signing out in one closes the project in the other.
+  const mia = await person('mia');
+  await open(mia, made.id, 'data/enemies.json');
+  const second: Page = await mia.tab();
+  opened.push(second);
+  await open(second, made.id, 'data/enemies.json');
+  await mia.click('button.account');
+  await mia.click('.menu button, .menu a', 'Sign out');
+  await mia.until(`document.querySelector('.signin-card')`, 'the sign-in card after signing out');
+  await second.until(`document.querySelector('.signin-card') && !document.querySelector('.cm-content')`, 'the other tab to clear too');
+  await clean();
+});
+
+test('browser: light and dark, and the choice is kept', { skip }, async () => {
+  const made = await project('Themes', { 'data/enemies.json': ENEMIES });
+  const mia = await person('mia');
+  await open(mia, made.id, 'data/enemies.json');
+  const background = (): Promise<string> => mia.js(`getComputedStyle(document.body).backgroundColor`);
+  await mia.click('button.account');
+  await mia.click('.menu button', 'Dark');
+  const dark = await background();
+  await mia.click('.menu button', 'Light');
+  await mia.until(`getComputedStyle(document.body).backgroundColor !== ${JSON.stringify(dark)}`, 'the page to turn light');
+  const light = await background();
+  const bright = (color: string): number => color.match(/\d+/g)!.slice(0, 3).reduce((sum, part) => sum + Number(part), 0);
+  assert.ok(bright(light) > bright(dark) + 200, `light (${light}) is lighter than dark (${dark})`);
+  // The editor's own colours follow, and text stays readable against the page.
+  const ink = await mia.js(`getComputedStyle(document.querySelector('.cm-content')).color`);
+  assert.ok(bright(light) - bright(ink) > 250, `text (${ink}) stands out on light (${light})`);
+  await mia.reload();
+  await mia.until(`document.querySelector('.cm-content')`, 'the file after a reload');
+  assert.equal(await background(), light, 'the choice is kept');
+  await clean();
+});
+
+test('browser: the site\'s pages load clean, their links lead somewhere, and code samples are coloured', { skip }, async () => {
+  const visitor = await person(null);
+  const pages = ['/', '/privacy', '/terms', ...readdirSync(join(root, 'web/site/docs')).filter((name) => name.endsWith('.html')).map((name) => `/docs/${name.replace('.html', '')}`)];
+  const links = new Set<string>();
+  for (const path of pages) {
+    await visitor.goto(path);
+    assert.ok(await visitor.js(`document.querySelector('h1')?.textContent.length > 0`), `${path} has a heading`);
+    assert.ok(await visitor.js(`document.documentElement.scrollWidth <= innerWidth`), `${path} fits the window`);
+    for (const href of await visitor.js(`[...document.querySelectorAll('a[href^="/"]')].map((a) => a.getAttribute('href').split('#')[0])`) as string[]) links.add(href);
+    if (await visitor.js(`document.querySelectorAll('pre code[class^="lang-"]').length`)) {
+      assert.ok(await visitor.js(`[...document.querySelectorAll('pre code[class^="lang-"]')].every((code) => code.querySelector('[class^="hl-"]'))`), `${path}: every sample that names its language is coloured`);
+    }
+  }
+  for (const href of links) assert.equal((await fetch(server.base + href)).status, 200, `the link ${href} leads somewhere`);
+  // On a phone the landing page still fits.
+  const phone = await person(null, { phone: true });
+  await phone.goto('/');
+  assert.ok(await phone.js(`document.documentElement.scrollWidth <= innerWidth`), 'the landing page fits a phone');
+  await clean();
+});

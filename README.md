@@ -76,6 +76,12 @@ set they do not exist.
 - `POST /api/admin/check` with `{ "text": … }` keeps a note in the database, to
   see a restore work; `{ "text": null }` clears the notes.
 
+Some tests need tools on the PATH and are skipped without them: Godot 4 for
+the addon's, Chromium for the browser tests (`test/browser.test.ts`, which
+work the app in a real headless browser and fail if any page reports an error).
+`nix shell github:NixOS/nixpkgs/nixos-unstable#godot_4 nixpkgs#chromium -c npm
+run test:all` brings both.
+
 `npm test` runs every test against the Node server. `npm run test:worker`
 runs the server, command-line and Godot tests against the Cloudflare build on
 a local copy of Cloudflare's runtime. `npm run test:all` does both.
