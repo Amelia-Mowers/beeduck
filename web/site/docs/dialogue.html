@@ -7,6 +7,7 @@
   <meta name="description" content="BeeDuck Talk: a dialogue language you can edit while the game is in the middle of a conversation.">
   <link rel="icon" href="/logo.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/site.css">
+  <script src="/site.js" defer></script>
 </head>
 <body>
   <header class="top">
@@ -19,13 +20,8 @@
   </header>
 
   <main class="doc">
-    <p class="docnav"><a href="/docs/godot">Get started</a><a href="/docs/godot-reference">Addon reference</a><a href="/docs/dialogue" aria-current="page">Dialogue</a><a href="/docs/releases">Releases and playtests</a><a href="/docs/self-hosting">Run your own server</a></p>
     <h1>Dialogue</h1>
-    <p class="intro">BeeDuck Talk is a dialogue language for files ending in <code>.bdtalk</code>. You write conversations in the BeeDuck editor, the game plays them, and you can edit a conversation while the game is in the middle of it: the game keeps its place. It needs version 0.3 or later of the Godot addon; formatted text, tags with values and tags in the middle of a line need 0.5.</p>
-    <nav class="onpage" aria-label="On this page"><b>On this page</b><ul>
-      <li><a href="#first">A first conversation</a></li><li><a href="#names">Giving dialogue your game’s objects</a></li><li><a href="#writing">Writing</a></li><li><a href="#text">Formatting and tags in a line</a></li><li><a href="#code">Expressions</a></li><li><a href="#game">In the game</a></li><li><a href="#box">A dialogue box</a></li><li><a href="#saving">Saving</a></li><li><a href="#live">Editing live and jumping to a line</a></li><li><a href="#keys">Keys</a></li><li><a href="#problems">Problems</a></li><li><a href="#release">Releases</a></li><li><a href="#dm">Coming from Dialogue Manager</a></li><li><a href="#limits">Not there yet</a></li>
-    </ul></nav>
-
+    <p class="intro">BeeDuck Talk is a dialogue language for files ending in <code>.bdtalk</code>. You write conversations in the BeeDuck editor, the game plays them, and you can edit a conversation while the game is in the middle of it: the game keeps its place. It needs version 0.3 or later of the Godot addon.</p>
     <h2 id="first">A first conversation</h2>
     <ol>
       <li>In the app, make a file named <code>dialogue/gate.bdtalk</code> and type:
