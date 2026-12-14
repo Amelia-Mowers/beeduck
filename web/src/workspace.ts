@@ -1018,6 +1018,8 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   });
   provider.on('sync', (synced: boolean) => { if (synced && !openPath) navigate(wantedPath); });
   /** Tell the open editor where people's running games are in its file. The server says, as its own presence. */
+  let gamesShown = '[]';
+  let gamesView: EditorView | null = null;
   function showGames(): void {
     const here: { key: string; login: string }[] = [];
     for (const state of provider.awareness.getStates().values()) {
@@ -1025,10 +1027,17 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
         if (game.path === openPath && typeof game.key === 'string') here.push({ key: game.key, login });
       }
     }
-    view?.dispatch({ effects: gamesAt.of(here) });
+    // Only when a game has moved: most presence changes are carets, and say nothing about games.
+    const now = JSON.stringify(here);
+    if (!view || (view === gamesView && now === gamesShown)) return;
+    gamesView = view;
+    gamesShown = now;
+    view.dispatch({ effects: gamesAt.of(here) });
   }
   provider.awareness.on('change', () => {
-    showGames();
+    // Not now: presence also changes from inside the editor's own update, when it shares this person's caret, and
+    // an editor cannot be changed while it is updating. Doing so made it switch caret sharing off.
+    queueMicrotask(showGames);
     const names = new Set<string>();
     for (const [clientId, state] of provider.awareness.getStates()) {
       if (clientId !== doc.clientID && state.user?.name) names.add(state.user.name);
