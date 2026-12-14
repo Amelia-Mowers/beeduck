@@ -58,7 +58,6 @@ test('login: the owner approves the code, and the tool has a token that works', 
   assert.equal((await call('GET', `/api/link?code=${login.code}`)).status, 401);
   assert.equal((await call('GET', `/api/link?code=${login.code}`, { cookie: stranger })).status, 404);
   assert.deepEqual((await call('GET', `/api/link?code=${login.code}`, { cookie: viewer })).data, { project: { id: projectId, name: 'Jam game' }, isOwner: false, state: 'pending' });
-  assert.equal((await call('POST', '/api/link-approve', { cookie: viewer, body: { code: login.code } })).status, 403);
   assert.equal((await call('POST', '/api/link-approve', { cookie: stranger, body: { code: login.code } })).status, 404);
   assert.equal((await call('POST', '/api/link-approve', { cookie: owner, body: { code: login.code }, headers: { origin: 'https://evil.example' } })).status, 403, 'another site cannot approve for the owner');
   assert.equal(existsSync(join(login.repo, '.beeduck-token')), false, 'no token before the owner answers');
@@ -82,6 +81,7 @@ test('login: the owner approves the code, and the tool has a token that works', 
   // The owner sees it among the project's tokens and can take it away; the request itself is gone.
   const tokens = (await call('GET', `/api/projects/${projectId}/tokens`, { cookie: owner })).data.tokens;
   assert.match(tokens.at(-1).label, /^Command line, \d{4}-\d\d-\d\d$/);
+  assert.deepEqual([tokens.at(-1).holder, tokens.at(-1).mine], ['owner', 1], 'the token belongs to whoever approved it');
   assert.equal((await call('GET', `/api/link?code=${login.code}`, { cookie: owner })).status, 404);
 });
 
@@ -93,7 +93,7 @@ test('login: a refusal makes no token, and the tool says so', async () => {
   assert.ok([409, 404].includes((await call('POST', '/api/link-approve', { cookie: owner, body: { code: login.code } })).status));
   const done = await login.finished;
   assert.equal(done.code, 1);
-  assert.match(done.out, /The owner said no/);
+  assert.match(done.out, /refused in the browser/);
   assert.equal(existsSync(join(login.repo, '.beeduck-token')), false);
   assert.equal((await call('GET', `/api/projects/${projectId}/tokens`, { cookie: owner })).data.tokens.length, before);
 });

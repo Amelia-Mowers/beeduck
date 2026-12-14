@@ -231,7 +231,7 @@ async function linkView(user: User, code: string): Promise<void> {
   const shell = (...children: (Node | string)[]): void => page(
     h('header', { class: 'topbar' }, h('a', { class: 'brand', href: '#/' }, h('img', { src: '/logo.svg', alt: '', width: '22', height: '22' }), 'BeeDuck'), h('span', { class: 'spacer' }), accountMenu(user)),
     h('main', { class: 'welcome link-page' }, ...children));
-  let link: { project: { id: string; name: string }; isOwner: boolean; state: string };
+  let link: { project: { id: string; name: string }; state: string };
   try {
     link = await api('GET', `/link?code=${encodeURIComponent(code)}`);
   } catch (e) {
@@ -243,19 +243,14 @@ async function linkView(user: User, code: string): Promise<void> {
       h('p', { class: 'lede' }, link.state === 'approved' ? `The command-line tool showing ${pretty} now has a read token for ${link.project.name}. You can close this page.` : `The request ${pretty} was refused. No token was made.`),
       h('a', { class: 'button', href: fileHash(link.project.id) }, 'Open the project'));
   }
-  if (!link.isOwner) {
-    return shell(h('h1', {}, 'Only the owner can approve this'),
-      h('p', { class: 'lede' }, `A command-line tool is asking for a read token for ${link.project.name}. Send this page’s address to the project’s owner.`),
-      h('a', { class: 'button', href: fileHash(link.project.id) }, 'Open the project'));
-  }
   const error = h('p', { class: 'field-error', role: 'alert', hidden: true });
   const answer = async (path: string): Promise<void> => {
     try { await api('POST', path, { code }); await linkView(user, code); }
     catch (e) { error.textContent = (e as Error).message; error.hidden = false; }
   };
   shell(h('h1', {}, 'Give a command-line tool a read token?'),
-    h('p', { class: 'lede' }, 'A command-line tool asked to read ', h('b', {}, link.project.name), '. If you approve, it gets a read token: it can read every file and version of this project, and cannot change anything.'),
-    h('p', {}, 'Approve only if you just ran ', h('code', {}, 'beeduck login'), ' yourself, or a teammate you trust asked you to, and the terminal shows this code:'),
+    h('p', { class: 'lede' }, 'A command-line tool asked to read ', h('b', {}, link.project.name), '. If you approve, it gets a read token of yours: it can read every file and version of this project, and cannot change anything.'),
+    h('p', {}, 'Approve only if you just ran ', h('code', {}, 'beeduck login'), ' yourself and the terminal shows this code. A teammate should approve their own, signed in as themselves.'),
     h('p', { class: 'link-code', 'aria-label': `Code ${code.split('').join(' ')}` }, pretty),
     h('p', { class: 'note' }, 'You can take the token away at any time in the project’s Access panel, where it is listed as “Command line”.'),
     error,

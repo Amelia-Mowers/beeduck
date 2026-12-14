@@ -150,6 +150,12 @@ The first admin is named from outside the site: on Cloudflare with the
   can edit or someone who can only view, and can rename the project. A viewer
   sees every file, the history and the snapshots; the server drops anything
   they send that would change the project. Editing always needs an account.
+- Read tokens belong to people. Each member, viewers included, makes tokens
+  for their own computers (up to 10 a project), sees only their own, and can
+  revoke them; a person's tokens stop working and are deleted when they leave
+  or are removed. The owner sees and can revoke every token, and alone makes
+  tokens that belong to nobody, for build machines (`"shared": true`). Tokens
+  made before this are of that kind.
 - A project is a folder tree of text files, synced live between everyone who
   has it open, with shared cursors.
 - File types are a project setting, not something read off the file name. A
@@ -272,14 +278,14 @@ repo:
 ```sh
 alias beeduck="node /path/to/beeduck/cli/beeduck.ts"
 beeduck init --project <project id>      # add --server <url> if you host your own
-beeduck login                  # the project's owner approves a code in the browser; a read token is saved
+beeduck login                  # you approve a code in the browser, signed in; a read token of yours is saved
 beeduck status                 # what changed upstream, what you edited locally
 beeduck pull                   # write the files into content/ and update beeduck.lock
 beeduck pull --snapshot playtest-1
 ```
 
 `beeduck login` asks the server for a sign-in, prints a page address and an
-eight-character code, and waits. The owner opens the page while signed in,
+eight-character code, and waits. Whoever ran it opens the page while signed in as a member of the project,
 sees which project is asked for and the same code, and approves or refuses.
 The read token is made when the tool collects it, which only the tool that
 started the sign-in can do, and is listed in the Access panel as "Command
