@@ -7,7 +7,9 @@ import * as awarenessProtocol from 'y-protocols/awareness';
 import * as encoding from 'lib0/encoding';
 import * as decoding from 'lib0/decoding';
 import { type Db, filesAt, settingsAt, transaction, validPath } from './db.ts';
-import { cleanTypes, DEFAULT_TYPES, type Settings } from '../shared/filetypes.ts';
+import { cleanTypes, DEFAULT_TYPES, type Settings, typeFor } from '../shared/filetypes.ts';
+import { keyEdits, keysIn, newKey } from '../shared/talk.ts';
+import { randomInt } from 'node:crypto';
 import { validPresence } from '../shared/presence.ts';
 
 const MESSAGE_SYNC = 0;
@@ -44,6 +46,9 @@ export class Room {
   /** What the project's owner may hold in it, asked each time so a change of plan applies at once. */
   private readonly limits: () => { files: number; bytes: number };
   private savedBytes = 0;
+  /** The keys in each BeeDuck Talk file, as last written. A key is used once in a project. */
+  private talkKeys = new Map<string, string[]>();
+  private keying = false;
   /** Told each time a new version is recorded, so readers waiting for one can be answered. */
   recorded: (version: number) => void = () => {};
 
@@ -76,6 +81,22 @@ export class Room {
       this.broadcast(encoding.toUint8Array(encoder), origin);
       this.scheduleFlush();
     });
+
+    // Keys in dialogue files are written here and nowhere else, so two people who add
+    // the same line at the same moment get two lines with two keys.
+    this.doc.getMap('files').observeDeep((events) => {
+      const paths = new Set<string>();
+      let whole = false;
+      for (const event of events) {
+        if (event.target === this.doc.getMap('files')) whole = true; // a file was added, removed or renamed
+        else if (typeof event.path[0] === 'string') paths.add(event.path[0]);
+      }
+      this.writeKeys(whole ? null : paths);
+    });
+    const retype = (): void => this.writeKeys(null);
+    this.doc.getMap('settings').observe(retype);
+    this.doc.getMap('fileTypes').observe(retype);
+    this.writeKeys(null);
 
     this.awareness.on('update', ({ added, updated, removed }: { added: number[]; updated: number[]; removed: number[] }, origin: unknown) => {
       const conn = this.conns.get(origin as Socket);
@@ -111,6 +132,47 @@ export class Room {
   private scheduleFlush(): void {
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => this.flush(), this.flushMs);
+  }
+
+  /**
+   * Make the keys right in the dialogue files that changed (all of them when
+   * `paths` is null): a key on every line a conversation can stop on, each
+   * used once in the project. What this writes goes out to everyone like any
+   * other edit.
+   */
+  private writeKeys(paths: Set<string> | null): void {
+    if (this.keying) return;
+    this.keying = true;
+    try {
+      const files = this.doc.getMap('files');
+      const settings = this.currentSettings();
+      const isTalk = (path: string): boolean => validPath(path) && files.get(path) instanceof Y.Text && typeFor(path, settings).format === 'talk';
+      if (paths === null) {
+        paths = new Set([...files.keys()].filter(isTalk));
+        // Files as they stand come first, so a line that already has a key keeps it.
+        this.talkKeys = new Map([...paths].map((path) => [path, []]));
+      }
+      for (const path of [...paths].sort()) {
+        if (!isTalk(path)) { this.talkKeys.delete(path); continue; }
+        const text = files.get(path) as Y.Text;
+        const content = text.toString();
+        const taken = new Set<string>();
+        for (const [other, keys] of this.talkKeys) if (other !== path) for (const key of keys) taken.add(key);
+        const edits = keyEdits(content, taken, () => newKey(randomInt));
+        if (edits.length > 0) {
+          this.doc.transact(() => {
+            // Last first, so each edit's place is still where it was read.
+            for (const edit of edits.toReversed()) {
+              if (edit.to > edit.from) text.delete(edit.from, edit.to - edit.from);
+              if (edit.insert) text.insert(edit.from, edit.insert);
+            }
+          }, this);
+        }
+        this.talkKeys.set(path, keysIn(text.toString()));
+      }
+    } finally {
+      this.keying = false;
+    }
   }
 
   /** The files as they stand in the live document. */

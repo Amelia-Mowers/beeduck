@@ -11,6 +11,7 @@ import { indentWithTab } from '@codemirror/commands';
 import { forceLinting, linter, lintGutter, type Diagnostic } from '@codemirror/lint';
 import { cleanType, cleanTypes, DEFAULT_TYPES, typeFor, validPattern, validSchemaPath, type FileType, type Settings } from '../../shared/filetypes.ts';
 import { dataProblems } from './checks.ts';
+import { talk, talkProblems } from './talk.ts';
 import { mountGrid, type Grid } from './grid.ts';
 import { fitsTable, MAX_TABLE_CELLS, readCsv } from '../../shared/csv.ts';
 import { loadGrammar, syntax, syntaxErrorsIn, type Reader } from './syntax.ts';
@@ -91,13 +92,14 @@ async function languageFor(type: FileType, engine: () => Diagnostic[] = () => []
       failedGrammars.add(type.grammar);
     }
   }
+  if (type.format === 'talk') extensions.push(talk());
   {
     extensions.push(lintGutter(), linter((view): Diagnostic[] => {
       const length = view.state.doc.length;
       // What the game engine itself said about this text comes first: it is the judge.
       const reported = engine().filter((mark) => mark.to <= length);
       // The strict check is exact about where data breaks, so it goes before the grammar's.
-      const strict = dataProblems(type.format, view.state.doc.toString());
+      const strict = type.format === 'talk' ? talkProblems(view.state.doc.toString()) : dataProblems(type.format, view.state.doc.toString());
       if (strict.some((problem) => problem.severity === 'error')) return [...reported, ...strict];
       // Well-formed data is then held to the project's schema, and a schema file to what the checker can apply.
       const shaped = extra(view.state.doc.toString()).filter((mark) => mark.to <= length);
@@ -455,7 +457,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     if (types.some((entry) => entry.schema === path)) {
       try { JSON.parse(content); found.push(...schemaProblems(locateJson(content))); } catch { /* not JSON yet: the strict check says so */ }
     }
-    if (type.format && type.schema && type.schema !== path) found.push(...schemaCheck(type.format, content, type.schema, files.get(type.schema)?.toString() ?? null));
+    if ((type.format === 'json' || type.format === 'csv') && type.schema && type.schema !== path) found.push(...schemaCheck(type.format, content, type.schema, files.get(type.schema)?.toString() ?? null));
     return found;
   }
 
@@ -779,9 +781,9 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
           type.grammar && !available.some((entry) => entry.id === type.grammar) && h('option', { value: type.grammar }, `${type.grammar} (not installed)`));
         grammar.value = type.grammar;
         const format = h('select', { id: 'type-format', 'data-field': 'format', onchange: () => change(type.id, { format: format.value as FileType['format'] }) },
-          h('option', { value: '' }, 'Text (not data)'), h('option', { value: 'json' }, 'JSON'), h('option', { value: 'csv' }, 'CSV'));
+          h('option', { value: '' }, 'Text (not data)'), h('option', { value: 'json' }, 'JSON'), h('option', { value: 'csv' }, 'CSV'), h('option', { value: 'talk' }, 'BeeDuck Talk (dialogue)'));
         format.value = type.format;
-        const schema = h('input', { id: 'type-schema', 'data-field': 'schema', value: type.schema ?? '', placeholder: 'schemas/enemy.schema.json', autocomplete: 'off', spellcheck: 'false', disabled: !type.format, onchange: () => {
+        const schema = h('input', { id: 'type-schema', 'data-field': 'schema', value: type.schema ?? '', placeholder: 'schemas/enemy.schema.json', autocomplete: 'off', spellcheck: 'false', disabled: !type.format || type.format === 'talk', onchange: () => {
           const value = schema.value.trim();
           if (value && !validSchemaPath(value)) return fail(PATH_RULES);
           change(type.id, { schema: value || undefined });

@@ -195,6 +195,8 @@ button.item { display: grid; gap: 0; justify-content: stretch; }
 .ts-type { color: var(--name); }
 .ts-property, .ts-parameter { color: var(--variable); }
 .ts-operator, .ts-punctuation { color: var(--muted); }
+.talk-section, .talk-speaker { font-weight: 600; }
+.talk-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .type-pick { max-width: 11rem; min-width: 4rem; flex: 0 1 auto; font-size: 12px; padding: 2px 6px; }
 .type-card { border: 1px solid var(--accent); border-radius: 8px; }
 .type-card > .item { border-color: transparent; }

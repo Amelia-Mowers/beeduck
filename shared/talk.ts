@@ -1,0 +1,378 @@
+// BeeDuck Talk: a small dialogue language that can be edited while a game is
+// in the middle of a conversation. Every line a player can be on carries a key,
+// so the game holds its place by key and not by line number, and an edit above
+// it moves nothing.
+//
+//     ~ gate
+//     [k3f9x2] Guard: [#stern] Halt. You have {{player.gold}} gold.
+//     [b7d0rt] - A friend.
+//         [c2e1pz] Guard: Then pass, friend.
+//         $> guard.trust += 1
+//         => inside
+//     [x4t8vb] - Leave. => END
+//
+// Keys are written by the server and hidden by the editor; nobody types one.
+// What is inside `{{ }}`, after `if` and after `$>` is the game's business:
+// this file never reads it, only finds where it starts and ends.
+//
+// The same code runs in the browser (colouring, problems, hiding keys) and on
+// the server (writing keys). The game has its own parser, held to the same
+// cases in test/talk-cases.json.
+
+const LETTERS = 'bcdfghjkmnpqrstvwxz';
+const DIGITS = '23456789';
+const ALPHABET = LETTERS + DIGITS;
+export const KEY_LENGTH = 6;
+/** A key wherever it appears: six characters with no vowels, so a key never spells a word. */
+const KEY_ANYWHERE = /\[([bcdfghjkmnpqrstvwxz2-9]{6})\]/g;
+const KEY_AT_START = /^\[([bcdfghjkmnpqrstvwxz2-9]{6})\] ?/;
+const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** A key has a letter and a digit, which ordinary bracketed text ("[shhhhh]") does not. */
+export function validKey(key: string): boolean {
+  return key.length === KEY_LENGTH && [...key].every((c) => ALPHABET.includes(c)) && [...key].some((c) => LETTERS.includes(c)) && [...key].some((c) => DIGITS.includes(c));
+}
+
+/** A new key. `pick(n)` gives a whole number from 0 up to but not including n, at random. */
+export function newKey(pick: (n: number) => number): string {
+  for (;;) {
+    let key = '';
+    for (let i = 0; i < KEY_LENGTH; i++) key += ALPHABET[pick(ALPHABET.length)];
+    if (validKey(key)) return key;
+  }
+}
+
+export type SpanKind = 'key' | 'comment' | 'section' | 'speaker' | 'tag' | 'code' | 'keyword' | 'target';
+/** A stretch of a line to colour, in offsets from the start of the text. */
+export type Span = { from: number; to: number; kind: SpanKind };
+export type Problem = { from: number; to: number; message: string };
+export type LineKind = 'blank' | 'comment' | 'section' | 'line' | 'choice' | 'jump' | 'if' | 'elif' | 'else' | 'mutation';
+
+/** One line of the file as written. Offsets count from the start of the text. */
+export type TalkLine = {
+  /** Counted from 0. */
+  number: number;
+  from: number;
+  to: number;
+  /** Columns of indentation, a tab counting as four. */
+  indent: number;
+  kind: LineKind;
+  key: string | null;
+  /** Where the key and the space after it are; empty (from = to, after the indentation) when there is none. */
+  keyFrom: number;
+  keyTo: number;
+  /** Keys that are not at the start of a line, as after two lines are joined. They mean nothing and are removed. */
+  strays: { from: number; to: number }[];
+  spans: Span[];
+  name?: string;
+  speaker?: string;
+  text?: string;
+  tags?: string[];
+  code?: string;
+  target?: string;
+  returns?: boolean;
+  all?: boolean;
+};
+
+export type Jump = { target: string; returns: boolean; all: boolean; key: string | null; line: number };
+export type Choice = { key: string | null; text: string; code: string | null; body: Node[]; line: number };
+export type Node =
+  | { kind: 'line'; key: string | null; speaker: string; text: string; tags: string[]; choices: Choice[]; line: number }
+  | { kind: 'choices'; choices: Choice[]; line: number }
+  | { kind: 'if'; branches: { code: string | null; body: Node[]; line: number }[]; line: number }
+  | { kind: 'mutation'; code: string; line: number }
+  | ({ kind: 'jump' } & Jump);
+export type Section = { name: string; line: number; body: Node[] };
+export type Talk = { sections: Section[]; problems: Problem[]; lines: TalkLine[] };
+
+/** Read one line. `from` is where it starts in the whole text. */
+export function readLine(raw: string, number: number, from: number, problems: Problem[] = []): TalkLine {
+  const indentText = /^[ \t]*/.exec(raw)![0];
+  let indent = 0;
+  for (const c of indentText) indent += c === '\t' ? 4 : 1;
+  const afterIndent = from + indentText.length;
+  const rest = raw.slice(indentText.length);
+  const keyed = KEY_AT_START.exec(rest);
+  const key = keyed && validKey(keyed[1]) ? keyed[1] : null;
+  const keyLength = key ? keyed![0].length : 0;
+  const bodyFrom = afterIndent + keyLength;
+  const body = rest.slice(keyLength).replace(/\s+$/, '');
+  const line: TalkLine = { number, from, to: from + raw.length, indent, kind: 'blank', key, keyFrom: afterIndent, keyTo: bodyFrom, strays: [], spans: [] };
+  if (key) line.spans.push({ from: afterIndent, to: bodyFrom, kind: 'key' });
+  for (const found of rest.slice(keyLength).matchAll(KEY_ANYWHERE)) {
+    if (!validKey(found[1])) continue;
+    const at = bodyFrom + found.index;
+    line.strays.push({ from: at, to: at + found[0].length + (raw[at - from + found[0].length] === ' ' ? 1 : 0) });
+  }
+  const span = (start: number, length: number, kind: SpanKind): void => { if (length > 0) line.spans.push({ from: bodyFrom + start, to: bodyFrom + start + length, kind }); };
+  const problem = (message: string, start = 0, length = body.length): void => { problems.push({ from: bodyFrom + start, to: bodyFrom + start + Math.max(length, 1), message }); };
+  /** Colour every `{{ }}` in a stretch of text, and say so if one is never closed. */
+  const values = (text: string, start: number): void => {
+    for (let at = text.indexOf('{{'); at >= 0;) {
+      const end = text.indexOf('}}', at + 2);
+      if (end < 0) { problem('This {{ is never closed with }}', start + at, 2); return; }
+      span(start + at, end + 2 - at, 'code');
+      at = text.indexOf('{{', end + 2);
+    }
+  };
+
+  if (body === '') return line;
+  let found: RegExpExecArray | null;
+  if (body.startsWith('#')) {
+    line.kind = 'comment';
+    span(0, body.length, 'comment');
+  } else if (body.startsWith('~')) {
+    line.kind = 'section';
+    line.name = body.slice(1).trim();
+    span(0, body.length, 'section');
+    if (!NAME.test(line.name)) problem(line.name === '' ? 'A section needs a name after the ~' : 'A section name is letters, digits and _ only, and does not start with a digit');
+    else if (line.name === 'END') problem('END is how a conversation ends, so a section cannot have that name');
+  } else if ((found = /^=>(<?)\s*(.*)$/.exec(body))) {
+    line.kind = 'jump';
+    jump(found[2], found[1] === '<', 0, body.length - found[2].length);
+  } else if ((found = /^(if|elif)(?:\s+(.*))?$/.exec(body))) {
+    line.kind = found[1] as 'if' | 'elif';
+    line.code = (found[2] ?? '').trim();
+    span(0, found[1].length, 'keyword');
+    span(body.length - line.code.length, line.code.length, 'code');
+    if (line.code === '') problem(`This ${found[1]} has no condition after it`);
+  } else if (body === 'else') {
+    line.kind = 'else';
+    span(0, 4, 'keyword');
+  } else if ((found = /^\$>\s*(.*)$/.exec(body))) {
+    line.kind = 'mutation';
+    line.code = found[1];
+    span(0, 2, 'keyword');
+    span(body.length - found[1].length, found[1].length, 'code');
+    if (line.code === '') problem('This $> has nothing after it to do');
+  } else if (body === '-' || body.startsWith('- ')) {
+    line.kind = 'choice';
+    span(0, 1, 'keyword');
+    let text = body.slice(1);
+    // A jump ends the line; a condition comes before it.
+    if ((found = /\s=>(<?)\s*(\S*)\s*$/.exec(text))) {
+      jump(found[2], found[1] === '<', 1 + found.index + 1, found[0].trimEnd().length - 1 - found[2].length);
+      text = text.slice(0, found.index);
+    }
+    if ((found = /\s*\[if\s+([^\]]*)\]\s*$/.exec(text))) {
+      line.code = found[1].trim();
+      span(1 + found.index + found[0].indexOf('['), found[0].trimEnd().length - found[0].indexOf('['), 'code');
+      text = text.slice(0, found.index);
+      if (line.code === '') problem('This [if] has no condition in it', 1 + found.index);
+    }
+    line.text = text.trim();
+    values(text, 1);
+    if (line.text === '') problem('A choice needs some text for the player to pick');
+  } else {
+    line.kind = 'line';
+    // A backslash first lets a line begin with what would otherwise be read as something else: \if only...
+    let text = body.startsWith('\\') ? body.slice(1) : body;
+    let at = body.length - text.length;
+    line.speaker = '';
+    if ((found = /^([^:[\]{}]{1,60}):(?:\s+|$)/.exec(text))) {
+      line.speaker = found[1].trim();
+      span(at, found[1].length + 1, 'speaker');
+      at += found[0].length;
+      text = text.slice(found[0].length);
+    }
+    line.tags = [];
+    while ((found = /^\[#([^\]]*)\]\s*/.exec(text))) {
+      for (const tag of found[1].split(',')) { const name = tag.trim().replace(/^#/, ''); if (name) line.tags.push(name); }
+      span(at, found[0].trimEnd().length, 'tag');
+      at += found[0].length;
+      text = text.slice(found[0].length);
+    }
+    line.text = text;
+    values(text, at);
+  }
+  return line;
+
+  function jump(target: string, returns: boolean, arrowAt: number, arrowLength: number): void {
+    span(arrowAt, arrowLength > 0 ? Math.min(arrowLength, returns ? 3 : 2) : 0, 'keyword');
+    span(body.length - target.length, target.length, 'target');
+    line.returns = returns;
+    line.all = target === 'END!';
+    line.target = line.all ? 'END' : target;
+    if (target === '') problem('This jump does not say where to', arrowAt, 3);
+    else if (line.target !== 'END' && !NAME.test(target)) problem('A jump goes to a section by its name: letters, digits and _', body.length - target.length, target.length);
+    else if (returns && line.target === 'END') problem('=>< comes back afterwards, so it cannot go to END', arrowAt, 3);
+  }
+}
+
+/** Read a whole file: its sections as a tree, each line as written, and what is wrong with it. */
+export function parse(text: string): Talk {
+  const problems: Problem[] = [];
+  const lines: TalkLine[] = [];
+  let from = 0;
+  for (const [number, raw] of text.split('\n').entries()) {
+    lines.push(readLine(raw.endsWith('\r') ? raw.slice(0, -1) : raw, number, from, problems));
+    from += raw.length + 1;
+  }
+
+  const sections: Section[] = [];
+  // Lines before the first section are the start of the conversation: a section with no name.
+  let section: Section | null = null;
+  /** The blocks the current line is inside, outermost first, each with the indentation of its lines. */
+  let open: { indent: number; body: Node[] }[] = [];
+  /** A choice or condition just read, whose indented lines (if any) come next. */
+  let awaiting: Node[] | null = null;
+  /** Jumps written at the end of a choice's line, added to the choice once its indented lines are read. */
+  const inlineJumps: [Choice, Jump][] = [];
+  const at = (line: TalkLine, message: string): void => { problems.push({ from: line.keyTo, to: Math.max(line.to, line.keyTo + 1), message }); };
+
+  for (const line of lines) {
+    if (line.kind === 'blank' || line.kind === 'comment') continue;
+    if (line.kind === 'section') {
+      if (line.indent > 0) at(line, 'A section starts at the left edge, with no indentation');
+      section = { name: line.name ?? '', line: line.number, body: [] };
+      sections.push(section);
+      open = [{ indent: 0, body: section.body }];
+      awaiting = null;
+      continue;
+    }
+    if (!section) {
+      section = { name: '', line: line.number, body: [] };
+      sections.push(section);
+      open = [{ indent: line.indent, body: section.body }];
+    }
+    let top = open[open.length - 1];
+    if (line.indent > top.indent) {
+      if (awaiting) open.push(top = { indent: line.indent, body: awaiting });
+      else at(line, 'This line is indented, but the line above it is not a choice or a condition, so nothing can go under it');
+    } else {
+      while (open.length > 1 && line.indent < top.indent) top = (open.pop(), open[open.length - 1]);
+      if (line.indent !== top.indent) at(line, 'This line does not line up with any line above it');
+    }
+    awaiting = null;
+    const body = top.body;
+    const last = body[body.length - 1];
+    switch (line.kind) {
+      case 'line':
+        body.push({ kind: 'line', key: line.key, speaker: line.speaker ?? '', text: line.text ?? '', tags: line.tags ?? [], choices: [], line: line.number });
+        break;
+      case 'choice': {
+        const choice: Choice = { key: line.key, text: line.text ?? '', code: line.code ?? null, body: [], line: line.number };
+        // Choices belong to the line before them. With no line there, they stand on their own.
+        if (last?.kind === 'line' || last?.kind === 'choices') last.choices.push(choice);
+        else body.push({ kind: 'choices', choices: [choice], line: line.number });
+        awaiting = choice.body;
+        // A jump written on the choice's own line happens after anything indented under it.
+        if (line.target !== undefined) inlineJumps.push([choice, { target: line.target, returns: Boolean(line.returns), all: Boolean(line.all), key: line.returns ? line.key : null, line: line.number }]);
+        break;
+      }
+      case 'jump':
+        body.push({ kind: 'jump', target: line.target ?? '', returns: Boolean(line.returns), all: Boolean(line.all), key: line.returns ? line.key : null, line: line.number });
+        break;
+      case 'mutation':
+        body.push({ kind: 'mutation', code: line.code ?? '', line: line.number });
+        break;
+      case 'if': {
+        const branch = { code: line.code ?? '', body: [] as Node[], line: line.number };
+        body.push({ kind: 'if', branches: [branch], line: line.number });
+        awaiting = branch.body;
+        break;
+      }
+      case 'elif': case 'else': {
+        if (last?.kind !== 'if' || last.branches[last.branches.length - 1].code === null) {
+          at(line, `This ${line.kind} has no if before it at the same indentation`);
+          break;
+        }
+        const branch = { code: line.kind === 'else' ? null : line.code ?? '', body: [] as Node[], line: line.number };
+        last.branches.push(branch);
+        awaiting = branch.body;
+        break;
+      }
+    }
+  }
+  for (const [choice, jump] of inlineJumps) choice.body.push({ kind: 'jump', ...jump });
+
+  const names = new Set<string>();
+  for (const found of sections) {
+    if (found.name !== '' && names.has(found.name)) at(lines[found.line], `There is already a section named ${found.name}`);
+    names.add(found.name);
+  }
+  for (const line of lines) {
+    if (line.target === undefined || line.target === '' || line.target === 'END' || !NAME.test(line.target) || names.has(line.target)) continue;
+    const span = line.spans.findLast((candidate) => candidate.kind === 'target')!;
+    problems.push({ from: span.from, to: span.to, message: `There is no section named ${line.target} in this file` });
+  }
+  problems.sort((a, b) => a.from - b.from);
+  return { sections, problems, lines };
+}
+
+/** Whether a line of this kind is something a conversation can be stopped on or come back to, and so carries a key. */
+export function wantsKey(line: TalkLine): boolean {
+  return line.kind === 'line' || line.kind === 'choice' || (line.kind === 'jump' && line.returns === true);
+}
+
+export type Edit = { from: number; to: number; insert: string };
+
+/**
+ * The changes that make every key in a file right: a key on each line that
+ * needs one, none anywhere else, and none that `taken` says is in use
+ * already. A key that stays is reported to `taken` as in use, so the second
+ * of two lines with one key is the one that gets a new key. Edits come back
+ * in order and do not overlap.
+ */
+export function keyEdits(text: string, taken: Set<string>, make: () => string, mayKeep: (key: string) => boolean = () => true): Edit[] {
+  const edits: Edit[] = [];
+  const fresh = (): string => {
+    for (;;) { const key = make(); if (!taken.has(key)) { taken.add(key); return key; } }
+  };
+  // Ordinary typing can part a line from its key without the line being a new one: Enter at the
+  // start of a line leaves the key on the blank line above, and typing before a key or joining
+  // two lines leaves a key in the middle. The line keeps its key in each case.
+  let orphan: string | null = null;
+  let from = 0;
+  for (const [number, raw] of text.split('\n').entries()) {
+    const line = readLine(raw.endsWith('\r') ? raw.slice(0, -1) : raw, number, from);
+    from += raw.length + 1;
+    const usable = (key: string | null): key is string => key !== null && !taken.has(key) && mayKeep(key);
+    let strays = line.strays;
+    if (line.key && !wantsKey(line)) {
+      edits.push({ from: line.keyFrom, to: line.keyTo, insert: '' });
+      orphan = line.kind === 'blank' ? line.key : null;
+    } else {
+      if (line.key && usable(line.key)) taken.add(line.key);
+      else if (line.key) edits.push({ from: line.keyFrom, to: line.keyTo, insert: `[${fresh()}] ` });
+      else if (wantsKey(line)) {
+        const first = strays.length > 0 ? text.slice(strays[0].from + 1, strays[0].from + 1 + KEY_LENGTH) : null;
+        const kept = usable(orphan) ? orphan : usable(first) ? first : null;
+        if (kept) taken.add(kept);
+        edits.push({ from: line.keyFrom, to: line.keyFrom, insert: `[${kept ?? fresh()}] ` });
+      }
+      if (line.kind !== 'blank') orphan = null;
+    }
+    for (const stray of strays) edits.push({ from: stray.from, to: stray.to, insert: '' });
+  }
+  return edits;
+}
+
+/** Every key in a file that sits where a key belongs. */
+export function keysIn(text: string): string[] {
+  const keys: string[] = [];
+  let from = 0;
+  for (const [number, raw] of text.split('\n').entries()) {
+    const line = readLine(raw, number, from);
+    from += raw.length + 1;
+    if (line.key) keys.push(line.key);
+  }
+  return keys;
+}
+
+export function applyEdits(text: string, edits: Edit[]): string {
+  let out = '';
+  let at = 0;
+  for (const edit of edits) { out += text.slice(at, edit.from) + edit.insert; at = edit.to; }
+  return out + text.slice(at);
+}
+
+/**
+ * Text with every key taken out, for what is copied out of the editor and
+ * what is pasted into it: a pasted line is a new line and gets a key of its
+ * own, or a player who was on the original would be carried to the copy.
+ */
+export function withoutKeys(text: string): string {
+  return text.split('\n').map((raw) => raw.replace(/^([ \t]*)\[([bcdfghjkmnpqrstvwxz2-9]{6})\] ?/, (whole, indent: string, key: string) => (validKey(key) ? indent : whole))
+    .replace(KEY_ANYWHERE, (whole, key: string) => (validKey(key) ? '' : whole))).join('\n');
+}

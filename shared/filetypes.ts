@@ -4,7 +4,8 @@
 // game may take changes to it. The same code runs on the server and in the
 // browser, so both agree on what every file is.
 
-export type DataFormat = '' | 'json' | 'csv';
+/** `talk` is BeeDuck Talk, the dialogue language: not data, but the server and the game both read it. */
+export type DataFormat = '' | 'json' | 'csv' | 'talk';
 
 export type FileType = {
   /** Stable id, used by per-file choices. */
@@ -42,6 +43,7 @@ export const DEFAULT_TYPES: FileType[] = [
   type('toml', 'TOML', ['*.toml'], 'toml', '', true),
   type('markdown', 'Markdown', ['*.md'], '', '', true),
   type('text', 'Text', ['*.txt'], '', '', true),
+  type('talk', 'BeeDuck Talk', ['*.bdtalk'], '', 'talk', true),
   type('gdscript', 'GDScript', ['*.gd'], '', '', false),
   type('csharp', 'C#', ['*.cs'], 'csharp', '', false),
   type('lua', 'Lua', ['*.lua'], 'lua', '', false),
@@ -51,6 +53,8 @@ export const DEFAULT_TYPES: FileType[] = [
   type('html', 'HTML', ['*.html'], 'html', '', false),
   type('css', 'CSS', ['*.css'], 'css', '', false),
 ];
+
+const TALK = DEFAULT_TYPES.find((candidate) => candidate.id === 'talk')!;
 
 export const MAX_TYPES = 64;
 const ID = /^[a-z0-9][a-z0-9_-]{0,31}$/;
@@ -73,10 +77,10 @@ export function cleanType(value: unknown): FileType | null {
   if (typeof raw.name !== 'string' || raw.name.trim() === '' || raw.name.length > 40) return null;
   if (!Array.isArray(raw.patterns) || raw.patterns.length > 16 || !raw.patterns.every(validPattern)) return null;
   const grammar = typeof raw.grammar === 'string' && GRAMMAR.test(raw.grammar) ? raw.grammar : '';
-  const format: DataFormat = raw.format === 'json' || raw.format === 'csv' ? raw.format : '';
+  const format: DataFormat = raw.format === 'json' || raw.format === 'csv' || raw.format === 'talk' ? raw.format : '';
   const cleaned: FileType = { id: raw.id, name: raw.name.trim(), patterns: [...raw.patterns], grammar, format, live: raw.live === true };
   // A schema is another file of the project, named by its path. Only data can be checked against one.
-  if (format && typeof raw.schema === 'string' && raw.schema !== '' && validSchemaPath(raw.schema)) cleaned.schema = raw.schema;
+  if ((format === 'json' || format === 'csv') && typeof raw.schema === 'string' && raw.schema !== '' && validSchemaPath(raw.schema)) cleaned.schema = raw.schema;
   return cleaned;
 }
 
@@ -127,5 +131,6 @@ export function typeFor(path: string, settings: Settings): FileType {
     const found = settings.types.find((candidate) => candidate.id === chosen);
     if (found) return found;
   }
-  return settings.types.find((candidate) => candidate.patterns.some((pattern) => matches(pattern, path))) ?? PLAIN;
+  // A project whose type table was written before BeeDuck Talk existed still knows a .bdtalk file for what it is.
+  return settings.types.find((candidate) => candidate.patterns.some((pattern) => matches(pattern, path))) ?? (path.endsWith('.bdtalk') ? TALK : PLAIN);
 }

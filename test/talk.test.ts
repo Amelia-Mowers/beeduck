@@ -1,0 +1,101 @@
+// BeeDuck Talk: the parser and the rules for keys. The cases in talk-cases.json
+// are shared with the game's parser, so the two cannot drift apart.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { applyEdits, keyEdits, keysIn, newKey, parse, validKey, withoutKeys, type Node } from '../shared/talk.ts';
+
+type Case = { name: string; text: string; sections?: unknown; problems: number; says?: string };
+const cases = JSON.parse(readFileSync(new URL('./talk-cases.json', import.meta.url), 'utf8')) as Case[];
+
+/** The tree without line numbers, which the cases leave out. */
+const bare = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(bare);
+  if (typeof value !== 'object' || value === null) return value;
+  return Object.fromEntries(Object.entries(value).filter(([name]) => name !== 'line').map(([name, inner]) => [name, bare(inner)]));
+};
+
+for (const entry of cases) {
+  test(`talk: ${entry.name}`, () => {
+    const talk = parse(entry.text);
+    assert.equal(talk.problems.length, entry.problems, JSON.stringify(talk.problems));
+    if (entry.says) assert.ok(talk.problems.some((problem) => problem.message.includes(entry.says!)), JSON.stringify(talk.problems));
+    if (entry.sections) assert.deepEqual(bare(talk.sections), entry.sections);
+    for (const problem of talk.problems) assert.ok(problem.from >= 0 && problem.to > problem.from && problem.from <= entry.text.length);
+  });
+}
+
+/** Keys in a fixed order, so a test can say which line got which. */
+const counter = (): (() => string) => { let n = 0; return () => `k${String(++n).padStart(5, '2')}`.replace(/1/g, 'b').replace(/0/g, 'c'); };
+const keyed = (text: string, taken = new Set<string>(), mayKeep?: (key: string) => boolean): string => applyEdits(text, keyEdits(text, taken, counter(), mayKeep));
+
+test('talk keys: a new key is six characters with no vowels, a letter and a digit', () => {
+  for (let i = 0; i < 200; i++) {
+    const key = newKey((n) => Math.floor(Math.random() * n));
+    assert.match(key, /^[bcdfghjkmnpqrstvwxz2-9]{6}$/);
+    assert.ok(validKey(key));
+  }
+  assert.ok(!validKey('shhhhh') && !validKey('222222') && !validKey('abc123') && !validKey('k3f9x'));
+});
+
+test('talk keys: lines, choices and jump-and-returns get keys; nothing else does', () => {
+  const out = keyed('~ gate\n# note\nGuard: Halt.\n- A friend.\n    $> guard.trust += 1\n    =>< rules\n    => END\nif x\n    Guard: Hm.\n\n~ rules\nNo running.\n');
+  const lines = out.split('\n');
+  const has = lines.map((line) => /^\s*\[[a-z0-9]{6}\] /.test(line));
+  assert.deepEqual(has, [false, false, true, true, false, true, false, false, true, false, false, true, false]);
+  assert.match(lines[5], /^    \[[a-z0-9]{6}\] =>< rules$/, 'the key goes after the indentation');
+  assert.equal(new Set(keysIn(out)).size, 5);
+  assert.equal(parse(out).problems.length, 0);
+  assert.equal(keyed(out), out, 'a file with every key right is left alone');
+});
+
+test('talk keys: the second of two lines with one key gets a new one; a key in use elsewhere is replaced', () => {
+  const out = keyed('[b2b2b2] One.\n[b2b2b2] Two.\n');
+  assert.match(out, /^\[b2b2b2\] One\.\n\[(?!b2b2b2)[a-z0-9]{6}\] Two\.\n$/);
+  const elsewhere = keyed('[b2b2b2] One.\n', new Set(['b2b2b2']));
+  assert.doesNotMatch(elsewhere, /b2b2b2/);
+});
+
+test('talk keys: a key nobody was given is replaced', () => {
+  const out = keyed('[b2b2b2] One.\n[c3c3c3] Two.\n', new Set(), (key) => key === 'b2b2b2');
+  assert.match(out, /^\[b2b2b2\] One\.\n\[(?!c3c3c3)[a-z0-9]{6}\] Two\.\n$/);
+});
+
+test('talk keys: a key is taken off a line that should not have one, and out of the middle of a line', () => {
+  assert.equal(keyed('[b2b2b2] # was a line\n[c3c3c3] $> x = 1\n[d4d4d4] => END\n~ END2\n'), '# was a line\n$> x = 1\n=> END\n~ END2\n');
+  assert.equal(keyed('[b2b2b2] One. [c3c3c3] Two.\n'), '[b2b2b2] One. Two.\n', 'joining two lines keeps the first key');
+  assert.match(keyed('Guard: [shhhhh] quiet\n'), /^\[[a-z0-9]{6}\] Guard: \[shhhhh\] quiet\n$/, 'ordinary bracketed text is not a key');
+});
+
+test('talk keys: ordinary typing does not cost a line its key', () => {
+  assert.equal(keyed('[b2b2b2] \nOne.\n'), '\n[b2b2b2] One.\n', 'Enter at the start of a line');
+  assert.equal(keyed('    [b2b2b2] \n    One.\n'), '    \n    [b2b2b2] One.\n', 'the same, indented');
+  assert.equal(keyed('Oh, [b2b2b2] One.\n'), '[b2b2b2] Oh, One.\n', 'typing in front of the key');
+  assert.match(keyed('[b2b2b2] One.\n\n\nTwo.\n'), /^\[b2b2b2\] One\.\n\n\n\[(?!b2b2b2)[a-z0-9]{6}\] Two\.\n$/, 'a new line below is a new line');
+});
+
+test('talk keys: copied and pasted text carries no keys', () => {
+  assert.equal(withoutKeys('[b2b2b2] One.\n    [c3c3c3] - Two. [shhhhh]\n=> END'), 'One.\n    - Two. [shhhhh]\n=> END');
+});
+
+test('talk: spans cover the key, the speaker, tags, values and targets, in the right places', () => {
+  const text = '    [k3f9x2] Guard: [#stern] You have {{gold}}.\n=>< rules\n~ rules\n';
+  const talk = parse(text);
+  const cut = (kind: string): string[] => talk.lines.flatMap((line) => line.spans).filter((span) => span.kind === kind).map((span) => text.slice(span.from, span.to));
+  assert.deepEqual(cut('key'), ['[k3f9x2] ']);
+  assert.deepEqual(cut('speaker'), ['Guard:']);
+  assert.deepEqual(cut('tag'), ['[#stern]']);
+  assert.deepEqual(cut('code'), ['{{gold}}']);
+  assert.deepEqual(cut('target'), ['rules']);
+  assert.deepEqual(cut('keyword'), ['=><']);
+  assert.deepEqual(cut('section'), ['~ rules']);
+});
+
+test('talk: every line number in the tree points at its own line', () => {
+  const text = '~ a\n[b2b2b2] One.\n[c3c3c3] - Pick.\n    $> x = 1\n';
+  const talk = parse(text);
+  const first = talk.sections[0].body[0] as Extract<Node, { kind: 'line' }>;
+  assert.equal(first.line, 1);
+  assert.equal(first.choices[0].line, 2);
+  assert.equal(first.choices[0].body[0].line, 3);
+});
