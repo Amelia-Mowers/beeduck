@@ -231,13 +231,37 @@ async function linkView(user: User, code: string): Promise<void> {
   const shell = (...children: (Node | string)[]): void => page(
     h('header', { class: 'topbar' }, h('a', { class: 'brand', href: '#/' }, h('img', { src: '/logo.svg', alt: '', width: '22', height: '22' }), 'BeeDuck'), h('span', { class: 'spacer' }), accountMenu(user)),
     h('main', { class: 'welcome link-page' }, ...children));
-  let link: { project: { id: string; name: string }; state: string };
+  let link: { project: { id: string; name: string }; create?: { name: string; files: number; bytes: number }; state: string };
   try {
     link = await api('GET', `/link?code=${encodeURIComponent(code)}`);
   } catch (e) {
     return shell(h('h1', {}, 'Nothing to approve'), h('p', { class: 'lede' }, (e as Error).message), h('a', { class: 'button', href: '#/' }, 'Back to projects'));
   }
   const pretty = `${code.slice(0, 4)}-${code.slice(4)}`;
+  if (link.create) {
+    // Not a request to read a project that exists: one to make a new project, as this person's, from a folder on the computer the tool runs on.
+    const { name, files, bytes } = link.create;
+    const what = `${files.toLocaleString()} ${files === 1 ? 'file' : 'files'} (${textSize(bytes)})`;
+    if (link.state !== 'pending') {
+      return shell(h('h1', {}, link.state === 'approved' ? 'Approved' : 'Refused'),
+        h('p', { class: 'lede' }, link.state === 'approved' ? `The command-line tool showing ${pretty} is now sending ${what} to make ${name}. It will be in your projects in a moment. You can close this page.` : `The request ${pretty} was refused. Nothing was sent and no project was made.`),
+        h('a', { class: 'button', href: '#/' }, 'Go to your projects'));
+    }
+    const error = h('p', { class: 'field-error', role: 'alert', hidden: true });
+    const answer = async (path: string): Promise<void> => {
+      try { await api('POST', path, { code }); await linkView(user, code); }
+      catch (e) { error.textContent = (e as Error).message; error.hidden = false; }
+    };
+    return shell(h('h1', {}, 'Make a project from a folder?'),
+      h('p', { class: 'lede' }, 'A command-line tool asked to make a new project named ', h('b', {}, name), ' from ', h('b', {}, what), ' on the computer it runs on. If you approve, it sends those files, the project is yours, and the tool gets a read token of yours for it.'),
+      h('p', {}, 'Approve only if you just ran ', h('code', {}, 'beeduck init --create'), ' yourself and the terminal shows this code.'),
+      h('p', { class: 'link-code', 'aria-label': `Code ${code.split('').join(' ')}` }, pretty),
+      h('p', { class: 'note' }, 'Nothing has been sent yet. Afterwards you can delete the project, or take the token away in its Access panel, where it is listed as “Command line”.'),
+      error,
+      h('div', { class: 'field-row' },
+        h('button', { type: 'button', class: 'primary', onclick: () => void answer('/link-approve') }, 'Approve'),
+        h('button', { type: 'button', onclick: () => void answer('/link-deny') }, 'Refuse')));
+  }
   if (link.state !== 'pending') {
     return shell(h('h1', {}, link.state === 'approved' ? 'Approved' : 'Refused'),
       h('p', { class: 'lede' }, link.state === 'approved' ? `The command-line tool showing ${pretty} now has a read token for ${link.project.name}. You can close this page.` : `The request ${pretty} was refused. No token was made.`),

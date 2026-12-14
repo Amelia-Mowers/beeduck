@@ -219,9 +219,122 @@ const list = (title: string, paths: string[], out: (line: string) => void): void
 
 // ---- commands ---------------------------------------------------------------
 
+/** Open a page in the person's browser if there is a way to. The address is always printed too, so nothing depends on this. */
+function openBrowser(page: string, flags: Flags): void {
+  if (!process.stdout.isTTY || flags['no-browser']) return;
+  const opener = process.platform === 'darwin' ? ['open', page] : process.platform === 'win32' ? ['cmd', '/c', 'start', '', page] : ['xdg-open', page];
+  try { spawn(opener[0], opener.slice(1), { stdio: 'ignore', detached: true }).on('error', () => {}).unref(); } catch { /* no way to open one */ }
+}
+
+const textSize = (bytes: number): string => (bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${Math.round(bytes / 1024 / 1024 * 10) / 10} MB`);
+
+/**
+ * The text files under a folder, by their path within it. Left out, and named in `skipped`:
+ * files that are not text, hidden files, and the files Godot writes beside others
+ * (.import, .uid). A link anywhere in the folder is an error: it could lead outside it.
+ */
+async function folderFiles(root: string): Promise<{ files: Map<string, string>; skipped: string[] }> {
+  const files = new Map<string, string>();
+  const skipped: string[] = [];
+  const walk = async (dir: string, prefix: string): Promise<void> => {
+    for (const name of (await readdir(dir)).sort()) {
+      const path = prefix + name;
+      const full = join(dir, name);
+      const info = await lstat(full);
+      if (info.isSymbolicLink()) throw new CliError(`${path} is a link. A project is made only from real files and folders; remove the link or copy what it points to.`);
+      if (name.startsWith('.') || name.endsWith('.import') || name.endsWith('.uid')) { skipped.push(path + (info.isDirectory() ? '/' : '')); continue; }
+      if (info.isDirectory()) { await walk(full, `${path}/`); continue; }
+      if (!info.isFile()) { skipped.push(path); continue; }
+      const data = await readFile(full);
+      let text: string | null = null;
+      try { text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data); } catch { /* not text */ }
+      if (text === null || text.includes('\u0000')) { skipped.push(path); continue; }
+      if (path.length > 200 || /[\u0000-\u001f\\:]/.test(path) || path.split('/').some((part) => part.trim() !== part)) {
+        throw new CliError(`The editor cannot hold a file named ${JSON.stringify(path)}: a path is at most 200 characters, with no backslash or colon and no space at the start or end of a name. Rename it and run this again.`);
+      }
+      files.set(path, text);
+    }
+  };
+  await walk(root, '');
+  return { files, skipped };
+}
+
+/**
+ * Make a new project from the content folder, without a project to point at:
+ * this tool says what it would send and shows a code, the person running it
+ * approves that in the browser, and only then are the files sent. The project
+ * is theirs. This folder is then set up for it as "init", "login" and "pull" would have.
+ */
+async function create(cwd: string, flags: Flags, out: (line: string) => void): Promise<number> {
+  if (flags.server === true || flags.dir === true) throw new CliError('Usage: beeduck init --create [name] [--dir content] [--server <url>]');
+  const server = serverOrigin(typeof flags.server === 'string' ? flags.server : DEFAULT_SERVER, '--server');
+  if (existsSync(join(cwd, CONFIG_FILE)) && !flags.force) throw new CliError(`${CONFIG_FILE} already exists: this folder is set up for a project. Add --force to replace it with a new one.`);
+  const dir = typeof flags.dir === 'string' ? flags.dir : 'content';
+  const root = resolve(cwd, dir);
+  if (root === resolve(cwd) || !root.startsWith(resolve(cwd) + sep)) throw new CliError('--dir must be a folder inside this one, for example "content".');
+  if (!existsSync(root)) throw new CliError(`There is no folder ${dir}/ here. Name the folder that holds the game's content with --dir.`);
+  await refuseLinks(cwd, root);
+  await refuseLinks(cwd, join(cwd, TOKEN_FILE));
+  await refuseLinks(cwd, join(cwd, LOCK_FILE));
+  const name = (typeof flags.create === 'string' ? flags.create : resolve(cwd).split(sep).pop() || 'New project').trim().slice(0, 80);
+  const { files, skipped } = await folderFiles(root);
+  const bytes = [...files.values()].reduce((sum, text) => sum + Buffer.byteLength(text), 0);
+
+  const ask = async (path: string, body: unknown, headers: Record<string, string> = {}): Promise<Response> => {
+    try {
+      return await fetch(`${server}/api/${path}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+    } catch {
+      throw new CliError(`Could not reach ${server}. Is the server running and the address right?`);
+    }
+  };
+  const why = async (res: Response): Promise<string> => ((await res.json().catch(() => ({}))) as { error?: string }).error ?? `The server answered ${res.status}.`;
+
+  const started = await ask('create-start', { name, files: files.size, bytes });
+  if (started.status === 404) throw new CliError(`${server} is too old to make a project from a folder. Make the project in the editor, then run "beeduck init --project <id>".`);
+  if (!started.ok) throw new CliError(await why(started));
+  const { code, secret, expiresIn } = await started.json() as { code: string; secret: string; expiresIn: number };
+  if (typeof code !== 'string' || !/^[A-Z0-9]{8}$/.test(code) || typeof secret !== 'string') throw new CliError('The server sent an answer this tool does not understand.');
+
+  out(`This will make a new project named "${name}" on ${server} from ${files.size} ${files.size === 1 ? 'file' : 'files'} in ${dir}/ (${textSize(bytes)}).`);
+  list('Left out (not text, hidden, or written by Godot beside another file):', skipped, out);
+  const page = `${server}/app#/link/${code}`;
+  out(`Nothing has been sent yet. To go on, open this page signed in as yourself:\n\n  ${page}\n\nand check that it shows this code before approving:\n\n  ${code.slice(0, 4)}-${code.slice(4)}\n`);
+  openBrowser(page, flags);
+  out('Waiting for the answer…');
+  const every = Number(process.env.BEEDUCK_LOGIN_POLL_MS) || 2000;
+  const deadline = Date.now() + (Number(expiresIn) || 600) * 1000;
+  let approved = false;
+  while (!approved && Date.now() < deadline) {
+    await new Promise((done) => setTimeout(done, every));
+    const claim = await ask('create-claim', { code, secret });
+    if (claim.status === 202 || claim.status === 429) continue;
+    if (claim.status === 410) break;
+    if (!claim.ok) throw new CliError(await why(claim));
+    approved = true;
+  }
+  if (!approved) throw new CliError('Nobody answered in time. Nothing was sent. Run this again when you are ready to approve it.');
+
+  const made = await ask(`create-finish?code=${code}`, { files: Object.fromEntries(files) }, { authorization: `Bearer ${secret}` });
+  if (!made.ok) throw new CliError(await why(made));
+  const { project, token } = await made.json() as { project: { id: string; name: string; version: number }; token: string };
+  if (typeof project?.id !== 'string' || typeof token !== 'string' || !token.startsWith('bd_')) throw new CliError('The server sent an answer this tool does not understand.');
+
+  const config: Config = { server, project: project.id, dir };
+  await writeFile(join(cwd, CONFIG_FILE), JSON.stringify(config, null, 2) + '\n');
+  await saveToken(cwd, token, server);
+  // The lock says these files are the ones that were sent, so the pull below sees no local edits to protect.
+  const lock: Lock = { server, project: project.id, version: 0, snapshot: null, pulledAt: new Date().toISOString(),
+    files: Object.fromEntries([...files].map(([path, text]): [string, string] => [path, sha256(text)]).sort(([a], [b]) => a.localeCompare(b))) };
+  await writeFile(join(cwd, LOCK_FILE), JSON.stringify(lock, null, 2) + '\n');
+  out(`Made the project. It is yours: ${server}/app#/p/${project.id}`);
+  out(`Wrote ${CONFIG_FILE}, and saved a read token in ${TOKEN_FILE} (kept out of git), for ${server} only.`);
+  // Bring back what the server holds: the same files, with a key written into each line of dialogue.
+  return pull(cwd, {}, out);
+}
+
 async function init(cwd: string, flags: Flags, out: (line: string) => void): Promise<void> {
   if (typeof flags.project !== 'string' || flags.server === true) {
-    throw new CliError(`Usage: beeduck init --project <id> [--server <url>] [--dir content]\nThe server is ${DEFAULT_SERVER} unless you name your own.`);
+    throw new CliError(`Usage: beeduck init --project <id> [--server <url>] [--dir content]\n       beeduck init --create [name] [--server <url>] [--dir content]\nThe first sets this folder up for a project that exists; the second makes a new project from the files in the content folder.\nThe server is ${DEFAULT_SERVER} unless you name your own.`);
   }
   flags.server ??= DEFAULT_SERVER;
   let server: URL;
@@ -295,11 +408,7 @@ async function login(cwd: string, flags: Flags, out: (line: string) => void): Pr
   if (typeof code !== 'string' || !/^[A-Z0-9]{8}$/.test(code) || typeof secret !== 'string') throw new CliError('The server sent a sign-in this tool does not understand.');
   const page = `${server}/app#/link/${code}`;
   out(`To let this computer read the project, open this page signed in as yourself (you must be in the project):\n\n  ${page}\n\nand checks that it shows this code before approving:\n\n  ${code.slice(0, 4)}-${code.slice(4)}\n`);
-  if (process.stdout.isTTY && !flags['no-browser']) {
-    // Best effort: the address above is all that is needed if no browser opens.
-    const opener = process.platform === 'darwin' ? ['open', page] : process.platform === 'win32' ? ['cmd', '/c', 'start', '', page] : ['xdg-open', page];
-    try { spawn(opener[0], opener.slice(1), { stdio: 'ignore', detached: true }).on('error', () => {}).unref(); } catch { /* no way to open one */ }
-  }
+  openBrowser(page, flags);
   out('Waiting for the answer…');
   const every = Number(process.env.BEEDUCK_LOGIN_POLL_MS) || 2000;
   const deadline = Date.now() + (Number(expiresIn) || 600) * 1000;
@@ -427,11 +536,18 @@ async function pull(cwd: string, flags: Flags, out: (line: string) => void): Pro
 const HELP = `beeduck: pull content from a BeeDuck project into a game repo
 
 Usage:
-  beeduck init --server <url> --project <id> [--dir content]
+  beeduck init --project <id> [--server <url>] [--dir content]
+  beeduck init --create [name] [--server <url>] [--dir content] [--no-browser]
   beeduck login [--no-browser]
   beeduck trust [--token <token>]
   beeduck status [--snapshot <name> | --version <n>]
   beeduck pull   [--snapshot <name> | --version <n>] [--force]
+
+"init --project" sets this folder up for a project that exists. "init --create"
+makes a new project from the text files in the content folder: it says what it
+would send and shows a code, you approve that in the browser, and only then
+are the files sent. The project is yours, and the folder is left set up, signed
+in and pulled.
 
 The token comes from --token, the BEEDUCK_TOKEN environment variable, or a
 ${TOKEN_FILE} file. It is sent only to the server it was approved for:
@@ -453,7 +569,7 @@ export async function run(argv: string[], cwd: string, out: (line: string) => vo
     else flags[name] = true;
   }
   switch (command) {
-    case 'init': await init(cwd, flags, out); return 0;
+    case 'init': if (flags.create !== undefined) return create(cwd, flags, out); await init(cwd, flags, out); return 0;
     case 'trust': await trust(cwd, flags, out); return 0;
     case 'login': return login(cwd, flags, out);
     case 'status': return status(cwd, flags, out);

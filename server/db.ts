@@ -136,6 +136,20 @@ CREATE TABLE IF NOT EXISTS cli_links (
   state TEXT NOT NULL DEFAULT 'pending',
   created_at INTEGER NOT NULL
 );
+
+-- A command-line tool asking to make a new project from a folder, waiting for
+-- someone to say yes in the browser. The project is theirs, and is made only
+-- when the tool sends the files after that. Short-lived.
+CREATE TABLE IF NOT EXISTS cli_creates (
+  code TEXT PRIMARY KEY,
+  secret_hash TEXT NOT NULL,
+  name TEXT NOT NULL,
+  files INTEGER NOT NULL,
+  bytes INTEGER NOT NULL,
+  state TEXT NOT NULL DEFAULT 'pending',
+  user_id INTEGER,
+  created_at INTEGER NOT NULL
+);
 `;
 
 /** Create the tables, and bring a database made by an older version up to date. */

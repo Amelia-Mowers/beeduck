@@ -43,11 +43,23 @@ beeduck status
 beeduck pull</code></pre>
     <table>
       <tr><th>Command</th><th>Does</th></tr>
-      <tr><td><code>beeduck init</code></td><td>Writes <code>beeduck.json</code> and adds <code>.beeduck-token</code> to <code>.gitignore</code>. Add <code>--server &lt;address&gt;</code> if you host your own server, and <code>--dir &lt;folder&gt;</code> to put the copy somewhere other than <code>content</code>.</td></tr>
+      <tr><td><code>beeduck init --project</code></td><td>Writes <code>beeduck.json</code> and adds <code>.beeduck-token</code> to <code>.gitignore</code>. Add <code>--server &lt;address&gt;</code> if you host your own server, and <code>--dir &lt;folder&gt;</code> to put the copy somewhere other than <code>content</code>.</td></tr>
       <tr><td><code>beeduck login</code></td><td>Gets a read token without copying one. It prints a page address and a code; you open the page signed in as yourself, check the code matches, and approve. Anyone in the project can do this for their own computer; the token is theirs, and stops working if they leave the project. The token is saved in <code>.beeduck-token</code> and never shown. On a build machine, set <code>BEEDUCK_TOKEN</code> instead, or save a token from the Access panel with <code>beeduck trust --token &lt;token&gt;</code>.</td></tr>
       <tr><td><code>beeduck status</code></td><td>Lists what changed in the project since the last pull and what you edited locally. Changes nothing.</td></tr>
       <tr><td><code>beeduck pull</code></td><td>Writes the files into <code>content/</code> and records each file’s version and checksum in <code>beeduck.lock</code>.</td></tr>
     </table>
+    <h3>Start from files you already have</h3>
+    <p>If the game already has a folder of content and no BeeDuck project yet, one command makes the project from the folder:</p>
+<pre><code class="lang-sh">beeduck init --create "Warlord"</code></pre>
+    <ul>
+      <li><b>What it sends.</b> The text files in <code>content/</code> (or the folder named with <code>--dir</code>). Files that are not text, hidden files, and Godot’s <code>.import</code> and <code>.uid</code> files are left out, and the tool lists them.</li>
+      <li><b>You approve it first.</b> The tool says how many files it would send, prints a page address and a code, and waits. You open the page signed in as yourself, check the code matches, and approve. Nothing is sent before that.</li>
+      <li><b>The project is yours.</b> It appears in your projects with the files as its first version. With no name given, it is named after the game’s folder.</li>
+      <li><b>The folder is left ready.</b> The tool writes <code>beeduck.json</code>, saves a read token of yours, and pulls. Dialogue files (<code>.bdtalk</code>) come back with a key on each line, so expect those to show as changed.</li>
+      <li><b>Your plan’s limits apply.</b> A folder with more files or more text than a project of your account can hold is refused with the reason, and nothing is made.</li>
+    </ul>
+
+    <h3>Good to know</h3>
     <ul>
       <li><b>Commit</b> <code>beeduck.json</code>, <code>beeduck.lock</code> and the <code>content</code> folder. Do not commit <code>.beeduck-token</code>.</li>
       <li><b>Local edits are safe.</b> A pull that would overwrite or delete a file you edited locally changes nothing and exits with code 2. <code>--force</code> discards the local edits.</li>

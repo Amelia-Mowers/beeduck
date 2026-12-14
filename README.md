@@ -297,6 +297,16 @@ beeduck pull                   # write the files into content/ and update beeduc
 beeduck pull --snapshot playtest-1
 ```
 
+To start from a folder of content that is not in BeeDuck yet, `beeduck init
+--create "Name"` makes a new project from the text files in `content/` (or
+`--dir`). It says what it would send, prints a page address and a code, and
+sends nothing until you approve that in the browser, signed in. The project is
+yours, with the files as its first version; the folder is left set up, with a
+read token of yours saved, and pulled. Files that are not text, hidden files
+and Godot's `.import` and `.uid` files are left out and listed. What is sent
+must be exactly what was approved (the same number of files and bytes), and
+the account's plan limits apply.
+
 `beeduck login` asks the server for a sign-in, prints a page address and an
 eight-character code, and waits. Whoever ran it opens the page while signed in as a member of the project,
 sees which project is asked for and the same code, and approves or refuses.

@@ -207,6 +207,20 @@ export class Room {
     return { types, overrides };
   }
 
+  /** Put files into the project as one person's work and record the version. For a project made from a folder. */
+  seed(files: Map<string, string>, login: string): number {
+    this.authors.add(login);
+    this.doc.transact(() => {
+      const map = this.doc.getMap('files');
+      for (const [path, content] of files) {
+        const text = new Y.Text();
+        text.insert(0, content);
+        map.set(path, text);
+      }
+    });
+    return this.flush();
+  }
+
   /** Record a new project version if any file or file type differs from the last one. Returns the current version. */
   flush(): number {
     if (this.timer) clearTimeout(this.timer);

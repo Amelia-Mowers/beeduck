@@ -8,8 +8,8 @@ import { validKey } from '../shared/talk.ts';
 import { type Db, fileAt, filesAt, settingsAt, transaction, validPath } from './db.ts';
 import { typeFor } from '../shared/filetypes.ts';
 import { contentVersion, fileStatus, goodFileVersion, goodProjectVersion, recordReport, ReportError } from './reports.ts';
-import { MAX_CONNECTIONS, Rooms, type Socket, type Who } from './sync.ts';
-import { PLANS, type Limits, type PlanName } from '../shared/plans.ts';
+import { MAX_CONNECTIONS, MAX_PROJECT_BYTES, Rooms, type Socket, type Who } from './sync.ts';
+import { megabytes, PLANS, type Limits, type PlanName } from '../shared/plans.ts';
 import { BillingError, createBilling, type StripeConfig } from './billing.ts';
 import { zip } from './zip.ts';
 
@@ -63,6 +63,10 @@ export const MAX_MEMBERS = 200;
 export const LINK_MS = 10 * 60 * 1000;
 /** Requests from command-line tools that can be waiting on one project at once. */
 export const MAX_LINKS = 5;
+/** Requests to make a project from a folder that can be waiting for an answer at once, on the whole server. */
+export const MAX_CREATES = 200;
+/** The most a tool may send when it makes a project from a folder: the largest project, with room for how JSON writes it. */
+const MAX_SEED_BODY_BYTES = 12 * 1024 * 1024;
 /** Readers that may wait on one project at once for its next version. */
 export const MAX_WAITING = 32;
 /** How long a request to jump a game to a line waits for a game to take it. */
@@ -144,13 +148,13 @@ export function createCore(db: Db, options: Options) {
 
   /** The request's JSON object. Reading stops at the size limit, however much is sent. */
   /** The request's body as text, refused past the size limit. */
-  async function readText(request: Request): Promise<string> {
+  async function readText(request: Request, most = MAX_BODY_BYTES): Promise<string> {
     const chunks: Uint8Array[] = [];
     let size = 0;
     const reader = request.body?.getReader();
     for (let part = await reader?.read(); part && !part.done; part = await reader!.read()) {
       size += part.value.byteLength;
-      if (size > MAX_BODY_BYTES) {
+      if (size > most) {
         void reader!.cancel().catch(() => {});
         throw new HttpError(413, 'Request body too large');
       }
@@ -159,8 +163,8 @@ export function createCore(db: Db, options: Options) {
     return Buffer.concat(chunks).toString('utf8');
   }
 
-  async function readBody(request: Request): Promise<Record<string, unknown>> {
-    const text = await readText(request);
+  async function readBody(request: Request, most = MAX_BODY_BYTES): Promise<Record<string, unknown>> {
+    const text = await readText(request, most);
     try {
       const body = JSON.parse(text || '{}');
       if (body && typeof body === 'object' && !Array.isArray(body)) return body;
@@ -210,6 +214,14 @@ export function createCore(db: Db, options: Options) {
   function tokenRoom(projectId: string, userId: number | null): void {
     if (count('SELECT COUNT(*) AS n FROM tokens WHERE project_id = ?', projectId) >= MAX_TOKENS) throw new HttpError(403, `A project can have ${MAX_TOKENS} tokens. Ask the owner to revoke some in the Access panel.`);
     if (userId !== null && count('SELECT COUNT(*) AS n FROM tokens WHERE project_id = ? AND user_id = ?', projectId, userId) >= MAX_OWN_TOKENS) throw new HttpError(403, `You have ${MAX_OWN_TOKENS} tokens for this project already. Revoke one in the Access panel to make another.`);
+  }
+
+  /** Refuse a new project where this person already owns as many as their plan allows. */
+  function projectRoom(userId: number): void {
+    const mine = limitsFor(userId);
+    if (count('SELECT COUNT(*) AS n FROM projects WHERE owner_id = ?', userId) >= mine.projects) {
+      throw new HttpError(403, `${mine.plan === 'free' ? 'A free account' : 'An account'} can own ${mine.projects} projects. Delete one to make another${mine.plan === 'free' && sells ? ', or see Plan in the account menu: the paid plan allows more' : ''}.`);
+    }
   }
 
   /** Whether the account that owns a project is suspended. Its projects are then closed to everyone, and nothing in them is deleted. */
@@ -505,8 +517,20 @@ export function createCore(db: Db, options: Options) {
           SELECT l.code, l.state, p.id, p.name, p.owner_id FROM cli_links l JOIN projects p ON p.id = l.project_id
           JOIN members m ON m.project_id = p.id AND m.user_id = ?
           WHERE l.code = ? AND l.created_at >= ?`).get(user.id, code, Date.now() - LINK_MS) as { code: string; state: string; id: string; name: string; owner_id: number } | undefined;
-        // The same answer for a wrong code, an old one, and a project this person is not in.
-        if (!link) throw new HttpError(404, 'This code is not waiting for an answer. It may have run out; start again from the command line.');
+        if (!link) {
+          // Not a request to read a project: it may be one to make a project from a folder, which anyone signed in can answer.
+          const create = db.prepare('SELECT code, state, name, files, bytes FROM cli_creates WHERE code = ? AND created_at >= ?')
+            .get(code, Date.now() - LINK_MS) as { code: string; state: string; name: string; files: number; bytes: number } | undefined;
+          // The same answer for a wrong code, an old one, and a project this person is not in.
+          if (!create) throw new HttpError(404, 'This code is not waiting for an answer. It may have run out; start again from the command line.');
+          if (method === 'POST') {
+            if (create.state !== 'pending') throw new HttpError(409, 'This request was already answered');
+            if (route === 'POST link-approve') projectRoom(user.id);
+            db.prepare('UPDATE cli_creates SET state = ?, user_id = ? WHERE code = ?').run(route === 'POST link-approve' ? 'approved' : 'denied', user.id, create.code);
+            return json(200, {});
+          }
+          return json(200, { create: { name: create.name, files: create.files, bytes: create.bytes }, state: create.state });
+        }
         const isOwner = link.owner_id === user.id;
         if (method === 'POST') {
           if (link.state !== 'pending') throw new HttpError(409, 'This request was already answered');
@@ -530,6 +554,78 @@ export function createCore(db: Db, options: Options) {
         db.prepare('INSERT INTO tokens (project_id, token_hash, label, created_at, user_id) VALUES (?, ?, ?, ?, ?)')
           .run(link.project_id, sha256(token), `Command line, ${new Date().toISOString().slice(0, 10)}`, Date.now(), link.user_id);
         return json(200, { token });
+      }
+
+      // ---- making a project from a folder ---------------------------------
+      // The tool says what it would send and shows a code. Someone signed in sees the same code and says yes; the
+      // tool then sends the files, and the project is made as that person's, with a read token of theirs for the tool.
+      // Nothing is taken from the tool until someone has said yes.
+      case 'POST create-start': {
+        const { name, files, bytes } = await readBody(request);
+        if (typeof name !== 'string' || name.trim().length === 0 || name.length > 80) throw new HttpError(400, 'Name must be 1-80 characters');
+        if (!Number.isInteger(files) || !Number.isInteger(bytes) || (files as number) < 0 || (bytes as number) < 0) throw new HttpError(400, 'Say how many files and bytes will be sent');
+        db.prepare('DELETE FROM cli_creates WHERE created_at < ?').run(Date.now() - LINK_MS);
+        if (count('SELECT COUNT(*) AS n FROM cli_creates') >= MAX_CREATES) throw new HttpError(429, 'Too many new projects are waiting for an answer. Try again in a few minutes.');
+        const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        const code = [...randomBytes(8)].map((byte) => letters[byte % 32]).join('');
+        const secret = randomId(24);
+        db.prepare('INSERT INTO cli_creates (code, secret_hash, name, files, bytes, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(code, sha256(secret), name.trim(), files as number, bytes as number, Date.now());
+        return json(201, { code, secret, expiresIn: LINK_MS / 1000 });
+      }
+
+      case 'POST create-claim': case 'POST create-finish': {
+        // The finishing request carries the files, so who is asking is settled from the address and a header before any of them are read.
+        const finishing = route === 'POST create-finish';
+        const asked = finishing ? { code: url.searchParams.get('code'), secret: /^Bearer (.+)$/.exec(request.headers.get('authorization') ?? '')?.[1] } : await readBody(request);
+        const create = typeof asked.code === 'string' && typeof asked.secret === 'string'
+          ? db.prepare('SELECT code, state, name, files, bytes, user_id, created_at FROM cli_creates WHERE code = ? AND secret_hash = ?').get(asked.code, sha256(asked.secret)) as { code: string; state: string; name: string; files: number; bytes: number; user_id: number | null; created_at: number } | undefined
+          : undefined;
+        if (!create || create.created_at < Date.now() - LINK_MS) throw new HttpError(410, 'This request ran out or was never started. Run "beeduck init --create" again.');
+        if (create.state === 'pending') return json(202, { pending: true });
+        if (create.state !== 'approved' || create.user_id === null) {
+          db.prepare('DELETE FROM cli_creates WHERE code = ?').run(create.code);
+          throw new HttpError(403, 'The request was refused in the browser.');
+        }
+        if (!finishing) return json(200, { approved: true });
+
+        const owner = db.prepare('SELECT id, login FROM users WHERE id = ? AND suspended_at IS NULL').get(create.user_id) as { id: number; login: string } | undefined;
+        if (!owner) throw new HttpError(403, 'The account that approved this cannot make projects.');
+        const sent = (await readBody(request, MAX_SEED_BODY_BYTES)).files;
+        if (!sent || typeof sent !== 'object' || Array.isArray(sent)) throw new HttpError(400, 'Expected the files as an object of path and text');
+        const files = new Map<string, string>();
+        let size = 0;
+        for (const [path, content] of Object.entries(sent)) {
+          if (!validPath(path)) throw new HttpError(400, `Not a file path the editor can hold: ${JSON.stringify(path).slice(0, 220)}`);
+          if (typeof content !== 'string') throw new HttpError(400, `${path} was not sent as text`);
+          files.set(path, content);
+          size += Buffer.byteLength(content);
+        }
+        // What was approved in the browser is what gets made: the same number of files and the same amount of text.
+        if (files.size !== create.files || size !== create.bytes) throw new HttpError(409, 'The files sent are not the ones that were approved. Nothing was made. Run "beeduck init --create" again.');
+        const mine = limitsFor(owner.id);
+        const most = Math.min(mine.bytes, MAX_PROJECT_BYTES);
+        const more = mine.plan === 'free' && sells ? ' The paid plan allows more: see Plan in the account menu.' : '';
+        if (files.size > mine.files) throw new HttpError(413, `The folder has ${files.size} files, and a project of this account can hold ${mine.files}.${more}`);
+        if (size > most) throw new HttpError(413, `The folder has ${megabytes(size)} of text, and a project of this account can hold ${megabytes(most)}.${more}`);
+        projectRoom(owner.id);
+
+        const id = randomId(6);
+        transaction(db, () => {
+          db.prepare('INSERT INTO projects (id, name, owner_id, created_at) VALUES (?, ?, ?, ?)').run(id, create.name, owner.id, Date.now());
+          db.prepare('INSERT INTO members (project_id, user_id) VALUES (?, ?)').run(id, owner.id);
+        });
+        const version = files.size ? rooms.open(id).seed(files, owner.login) : 0;
+        if (files.size && version === 0) {
+          // The version was not recorded: keys written into dialogue lines took the text past what the project can hold.
+          rooms.drop(id);
+          transaction(db, () => wipeProject(id));
+          throw new HttpError(413, `The folder is too close to the ${megabytes(most)} a project of this account can hold. Nothing was made.`);
+        }
+        const token = `bd_${id}_${randomId(24)}`;
+        db.prepare('INSERT INTO tokens (project_id, token_hash, label, created_at, user_id) VALUES (?, ?, ?, ?, ?)')
+          .run(id, sha256(token), `Command line, ${new Date().toISOString().slice(0, 10)}`, Date.now(), owner.id);
+        db.prepare('DELETE FROM cli_creates WHERE code = ?').run(create.code);
+        return json(201, { project: { id, name: create.name, version }, token });
       }
 
       case 'POST dev-login': {
@@ -585,10 +681,7 @@ export function createCore(db: Db, options: Options) {
         const user = requireUser(request);
         const { name } = await readBody(request);
         if (typeof name !== 'string' || name.trim().length === 0 || name.length > 80) throw new HttpError(400, 'Name must be 1-80 characters');
-        const mine = limitsFor(user.id);
-        if (count('SELECT COUNT(*) AS n FROM projects WHERE owner_id = ?', user.id) >= mine.projects) {
-          throw new HttpError(403, `${mine.plan === 'free' ? 'A free account' : 'An account'} can own ${mine.projects} projects. Delete one to make another${mine.plan === 'free' && sells ? ', or see Plan in the account menu: the paid plan allows more' : ''}.`);
-        }
+        projectRoom(user.id);
         const id = randomId(6);
         transaction(db, () => {
           db.prepare('INSERT INTO projects (id, name, owner_id, created_at) VALUES (?, ?, ?, ?)').run(id, name.trim(), user.id, Date.now());
