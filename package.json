@@ -12,7 +12,7 @@
     "start": "node --env-file-if-exists=.env server/main.ts",
     "dev": "BEEDUCK_DEV_LOGIN=1 node server/main.ts",
     "test": "node --test --test-timeout=120000 test/*.test.ts",
-    "test:worker": "npm run build && BEEDUCK_TARGET=worker WRANGLER_HIDE_BANNER=true node --test --test-timeout=120000 test/server.test.ts test/guard.test.ts test/cli.test.ts test/godot.test.ts test/plans.test.ts test/wait.test.ts test/login.test.ts test/billing.test.ts test/tokens.test.ts test/talk.test.ts test/jump.test.ts test/talk-sync.test.ts test/talk-godot.test.ts test/create.test.ts test/connect.test.ts test/browser.test.ts",
+    "test:worker": "npm run build && BEEDUCK_TARGET=worker WRANGLER_HIDE_BANNER=true node --test --test-timeout=120000 test/server.test.ts test/guard.test.ts test/cli.test.ts test/godot.test.ts test/plans.test.ts test/wait.test.ts test/login.test.ts test/billing.test.ts test/tokens.test.ts test/talk.test.ts test/jump.test.ts test/talk-sync.test.ts test/talk-godot.test.ts test/create.test.ts test/connect.test.ts test/names.test.ts test/browser.test.ts",
     "test:all": "npm test && npm run test:worker",
     "deploy": "npm run build && wrangler deploy",
     "typecheck": "tsc --noEmit"

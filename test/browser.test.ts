@@ -352,7 +352,7 @@ test('browser: the Access panel shows a new token once, and a viewer can read bu
   // Added as a viewer: they can read it, and nothing they do changes it.
   await mia.fill('.panel input', 'Add a person', 'sam');
   await mia.js(`(() => { const pick = document.querySelector('.panel select[aria-label="What they can do"]'); pick.value = 'viewer'; pick.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-  await mia.click('.panel form:has(input[placeholder="their login"]) button', 'Add');
+  await mia.click('.panel form:has(input[placeholder="their user name"]) button', 'Add');
   await mia.until(`[...document.querySelectorAll('.panel .list .item')].some((e) => e.textContent.includes('sam'))`, 'sam in the list of people');
   await sam.goto('/app');
   await open(sam, made.id, 'data/enemies.json');
@@ -553,5 +553,46 @@ test('browser: the site\'s pages load clean, their links lead somewhere, and cod
   const phone = await person(null, { phone: true });
   await phone.goto('/');
   assert.ok(await phone.js(`document.documentElement.scrollWidth <= innerWidth`), 'the landing page fits a phone');
+  await clean();
+});
+
+test('browser: a person changes their user name; a taken one is refused with one that is free; teammates see the new name', { skip }, async () => {
+  const made = await project('Names', { 'data/enemies.json': ENEMIES }, { dana: 'editor' });
+  const robin = await person('robin');
+  const robinCookie = await helpers.signIn(server.base, 'robin');
+  assert.equal((await call('POST', `/api/projects/${made.id}/members`, { cookie: cookies.mia, body: { login: 'robin' } })).status, 200);
+  const dana = await person('dana');
+  await Promise.all([open(robin, made.id, 'data/enemies.json'), open(dana, made.id, 'data/enemies.json')]);
+  await robin.caretAfter('"health": 120');
+  await eventually(async () => assert.deepEqual(await dana.carets(), ['robin']));
+  // A second tab of robin's, left open in the project.
+  const other: Page = await robin.tab();
+  opened.push(other);
+  await open(other, made.id, 'data/enemies.json');
+  // And their phone: another browser altogether, which hears of the change only from the server.
+  const phone = await person('robin', { phone: true });
+  await open(phone, made.id, 'data/enemies.json');
+
+  await robin.click('button.account');
+  await robin.click('.menu a', 'User name');
+  await robin.until(`document.querySelector('h1')?.textContent === 'User name' && document.querySelector('.account-page input')?.value === 'robin'`, 'the page with the name they have');
+  // Someone else's name: refused on the page, with one that is free.
+  await robin.fill('.account-page input', '', 'dana');
+  await robin.click('.account-page button', 'Save');
+  await robin.until(`[...document.querySelectorAll('.account-page .field-error')].some((e) => !e.hidden && e.textContent === 'Someone else has that name. "dana-2" is free.')`, 'the taken name to be refused');
+  // Capitals are lowered as it is saved.
+  await robin.fill('.account-page input', '', 'Wren');
+  await robin.click('.account-page button', 'Save');
+  await robin.until(`document.querySelector('button.account .label')?.textContent === 'wren' && document.querySelector('.account-page input')?.value === 'wren'`, 'the new name to show');
+  assert.equal((await call('GET', '/api/me', { cookie: robinCookie })).data.user.login, 'wren');
+
+  // The other tab starts again under the new name, and dana sees the caret under it.
+  await other.until(`document.querySelector('button.account .label')?.textContent === 'wren' && document.querySelector('.stage .cm-content')`, 'the other tab to follow');
+  await phone.until(`document.querySelector('button.account .avatar')?.textContent === 'W' && document.querySelector('.stage .cm-content')`, 'the phone to follow');
+  await other.caretAfter('"speed": 1.5');
+  await eventually(async () => assert.deepEqual(await dana.carets(), ['wren']));
+  await other.type('5');
+  await eventually(() => assert.match(made.text('data/enemies.json') ?? '', /"speed": 1\.55/));
+  await dana.until(`document.querySelector('.peers .avatar[title="wren is here"]') && !document.querySelector('.peers .avatar[title="robin is here"]')`, 'dana to see wren, not robin, as here');
   await clean();
 });

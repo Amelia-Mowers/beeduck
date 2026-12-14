@@ -152,6 +152,11 @@ The first admin is named from outside the site: on Cloudflare with the
 
 ## What works
 
+- Anyone can change their user name from the account menu (2 to 30 lowercase
+  letters, digits and dashes; three new names in 30 days). A name someone
+  leaves stays theirs: nobody else can take it, it still finds them when they
+  are added to a project, and history written under it shows their name now.
+  A name already taken is refused with the next free one offered.
 - Projects are private. The owner adds members by login, each as someone who
   can edit or someone who can only view, and can rename the project. A viewer
   sees every file, the history and the snapshots; the server drops anything

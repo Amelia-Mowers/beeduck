@@ -94,6 +94,15 @@ const randomId = (bytes: number): string => randomBytes(bytes).toString('hex');
 const cookieValue = (request: Request, name: string): string | null => new RegExp(`(?:^|;\\s*)${name}=([a-f0-9]+)`).exec(request.headers.get('cookie') ?? '')?.[1] ?? null;
 
 /** A request's address with its IDs taken out, so an alert names the kind of request and nothing about whose it was. */
+/** A user name someone may choose. */
+const MAX_NAME = 30;
+const VALID_NAME = /^[a-z0-9](?:[a-z0-9-]{0,28}[a-z0-9])$/;
+/** Names nobody can take, so no account can pass for the service itself. */
+const RESERVED_NAMES = new Set(['admin', 'administrator', 'beeduck', 'support', 'help', 'abuse', 'security', 'staff', 'system', 'root', 'owner', 'moderator', 'everyone', 'anonymous']);
+/** New names an account may take in 30 days. */
+const NAME_CHANGES = 3;
+const NAME_CHANGES_MS = 30 * 86_400_000;
+
 const routeName = (pathname: string): string => pathname.split('/').map((part, i) => (i > 2 && /^[a-f0-9]{6,}$|^\d+$/.test(part) ? ':id' : part)).slice(0, 6).join('/');
 
 export type Core = ReturnType<typeof createCore>;
@@ -305,19 +314,41 @@ export function createCore(db: Db, options: Options) {
 
   const count = (sql: string, ...params: unknown[]): number => (db.prepare(sql).get(...params) as { n: number }).n;
 
+  // ---- user names ------------------------------------------------------------
+  // A name is taken if it is someone's now, or was: a name a person leaves stays theirs.
+
+  /** Who a name belongs to: the account using it, or the one that used to. */
+  function ownerOfName(login: string): number | undefined {
+    const row = (db.prepare('SELECT id FROM users WHERE login = ?').get(login)
+      ?? db.prepare('SELECT user_id AS id FROM old_logins WHERE login = ?').get(login)) as { id: number } | undefined;
+    return row?.id;
+  }
+  /** The account a name finds, whether it is their name now or one they had before. */
+  function userNamed(login: string): User | undefined {
+    const id = ownerOfName(login);
+    return id === undefined ? undefined : db.prepare('SELECT id, login FROM users WHERE id = ?').get(id) as User | undefined;
+  }
+  const nameFree = (login: string): boolean => !RESERVED_NAMES.has(login) && ownerOfName(login) === undefined;
+  /** The first of name, name-2, name-3... that nobody has. */
+  function freeName(base: string): string {
+    for (let n = 1; ; n++) {
+      const login = n === 1 ? base : `${base.slice(0, MAX_NAME - String(n).length - 1)}-${n}`;
+      if (nameFree(login)) return login;
+    }
+  }
+
   // ---- sign-in with GitHub or Google ---------------------------------------
 
   /** The account for someone a provider vouched for, made on first sign-in with a login nobody else has. */
   function accountFor(provider: ProviderName, providerId: string, wanted: string): User {
     const found = db.prepare('SELECT id, login FROM users WHERE provider = ? AND provider_id = ?').get(provider, providerId) as User | undefined;
     if (found) return found;
-    const base = wanted.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30) || 'user';
-    for (let n = 1; ; n++) {
-      const login = n === 1 ? base : `${base}-${n}`;
-      if (db.prepare('SELECT 1 FROM users WHERE login = ?').get(login)) continue;
-      db.prepare('INSERT INTO users (provider, provider_id, login, created_at) VALUES (?, ?, ?, ?)').run(provider, providerId, login, Date.now());
-      return db.prepare('SELECT id, login FROM users WHERE login = ?').get(login) as User;
-    }
+    // The provider's name for them if nobody has it, else that name with a number. They can change it afterwards.
+    let base = wanted.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, MAX_NAME).replace(/-+$/, '');
+    if (base.length < 2) base = 'user';
+    const login = freeName(base);
+    db.prepare('INSERT INTO users (provider, provider_id, login, created_at) VALUES (?, ?, ?, ?)').run(provider, providerId, login, Date.now());
+    return db.prepare('SELECT id, login FROM users WHERE login = ?').get(login) as User;
   }
 
   async function auth(request: Request, url: URL): Promise<Response> {
@@ -700,10 +731,41 @@ export function createCore(db: Db, options: Options) {
         if (typeof login !== 'string' || !/^[a-z0-9][a-z0-9-]{0,38}$/.test(login)) {
           throw new HttpError(400, 'Login must be 1-39 lowercase letters, digits or dashes');
         }
-        db.prepare('INSERT OR IGNORE INTO users (provider, provider_id, login, created_at) VALUES (?, ?, ?, ?)')
-          .run('dev', login, login, Date.now());
-        const user = db.prepare('SELECT id, login FROM users WHERE login = ?').get(login) as User;
+        // As with a real provider, the account is found by who signs in, not by what it is called now.
+        const known = (): User | undefined => db.prepare("SELECT id, login FROM users WHERE provider = 'dev' AND provider_id = ?").get(login) as User | undefined;
+        if (!known()) {
+          if (ownerOfName(login) !== undefined) throw new HttpError(409, 'That name belongs to another account');
+          db.prepare('INSERT INTO users (provider, provider_id, login, created_at) VALUES (?, ?, ?, ?)').run('dev', login, login, Date.now());
+        }
+        const user = known()!;
         return json(200, { user }, { 'set-cookie': sessionCookie(user) });
+      }
+
+      // Change the account's user name. The name left behind stays this account's.
+      case 'PUT me': {
+        const user = requireUser(request);
+        const { login } = await readBody(request);
+        if (typeof login !== 'string' || !VALID_NAME.test(login)) throw new HttpError(400, `A user name is 2 to ${MAX_NAME} lowercase letters, digits and dashes, and starts and ends with a letter or digit.`);
+        if (login === user.login) return json(200, { user });
+        const owner = ownerOfName(login);
+        if (RESERVED_NAMES.has(login) || (owner !== undefined && owner !== user.id)) {
+          throw new HttpError(409, `${RESERVED_NAMES.has(login) ? 'That name is not available' : 'Someone else has that name'}. "${freeName(login)}" is free.`);
+        }
+        // Going back to a name of their own is always allowed; new names are limited, so one account cannot collect them.
+        if (owner === undefined && count('SELECT COUNT(*) AS n FROM old_logins WHERE user_id = ? AND changed_at > ?', user.id, Date.now() - NAME_CHANGES_MS) >= NAME_CHANGES) {
+          throw new HttpError(429, `A user name can be changed ${NAME_CHANGES} times in 30 days. Yours has been; you can still go back to a name you had.`);
+        }
+        transaction(db, () => {
+          db.prepare('DELETE FROM old_logins WHERE login = ?').run(login);
+          db.prepare('INSERT OR REPLACE INTO old_logins (login, user_id, changed_at) VALUES (?, ?, ?)').run(user.login, user.id, Date.now());
+          db.prepare('UPDATE users SET login = ? WHERE id = ?').run(login, user.id);
+        });
+        // Open projects know them by the old name: they connect again under the new one.
+        for (const project of db.prepare('SELECT project_id AS id FROM members WHERE user_id = ?').all(user.id) as { id: string }[]) {
+          rooms.get(project.id)?.game(user.login, null);
+          rooms.get(project.id)?.kick(user.login, 'name changed');
+        }
+        return json(200, { user: { id: user.id, login } });
       }
 
       // Delete the account: every project it owns, its place in other people's projects, its sessions, and the account itself.
@@ -720,6 +782,7 @@ export function createCore(db: Db, options: Options) {
           db.prepare('DELETE FROM members WHERE user_id = ?').run(user.id);
           db.prepare('DELETE FROM tokens WHERE user_id = ?').run(user.id);
           db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id);
+          db.prepare('DELETE FROM old_logins WHERE user_id = ?').run(user.id);
           db.prepare('DELETE FROM users WHERE id = ?').run(user.id);
         });
         return json(200, { projectsDeleted: owned.length }, { 'set-cookie': `bd_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}` });
@@ -806,8 +869,9 @@ export function createCore(db: Db, options: Options) {
         if (!isOwner) throw new HttpError(403, 'Only the owner can add members');
         const { login, role } = await readBody(request);
         const as = roleFrom(role);
-        const other = db.prepare('SELECT id FROM users WHERE login = ?').get(String(login)) as { id: number } | undefined;
-        if (!other) throw new HttpError(404, 'No account with that login. They need to sign in once first.');
+        // A name they used to have finds them too.
+        const other = userNamed(String(login));
+        if (!other) throw new HttpError(404, 'No account with that user name. They need to sign in once first.');
         if (count('SELECT COUNT(*) AS n FROM members WHERE project_id = ?', project.id) >= MAX_MEMBERS) throw new HttpError(403, `A project can have ${MAX_MEMBERS} members`);
         if (as === 'editor') roomForEditor(other.id);
         db.prepare('INSERT OR IGNORE INTO members (project_id, user_id, role) VALUES (?, ?, ?)').run(project.id, other.id, as);
@@ -908,7 +972,10 @@ export function createCore(db: Db, options: Options) {
               SELECT fv.version, v.authors, v.created_at, fv.content IS NULL AS deleted FROM file_versions fv
               JOIN versions v ON v.project_id = fv.project_id AND v.version = fv.version
               WHERE fv.project_id = ? AND fv.path = ? ORDER BY fv.version DESC LIMIT 200`).all(project.id, path);
-        return json(200, { history: (history as { authors: string }[]).map((row) => ({ ...row, authors: JSON.parse(row.authors) })) });
+        // Written under the name each author had then; shown under the name they have now.
+        const now = new Map<string, string>();
+        const nameNow = (was: string): string => now.get(was) ?? now.set(was, userNamed(was)?.login ?? was).get(was)!;
+        return json(200, { history: (history as { authors: string }[]).map((row) => ({ ...row, authors: [...new Set((JSON.parse(row.authors) as string[]).map(nameNow))].sort() })) });
       }
 
       case 'GET projects/:id/reports': {

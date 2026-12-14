@@ -910,7 +910,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
               })
             : null))),
         info.isOwner
-          ? inlineForm({ label: 'Add a person', placeholder: 'their login', action: 'Add', extra: newRole, hint: 'They need to have signed in to this server once. "Can edit" lets them change every file; "Can view" lets them read everything and change nothing. What an editor changes reaches teammates’ running games at once, and that can include code, so give "Can edit" only to people you would let push to your game’s repository.', submit: async (login) => {
+          ? inlineForm({ label: 'Add a person', placeholder: 'their user name', action: 'Add', extra: newRole, hint: 'They need to have signed in to this server once. "Can edit" lets them change every file; "Can view" lets them read everything and change nothing. What an editor changes reaches teammates’ running games at once, and that can include code, so give "Can edit" only to people you would let push to your game’s repository.', submit: async (login) => {
               const role = newRole.value;
               await api('POST', `/projects/${projectId}/members`, { login: login.toLowerCase(), role });
               toast(role === 'viewer' ? `${login} can now view this project.` : `${login} can now edit this project.`);
@@ -999,7 +999,9 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     rechecking = true;
     try {
       const now = await api<ProjectInfo>('GET', `/projects/${projectId}`);
-      if (now.canEdit !== info.canEdit) location.reload();
+      // A new role, or a new user name (changed on another device): start again as what they are now.
+      const me = await api<{ user: User | null }>('GET', '/me');
+      if (now.canEdit !== info.canEdit || (me.user && me.user.login !== user.login)) location.reload();
     } catch (e) {
       if (e instanceof ApiError && e.status !== 0 && e.status < 500 && e.status !== 429) denied();
     } finally {

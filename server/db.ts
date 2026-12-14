@@ -15,6 +15,14 @@ export type Db = {
 };
 
 export const SCHEMA = `
+-- A user name someone had before they changed it. It stays theirs: nobody else
+-- can take it, it still finds them, and history written under it shows who they are now.
+CREATE TABLE IF NOT EXISTS old_logins (
+  login TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  changed_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY,
   provider TEXT NOT NULL,

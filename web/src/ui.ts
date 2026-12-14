@@ -118,12 +118,15 @@ let nextId = 0;
  * `submit` throws to report a problem; on success the field clears.
  */
 export function inlineForm(options: {
-  label: string; placeholder?: string; action: string; submit: (value: string) => Promise<void> | void; hint?: string;
+  label: string; placeholder?: string; action: string;
+  /** What the field holds to begin with, when it changes something that exists. */
+  value?: string; submit: (value: string) => Promise<void> | void; hint?: string;
   /** Another control to sit between the field and the button, such as a choice that goes with the value. */
   extra?: HTMLElement;
 }): HTMLFormElement {
   const id = `field-${++nextId}`;
   const input = h('input', { id, placeholder: options.placeholder, autocomplete: 'off', spellcheck: 'false' });
+  if (options.value !== undefined) input.value = options.value;
   const error = h('p', { class: 'field-error', role: 'alert', hidden: true });
   const button = h('button', { class: 'primary', type: 'submit' }, options.action);
   return h('form', { class: 'inline-form', onsubmit: async (event: Event) => {
@@ -133,7 +136,7 @@ export function inlineForm(options: {
     button.disabled = true;
     try {
       await options.submit(value);
-      input.value = '';
+      if (options.value === undefined) input.value = '';
       error.hidden = true;
     } catch (e) {
       error.textContent = errorMessage(e);

@@ -1,6 +1,6 @@
 // Entry point: routing, sign-in, and the project list.
 import { accountMenu, announceAccountChange, api, ApiError, fileHash, onAccountChange, type User } from './shared.ts';
-import { brandMark, confirmButton, h, inlineForm, put } from './ui.ts';
+import { brandMark, confirmButton, h, inlineForm, put, toast } from './ui.ts';
 import { applyTheme } from './themes.ts';
 import { megabytes, PLANS } from '../../shared/plans.ts';
 import { openWorkspace, type Workspace } from './workspace.ts';
@@ -10,6 +10,7 @@ let workspace: Workspace | null = null;
 let routing = 0;
 /** The account the page on screen was drawn for; null when nothing private is showing. */
 let shownFor: number | null = null;
+let shownAs: string | null = null;
 
 function page(...children: (Node | string)[]): void {
   workspace?.destroy();
@@ -143,6 +144,31 @@ async function adminView(user: User): Promise<void> {
       h('div', { class: 'table-scroll' }, h('table', { class: 'accounts' },
         h('thead', {}, h('tr', {}, ...['Login', 'Signs in with', 'Joined', 'Last used', 'Projects', 'Text in files', 'Plan', ...(sells ? ['Subscription'] : []), 'Admin', 'Access'].map((name) => h('th', { scope: 'col', class: name === 'Projects' || name === 'Text in files' ? 'num' : '' }, name)))),
         body))));
+}
+
+/** The account's user name, and the way to change it. */
+function accountView(user: User): void {
+  page(
+    h('header', { class: 'topbar' }, h('a', { class: 'brand', href: '#/' }, h('img', { src: '/logo.svg', alt: '', width: '22', height: '22' }), 'BeeDuck'), h('span', { class: 'spacer' }), accountMenu(user)),
+    h('main', { class: 'plan-page account-page' },
+      h('p', {}, h('a', { href: '#/' }, 'Projects'), ' / User name'),
+      h('h1', {}, 'User name'),
+      h('section', { class: 'card' },
+        inlineForm({
+          label: 'Your user name', value: user.login, action: 'Save',
+          hint: '2 to 30 lowercase letters, digits and dashes.',
+          submit: async (value) => {
+            const login = value.toLowerCase();
+            if (login === user.login) return;
+            const changed = await api<{ user: User }>('PUT', '/me', { login });
+            // Every tab of this browser starts again under the new name, this one included.
+            announceAccountChange();
+            toast(`You are now ${changed.user.login}.`);
+            startOver();
+          },
+        })),
+      h('p', { class: 'note' }, 'Teammates see this name on your cursor, in history and in Access, and add you to projects by it.'),
+      h('p', { class: 'note' }, 'A name you leave stays yours. Nobody else can take it, it still finds you when someone adds you to a project, and you can go back to it.')));
 }
 
 /** What a suspended account sees in place of its projects. */
@@ -342,7 +368,8 @@ async function recheckAccount(): Promise<void> {
     if (e instanceof ApiError && e.status === 0) return;
     return startOver();
   }
-  if ((me.user?.id ?? null) !== shownFor) startOver();
+  // Another account, or the same one under a new name (changed on another device).
+  if ((me.user?.id ?? null) !== shownFor || (me.user?.login ?? null) !== shownAs) startOver();
 }
 
 async function route(): Promise<void> {
@@ -369,6 +396,7 @@ async function route(): Promise<void> {
   }
   if (turn !== routing) return;
   shownFor = me.user?.id ?? null;
+  shownAs = me.user?.login ?? null;
   // A request from a command-line tool survives the trip through sign-in, which loses the address.
   const asked = /^#\/link\/([A-Za-z0-9-]{8,9})$/.exec(location.hash)?.[1] ?? sessionStorage.getItem('beeduck-link');
   if (!me.user) {
@@ -384,6 +412,7 @@ async function route(): Promise<void> {
   me.user.admin = Boolean(me.admin);
   // A suspended account sees why, and keeps the ways out: its subscription and deleting itself.
   if (me.suspended && !location.hash.startsWith('#/plan')) return suspendedView(me.user);
+  if (location.hash === '#/account') return accountView(me.user);
   if (location.hash === '#/plan' || location.hash === '#/plan/thanks') return planView(me.user, location.hash.endsWith('thanks'));
   // The admin page exists only for admins; for anyone else the address is just the project list.
   if (location.hash === '#/admin' && me.admin) return adminView(me.user);
