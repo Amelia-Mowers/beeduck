@@ -34,7 +34,7 @@
       <tr><td><code>BeeDuck.load_script(path)</code></td><td>A GDScript file of the project. See <a href="#scripts">Scripts</a>.</td></tr>
       <tr><td><code>BeeDuck.has_file(path)</code></td><td>Whether the file exists in the content in use.</td></tr>
     </table>
-<pre><code>var enemies := BeeDuck.open("data/enemies.json")
+<pre><code class="lang-gdscript">var enemies := BeeDuck.open("data/enemies.json")
 var items := BeeDuck.open("data/items.csv")
 
 func _process(_delta: float) -> void:
@@ -84,7 +84,7 @@ func _process(_delta: float) -> void:
     <p>Text that does not parse is not applied. The game keeps the last version that worked, and the app shows the problem on the file.</p>
     <p>If the file’s type names a schema (the File types panel in the app), the game checks the file against it with the same rules as the app. A file that breaks its schema is held back in the same way.</p>
     <p>A game can add rules of its own. The callable gets the file’s parsed contents and returns a list of problems, empty when all is well:</p>
-<pre><code>func _ready() -> void:
+<pre><code class="lang-gdscript">func _ready() -> void:
     BeeDuck.add_check("data/enemies.json", func(enemies: Dictionary) -> Array:
         var problems: Array = []
         for name: String in enemies:
@@ -100,7 +100,7 @@ func _process(_delta: float) -> void:
 
     <h2 id="check">Checking on a build machine</h2>
     <p>Nobody needs to have the game open for its content to be checked. The addon has a scene that takes the newest version, checks every file once with your game’s engine, reports the result to BeeDuck, and quits:</p>
-<pre><code>BEEDUCK_TOKEN=bd_... godot --headless --path . res://addons/beeduck/check.tscn</code></pre>
+<pre><code class="lang-sh">BEEDUCK_TOKEN=bd_... godot --headless --path . res://addons/beeduck/check.tscn</code></pre>
     <ul>
       <li>It ends with 0 when every file is good, 1 when a file has a problem, and 2 when no check could be made (no token, or the server was not reached). Each problem is printed with its file and line.</li>
       <li>The read token comes from the <code>BEEDUCK_TOKEN</code> environment variable, because the saved token file is never committed.</li>
@@ -108,7 +108,7 @@ func _process(_delta: float) -> void:
       <li>Rules added with <code>add_check</code> count if an autoload adds them. If a scene of yours adds them, call <code>await BeeDuck.check_all()</code> from that scene instead; it returns <code>{ error, version, files, reported }</code>.</li>
     </ul>
     <p>On GitHub, an action does the same with Godot fetched for you. Put a read token in a repository secret and add a workflow to your game’s repository:</p>
-<pre><code>name: Check content
+<pre><code class="lang-yaml">name: Check content
 on:
   workflow_dispatch:   # the "Run workflow" button on the Actions tab
 jobs:

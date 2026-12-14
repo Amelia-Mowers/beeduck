@@ -28,7 +28,7 @@
       <li><a href="/app">Open the app</a> and sign in with GitHub or Google.</li>
       <li>Under <b>New project</b>, type a name and choose <b>Create project</b>.</li>
       <li>Choose <b>New file</b>, name it <code>data/enemies.json</code>, and type this into it:
-<pre><code>{
+<pre><code class="lang-json">{
   "slime": { "health": 30 }
 }</code></pre>
       </li>
@@ -69,7 +69,7 @@
 
     <h2>5. Read the file from a script</h2>
     <p>Attach this script to any node in a scene and run the scene:</p>
-<pre><code>extends Node
+<pre><code class="lang-gdscript">extends Node
 
 var enemies := BeeDuck.open("data/enemies.json")
 

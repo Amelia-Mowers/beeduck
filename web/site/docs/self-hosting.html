@@ -25,7 +25,7 @@
 
     <h2>1. Start it</h2>
     <p>You need <a href="https://nodejs.org">Node 24</a> or later and git.</p>
-<pre><code>git clone https://github.com/Amelia-Mowers/beeduck
+<pre><code class="lang-sh">git clone https://github.com/Amelia-Mowers/beeduck
 cd beeduck
 npm ci
 npm run build
@@ -76,7 +76,7 @@ npm start</code></pre>
 
     <h2>5. Keep it running</h2>
     <p>On Linux, a systemd unit starts the server at boot and restarts it if it stops. Save this as <code>/etc/systemd/system/beeduck.service</code>, with the folder and user changed to yours:</p>
-<pre><code>[Unit]
+<pre><code class="lang-ini">[Unit]
 Description=BeeDuck
 After=network.target
 
@@ -88,19 +88,19 @@ Restart=on-failure
 
 [Install]
 WantedBy=multi-user.target</code></pre>
-<pre><code>sudo systemctl enable --now beeduck</code></pre>
+<pre><code class="lang-sh">sudo systemctl enable --now beeduck</code></pre>
     <p>An uptime monitor can watch <code>/api/health</code>. It answers <code>{"ok":true}</code> while the server and its database are working.</p>
 
     <h2>6. Back up</h2>
     <p>Everything is in the database file: accounts, projects, every version of every file. Copy it with SQLite’s own backup command, which is safe while the server runs:</p>
-<pre><code>sqlite3 beeduck.db ".backup 'beeduck-backup.db'"</code></pre>
+<pre><code class="lang-sh">sqlite3 beeduck.db ".backup 'beeduck-backup.db'"</code></pre>
     <p>Do not copy the file with <code>cp</code> while the server runs: recent changes live in a second file beside it, and a plain copy can miss them. To restore, stop the server, put the backup in place of <code>beeduck.db</code>, delete <code>beeduck.db-wal</code> and <code>beeduck.db-shm</code> if they exist, and start it again.</p>
 
     <h2>7. Point a game at it</h2>
     <p>In Godot, open the <b>BeeDuck</b> tab, set <b>Server</b> to your public address, and choose <b>Save</b>. The rest of <a href="/docs/godot">Get started</a> applies unchanged. The command-line tool reads the address from <code>"server"</code> in the game’s <code>beeduck.json</code>, which the addon writes when you save.</p>
 
     <h2>8. Update</h2>
-<pre><code>git pull
+<pre><code class="lang-sh">git pull
 npm ci
 npm run build
 sudo systemctl restart beeduck</code></pre>

@@ -94,3 +94,18 @@ footer .legal { float: right; display: inline-flex; gap: 16px; }
 @media (max-width: 640px) { footer .legal { float: none; display: flex; margin-top: 8px; } }
 /* Code on a doc page is there to be typed: => stays two characters, not one arrow. */
 .doc pre, .doc code { font-variant-ligatures: none; }
+/* Code samples, coloured when the site is built (web/highlight.mjs). The palette is the app's default theme. */
+:root { --hl-comment: #928374; --hl-keyword: #9d0006; --hl-string: #79740e; --hl-number: #8f3f71; --hl-fn: #076678; --hl-attr: #af3a03; --hl-type: #427b58; }
+@media (prefers-color-scheme: dark) {
+  :root { --hl-comment: #928374; --hl-keyword: #fb4934; --hl-string: #b8bb26; --hl-number: #d3869b; --hl-fn: #83a598; --hl-attr: #fe8019; --hl-type: #8ec07c; }
+}
+.hl-comment, .hl-key { color: var(--hl-comment); }
+.hl-comment { font-style: italic; }
+.hl-keyword { color: var(--hl-keyword); }
+.hl-string { color: var(--hl-string); }
+.hl-number { color: var(--hl-number); }
+.hl-fn { color: var(--hl-fn); }
+.hl-attr, .hl-tag, .hl-code { color: var(--hl-attr); }
+.hl-type, .hl-target { color: var(--hl-type); }
+.hl-section { color: var(--hl-type); font-weight: 700; }
+.hl-speaker { color: var(--hl-string); font-weight: 700; }

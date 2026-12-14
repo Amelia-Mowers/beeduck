@@ -27,14 +27,14 @@
     <h2 id="first">A first conversation</h2>
     <ol>
       <li>In the app, make a file named <code>dialogue/gate.bdtalk</code> and type:
-<pre><code>Guard: Halt. Who goes there?
+<pre><code class="lang-talk">Guard: Halt. Who goes there?
 - A friend.
     Guard: Then pass, friend.
 - Nobody.
     Guard: Very funny.
 Guard: Move along.</code></pre></li>
       <li>In your game, with the addon <a href="/docs/godot">connected</a>, put this on any node:
-<pre><code>func _ready() -&gt; void:
+<pre><code class="lang-gdscript">func _ready() -&gt; void:
     var box := preload("res://addons/beeduck/talk_box.gd").new()
     add_child(box)
     box.play(BeeDuck.open_dialogue("dialogue/gate.bdtalk").start())</code></pre></li>
@@ -46,7 +46,7 @@ Guard: Move along.</code></pre></li>
     <p>A file is read from the top, one line at a time. Each line is one of the things below.</p>
 
     <h3>Lines</h3>
-<pre><code>Guard: Halt.
+<pre><code class="lang-talk">Guard: Halt.
 The gate creaks open.
 Guard: [#stern] I said halt.</code></pre>
     <ul>
@@ -58,7 +58,7 @@ Guard: [#stern] I said halt.</code></pre>
     </ul>
 
     <h3>Choices</h3>
-<pre><code>Guard: Who goes there?
+<pre><code class="lang-talk">Guard: Who goes there?
 - A friend.
     Guard: Then pass, friend.
 - A merchant. [show_if player.has_cart]
@@ -78,7 +78,7 @@ Guard: Move along.</code></pre>
     </ul>
 
     <h3>Sections and jumps</h3>
-<pre><code>~ gate
+<pre><code class="lang-talk">~ gate
 Guard: Halt.
 =&gt; inside
 
@@ -106,7 +106,7 @@ Guard: Enjoy your stay.
     </ul>
 
     <h3>Conditions</h3>
-<pre><code>if guard.trust &gt; 2
+<pre><code class="lang-talk">if guard.trust &gt; 2
     Guard: Good to see you again.
 elif guard.trust &lt; 0
     Guard: You again.
@@ -119,7 +119,7 @@ else
     </ul>
 
     <h3>Values, changes and comments</h3>
-<pre><code># The toll scene
+<pre><code class="lang-talk"># The toll scene
 Guard: That will be {{toll.price}} gold. You have {{player.gold}}.
 $&gt; player.gold -= toll.price
 $&gt; gate.open()</code></pre>
@@ -170,7 +170,7 @@ $&gt; gate.open()</code></pre>
     </ul>
 
     <h2 id="game">In the game</h2>
-<pre><code>var gate: BeeDuckTalk = BeeDuck.open_dialogue("dialogue/gate.bdtalk")
+<pre><code class="lang-gdscript">var gate: BeeDuckTalk = BeeDuck.open_dialogue("dialogue/gate.bdtalk")
 var run: BeeDuckTalkRun
 
 func talk_to_guard() -&gt; void:
@@ -235,7 +235,7 @@ func _on_choice_pressed(choice: Dictionary) -&gt; void:
 
     <h2 id="box">A dialogue box</h2>
     <p>The run draws nothing. The addon has one plain box to start with:</p>
-<pre><code>var box := preload("res://addons/beeduck/talk_box.gd").new()
+<pre><code class="lang-gdscript">var box := preload("res://addons/beeduck/talk_box.gd").new()
 add_child(box)
 box.play(gate.start("gate", { "guard": $Guard }))
 await box.finished</code></pre>
@@ -248,7 +248,7 @@ await box.finished</code></pre>
     </ul>
 
     <h2 id="saving">Saving and loading</h2>
-<pre><code>save["talk"] = run.position                    # an Array of keys
+<pre><code class="lang-gdscript">save["talk"] = run.position                    # an Array of keys
 …
 run = gate.start_at(save["talk"], { "guard": $Guard })
 run.begin()                                    # shows the line it was on</code></pre>
@@ -286,7 +286,7 @@ run.begin()                                    # shows the line it was on</code>
       <li>A conversation in progress from that file goes to the line. Nothing between where it was and there runs, and any <code>=&gt;&lt;</code> it was inside is forgotten.</li>
       <li>With the cursor on a <code>$&gt;</code> line or a condition, the game goes to the nearest line of dialogue above.</li>
       <li>If no conversation is running, nothing shows unless the game asks to hear of it:
-<pre><code>BeeDuck.jump_requested.connect(func(path: String, key: String) -&gt; void:
+<pre><code class="lang-gdscript">BeeDuck.jump_requested.connect(func(path: String, key: String) -&gt; void:
     if not box.visible:
         box.play(BeeDuck.open_dialogue(path).start_at(key, names)))</code></pre></li>
       <li>From code, <code>run.jump_to(key)</code> does the same to one run.</li>
@@ -296,7 +296,7 @@ run.begin()                                    # shows the line it was on</code>
 
     <h2 id="keys">Keys</h2>
     <p>All of this works because every line a conversation can stop on carries a key. In the file itself, a line looks like this:</p>
-<pre><code>[k3f9x2] Guard: Halt.</code></pre>
+<pre><code class="lang-talk">[k3f9x2] Guard: Halt.</code></pre>
     <p>BeeDuck writes the keys and the editor hides them. A game holds its place by key, so lines added or removed above it move nothing.</p>
     <table>
       <tr><th>You do</th><th>The key</th></tr>

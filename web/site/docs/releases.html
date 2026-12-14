@@ -31,13 +31,13 @@
 
     <h2>Install the command-line tool</h2>
     <p>The tool needs <a href="https://nodejs.org">Node.js</a> 24 or later. Get the BeeDuck source and make a short name for the tool:</p>
-<pre><code>git clone https://github.com/Amelia-Mowers/beeduck
+<pre><code class="lang-sh">git clone https://github.com/Amelia-Mowers/beeduck
 cd beeduck &amp;&amp; npm install
 alias beeduck="node $PWD/cli/beeduck.ts"</code></pre>
 
     <h2>Pull the content</h2>
     <p>Run these in your game’s folder, the one with <code>project.godot</code>. If you set up the addon on the BeeDuck tab, the first two are already done: skip to <code>status</code>.</p>
-<pre><code>beeduck init --project &lt;project id&gt;
+<pre><code class="lang-sh">beeduck init --project &lt;project id&gt;
 beeduck login
 beeduck status
 beeduck pull</code></pre>
