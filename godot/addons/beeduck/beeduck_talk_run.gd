@@ -10,7 +10,8 @@ class_name BeeDuckTalkRun extends RefCounted
 ## goes back to the line before it and shows that again.
 
 ## A line to show: [code]{ "key", "speaker", "text", "tags", "choices", "section" }[/code].
-## Each choice is [code]{ "key", "text" }[/code]; choices whose condition is false are left out.
+## Each choice is [code]{ "key", "text", "allowed" }[/code]. A choice whose [code][if][/code] is false
+## is there with allowed false, to show greyed out; one whose [code][show_if][/code] is false is left out.
 signal line_shown(line: Dictionary)
 ## The line on screen was edited, or its choices were: show it again.
 signal line_changed(line: Dictionary)
@@ -88,6 +89,7 @@ func begin() -> void:
 	if _begun:
 		return
 	_begun = true
+	talk._runs.append(weakref(self))
 	if not _start_keys.is_empty():
 		var keys: Array = _start_keys.duplicate()
 		var key: String = keys.pop_back()
@@ -113,7 +115,7 @@ func advance() -> bool:
 
 
 ## Take one of the choices of the line on screen: its place in
-## [code]line.choices[/code], its key, or the choice itself.
+## [code]line.choices[/code], its key, or the choice itself. A choice that is not allowed cannot be taken.
 func choose(choice: Variant) -> bool:
 	if finished or waiting or _busy or line.is_empty():
 		return false
@@ -125,9 +127,22 @@ func choose(choice: Variant) -> bool:
 		for i: int in line["choices"].size():
 			if line["choices"][i]["key"] == key:
 				index = i
-	if index < 0 or index >= _choice_firsts.size():
+	if index < 0 or index >= _choice_firsts.size() or not line["choices"][index]["allowed"]:
 		return false
 	_go(_choice_firsts[index])
+	return true
+
+
+## Go straight to a line, by its key (or the key of one of its choices), and
+## show it. Any jump-and-returns the conversation was inside are forgotten.
+## Nothing between here and there runs. Returns false if the line is not in
+## the file, or a slow [code]$>[/code] is in the middle of running.
+func jump_to(key: String) -> bool:
+	if finished or _busy or not _program["keys"].has(key):
+		return false
+	_begun = true
+	_stack.clear()
+	_show(_program["keys"][key], false)
 	return true
 
 
@@ -240,9 +255,10 @@ func _render(node: Dictionary) -> Dictionary:
 	var choices: Array = []
 	var firsts: Array = []
 	for choice: Dictionary in node["choices"]:
-		if choice["code"] == null or _true(choice["code"], choice["line"]):
-			choices.append({ "key": choice["key"], "text": _fill(choice["text"], choice["line"]) })
-			firsts.append(choice["first"])
+		if choice["show"] != null and not _true(choice["show"], choice["line"]):
+			continue
+		choices.append({ "key": choice["key"], "text": _fill(choice["text"], choice["line"]), "allowed": choice["code"] == null or _true(choice["code"], choice["line"]) })
+		firsts.append(choice["first"])
 	return {
 		"key": node["key"], "speaker": node["speaker"], "text": _fill(node["text"], node["line"]),
 		"tags": node["tags"].duplicate(), "choices": choices, "section": node["section"], "_firsts": firsts,

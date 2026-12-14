@@ -588,6 +588,15 @@ test('talk: a conversation in the game keeps its place while the dialogue file i
   });
   await seen('the problem as the game has it', status((e) => /line 6: There is no section named nowhere/.test(e.errors[path] ?? '')), from);
 
+  // Jump to line: asked for in the editor by the person whose token the game reads with.
+  from = events.length;
+  const friend = keyOf('- A friend');
+  const mine = (await helpers.call(server.base, 'POST', `/api/projects/${projectId}/jump`, { cookie, body: { path, key: friend } })).data;
+  assert.equal(mine.games, 1, 'a game between two waits still counts as listening, and the request is kept for it');
+  const jumped = await seen('the line jumped to', talked('shown'), from);
+  assert.equal(jumped.key, halt, 'a choice\'s key shows the line it belongs to');
+  await seen('the request, for a game with no conversation running', talked('jump', (e) => e.path === path && e.key === friend), from);
+
   // The line on screen is deleted: back to the line before it.
   from = events.length;
   client.doc.transact(() => {

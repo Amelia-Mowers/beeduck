@@ -12,6 +12,7 @@ import { forceLinting, linter, lintGutter, type Diagnostic } from '@codemirror/l
 import { cleanType, cleanTypes, DEFAULT_TYPES, typeFor, validPattern, validSchemaPath, type FileType, type Settings } from '../../shared/filetypes.ts';
 import { dataProblems } from './checks.ts';
 import { talk, talkProblems } from './talk.ts';
+import { readLine } from '../../shared/talk.ts';
 import { mountGrid, type Grid } from './grid.ts';
 import { fitsTable, MAX_TABLE_CELLS, readCsv } from '../../shared/csv.ts';
 import { loadGrammar, syntax, syntaxErrorsIn, type Reader } from './syntax.ts';
@@ -205,12 +206,29 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     else fileTypes.set(openPath, typePick.value);
   } });
   const gamePill = h('span', { class: 'pill', hidden: true });
+  // In a dialogue file: send your own running game to the line the cursor is on.
+  const jumpButton = h('button', { type: 'button', class: 'tool', hidden: true, title: 'Take your running game to the line the cursor is on (Ctrl+Enter)', onclick: () => void jumpGame() }, 'Jump game here');
+  async function jumpGame(): Promise<void> {
+    if (!view || !openPath) return;
+    // The line the cursor is on, or the nearest line of dialogue above it.
+    let key: string | null = null;
+    for (let n = view.state.doc.lineAt(view.state.selection.main.head).number; n >= 1 && !key; n--) {
+      const line = view.state.doc.line(n);
+      key = readLine(line.text, n - 1, line.from).key;
+    }
+    if (!key) return void toast('Put the cursor on a line of dialogue first. A line typed a moment ago needs a second to be ready.', { error: true });
+    try {
+      const { games } = await api<{ games: number }>('POST', `/projects/${info.project.id}/jump`, { path: openPath, key });
+      if (games > 0) toast('Sent to your game.');
+      else toast('No game of yours is listening. Run the game with a read token marked as yours (Access, Read tokens), with a conversation from this file open.', { error: true });
+    } catch (error) { toast(error instanceof Error ? error.message : 'The game could not be reached.', { error: true }); }
+  }
   const viewPick = h('div', { class: 'seg', role: 'group', 'aria-label': 'View', hidden: true },
     ...(['Table', 'Text'] as const).map((name) => h('button', { type: 'button', 'data-view': name, onclick: () => {
       csvAsText = name === 'Text';
       if (openPath) void open(openPath);
     } }, name)));
-  const filebar = h('div', { class: 'filebar', hidden: true }, crumb, h('span', { class: 'spacer' }), gamePill, saved, viewPick, typePick);
+  const filebar = h('div', { class: 'filebar', hidden: true }, crumb, h('span', { class: 'spacer' }), gamePill, saved, jumpButton, viewPick, typePick);
   const banner = h('div', { class: 'notice', hidden: true });
   /** What the game said is wrong with the open file, in words, where a phone or a table can show it too. */
   const gameSays = h('div', { class: 'game-says', role: 'status', hidden: true });
@@ -291,7 +309,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     grid?.destroy();
     grid = null;
     put(stage);
-    view = new EditorView({ parent: stage, state: EditorState.create({ doc: text, extensions: [basicSetup, keymap.of([indentWithTab]), editorTheme, EditorView.lineWrapping, ...extensions] }) });
+    view = new EditorView({ parent: stage, state: EditorState.create({ doc: text, extensions: [keymap.of([{ key: 'Mod-Enter', run: () => { if (jumpButton.hidden) return false; void jumpGame(); return true; } }]), basicSetup, keymap.of([indentWithTab]), editorTheme, EditorView.lineWrapping, ...extensions] }) });
   }
 
   async function open(path: string): Promise<void> {
@@ -495,6 +513,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       ...types.map((type) => h('option', { value: type.id, selected: chosen === type.id }, type.name)));
     typePick.value = chosen;
     typePick.disabled = !info.canEdit;
+    jumpButton.hidden = typeFor(openPath, { types, overrides }).format !== 'talk';
   }
 
   /** Types or a file's choice changed, here or for a collaborator: bring the open editor in line. */

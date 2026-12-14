@@ -59,7 +59,7 @@ func _play(play: Dictionary) -> void:
 	BeeDuckTalk.registered = { "world": guard } if play.get("register", false) else {}
 	var names: Dictionary = { "guard": guard, "seen": 0 } if play.get("names", true) else {}
 	var run: BeeDuckTalkRun = talk.start_at(play["at"], names) if play.has("at") else talk.start(play.get("section", ""), names)
-	run.line_shown.connect(func(line: Dictionary) -> void: said.append(["shown", line["speaker"], line["text"], line["choices"].map(func(c: Dictionary) -> String: return c["text"]), line["tags"]]))
+	run.line_shown.connect(func(line: Dictionary) -> void: said.append(["shown", line["speaker"], line["text"], line["choices"].map(func(c: Dictionary) -> String: return c["text"] if c["allowed"] else "(%s)" % c["text"]), line["tags"]]))
 	run.line_changed.connect(func(line: Dictionary) -> void: said.append(["changed", line["speaker"], line["text"], line["choices"].map(func(c: Dictionary) -> String: return c["text"])]))
 	run.waiting_changed.connect(func(waiting: bool) -> void: said.append(["waiting", waiting]))
 	run.ended.connect(func(reason: String) -> void: said.append(["ended", reason]))

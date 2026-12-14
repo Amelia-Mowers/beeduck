@@ -24,7 +24,7 @@ static var _jump: RegEx = RegEx.create_from_string("^=>(<?)\\s*(.*)$")
 static var _condition: RegEx = RegEx.create_from_string("^(if|elif)(?:\\s+(.*))?$")
 static var _mutation: RegEx = RegEx.create_from_string("^\\$>\\s*(.*)$")
 static var _inline_jump: RegEx = RegEx.create_from_string("\\s=>(<?)\\s*(\\S*)\\s*$")
-static var _inline_if: RegEx = RegEx.create_from_string("\\s*\\[if\\s+([^\\]]*)\\]\\s*$")
+static var _inline_if: RegEx = RegEx.create_from_string("\\s*\\[(if|show_if)(?:\\s+([^\\]]*))?\\]\\s*$")
 static var _speaker: RegEx = RegEx.create_from_string("^([^:\\[\\]{}]{1,60}):(?:\\s+|$)")
 static var _tags: RegEx = RegEx.create_from_string("^\\[#([^\\]]*)\\]\\s*")
 
@@ -110,12 +110,15 @@ static func read_line(raw: String, number: int, problems: Array) -> Dictionary:
 		if found:
 			_read_jump(line, found.get_string(2), found.get_string(1) == "<", problem)
 			text = text.substr(0, found.get_start())
+		# [if ...] says when a choice may be taken; [show_if ...] says when it is there at all. Either or both.
 		found = _inline_if.search(text)
-		if found:
-			line["code"] = found.get_string(1).strip_edges()
+		while found:
+			var code: String = found.get_string(2).strip_edges()
+			line["code" if found.get_string(1) == "if" else "show"] = code
 			text = text.substr(0, found.get_start())
-			if line["code"] == "":
-				problem.call("This [if] has no condition in it")
+			if code == "":
+				problem.call("This [%s] has no condition in it" % found.get_string(1))
+			found = _inline_if.search(text)
 		line["text"] = text.strip_edges()
 		_check_values(text, problem)
 		if line["text"] == "":
@@ -222,7 +225,7 @@ static func parse(text: String) -> Dictionary:
 			"line":
 				body.append({ "kind": "line", "key": line["key"], "speaker": line["speaker"], "text": line["text"], "tags": line["tags"], "choices": [], "line": line["number"] })
 			"choice":
-				var choice: Dictionary = { "key": line["key"], "text": line["text"], "code": line.get("code"), "body": [], "line": line["number"] }
+				var choice: Dictionary = { "key": line["key"], "text": line["text"], "code": line.get("code"), "show": line.get("show"), "body": [], "line": line["number"] }
 				# Choices belong to the line before them. With no line there, they stand on their own.
 				if last != null and (last["kind"] == "line" or last["kind"] == "choices"):
 					last["choices"].append(choice)

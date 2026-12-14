@@ -25,6 +25,16 @@ extends Node
 signal file_changed(path: String)
 ## Source, version, staleness or errors changed.
 signal status_changed
+## Someone asked, from the editor, for their game to go to a line of a dialogue
+## file. Conversations in progress from that file have already gone there;
+## connect to this to start one when none is running:
+## [codeblock]
+## BeeDuck.jump_requested.connect(func(path: String, key: String) -> void:
+##     if not box.visible:
+##         box.play(BeeDuck.open_dialogue(path).start_at(key, names)))
+## [/codeblock]
+## Only a game reading with a person's own token hears that person's requests.
+signal jump_requested(path: String, key: String)
 
 const CONFIG_PATH := "res://beeduck.json"
 const TOKEN_PATH := "res://.beeduck-token"
@@ -78,6 +88,7 @@ var _remote_ready: bool = false  # a remote version is in use
 var _data: Dictionary = {}       # path -> last good parsed value, updated in place
 var _relays: Dictionary = {}     # path -> BeeDuckData
 var _talks: Dictionary = {}      # path -> BeeDuckTalk
+var _jump_seen: int = 0          # the last jump request taken, so it is taken once
 var _checks: Dictionary = {}     # path -> Array of Callable: the game's own rules
 var _http: HTTPRequest
 var _timer: Timer
@@ -306,6 +317,19 @@ func register_name(name: String, object: Variant) -> void:
 
 func unregister_name(name: String) -> void:
 	BeeDuckTalk.registered.erase(name)
+
+
+## Take every conversation in progress from a dialogue file to one of its lines.
+func _jump(path: String, key: String, newer_first: bool) -> void:
+	if not _safe_path(path):
+		return
+	# The line may have been written a moment ago: have the newest text before looking for it.
+	if newer_first:
+		await _poll()
+	if _talks.has(path):
+		for run: BeeDuckTalkRun in (_talks[path] as BeeDuckTalk).runs():
+			run.jump_to(key)
+	jump_requested.emit(path, key)
 
 
 ## Give an open dialogue the file's current text. Text with a problem is not
@@ -676,7 +700,7 @@ func _wait_for_change() -> void:
 		return
 	_waiting = true
 	var asked_at: int = version
-	var url: String = "%s/raw/%s/wait?after=%d" % [_server, _project.uri_encode(), asked_at]
+	var url: String = "%s/raw/%s/wait?after=%d&jump=%d" % [_server, _project.uri_encode(), asked_at, _jump_seen]
 	var heard: bool = false
 	if _waiter.request(url, ["Authorization: Bearer " + _token]) == OK:
 		var result: Array = await _waiter.request_completed
@@ -684,6 +708,10 @@ func _wait_for_change() -> void:
 			var answer: Variant = JSON.parse_string((result[3] as PackedByteArray).get_string_from_utf8())
 			if answer is Dictionary and (answer.get("version") is float or answer.get("version") is int):
 				heard = true
+				var jump: Variant = answer.get("jump")
+				if jump is Dictionary and jump.get("path") is String and jump.get("key") is String and (jump.get("seq") is float or jump.get("seq") is int):
+					_jump_seen = int(jump["seq"])
+					_jump(jump["path"], jump["key"], int(answer["version"]) > version)
 				if int(answer["version"]) > version:
 					await _poll()
 					if version == asked_at:

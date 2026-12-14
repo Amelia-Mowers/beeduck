@@ -459,6 +459,13 @@ Guard: [#stern] Halt. You have {{player.gold}} gold.
   and `ended`. `test/talk-plays.json` is the record of what each edit does to
   a conversation in progress.
 
+- A choice's `[if …]` says when it may be taken: when false the game still gets
+  the choice, with `allowed` false. `[show_if …]` leaves a choice out.
+- Jump to line: "Jump game here" in the editor (`POST /api/projects/:id/jump`)
+  sends the asker's own running game to the line under the cursor. The request
+  rides on the answer to the game's wait for changes, and goes only to games
+  reading with a read token of that person's own.
+
 The full description is on the site: `web/site/docs/dialogue.html`.
 
 ### Scripts from the project (addon 0.2.0)

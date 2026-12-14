@@ -42,6 +42,7 @@ func _converse(path: String) -> void:
 	talk_run.line_changed.connect(func(line: Dictionary) -> void: tell.call("changed", line))
 	talk_run.ended.connect(func(reason: String) -> void: _say("talk", { "what": "ended", "reason": reason }))
 	talk_run.begin()
+	BeeDuck.jump_requested.connect(func(jumped: String, key: String) -> void: _say("talk", { "what": "jump", "path": jumped, "key": key }))
 
 
 func _say(kind: String, data: Dictionary) -> void:

@@ -69,13 +69,16 @@ export type TalkLine = {
   text?: string;
   tags?: string[];
   code?: string;
+  /** On a choice: the condition for it to be there at all. */
+  show?: string;
   target?: string;
   returns?: boolean;
   all?: boolean;
 };
 
 export type Jump = { target: string; returns: boolean; all: boolean; key: string | null; line: number };
-export type Choice = { key: string | null; text: string; code: string | null; body: Node[]; line: number };
+/** `code` is the condition for the choice to be allowed; `show` the condition for it to be offered at all. */
+export type Choice = { key: string | null; text: string; code: string | null; show: string | null; body: Node[]; line: number };
 export type Node =
   | { kind: 'line'; key: string | null; speaker: string; text: string; tags: string[]; choices: Choice[]; line: number }
   | { kind: 'choices'; choices: Choice[]; line: number }
@@ -158,11 +161,13 @@ export function readLine(raw: string, number: number, from: number, problems: Pr
       jump(found[2], found[1] === '<', 1 + found.index + 1, found[0].trimEnd().length - 1 - found[2].length);
       text = text.slice(0, found.index);
     }
-    if ((found = /\s*\[if\s+([^\]]*)\]\s*$/.exec(text))) {
-      line.code = found[1].trim();
+    // [if ...] says when a choice may be taken; [show_if ...] says when it is there at all. Either or both.
+    while ((found = /\s*\[(if|show_if)(?:\s+([^\]]*))?\]\s*$/.exec(text))) {
+      const code = (found[2] ?? '').trim();
+      if (found[1] === 'if') line.code = code; else line.show = code;
       span(1 + found.index + found[0].indexOf('['), found[0].trimEnd().length - found[0].indexOf('['), 'code');
       text = text.slice(0, found.index);
-      if (line.code === '') problem('This [if] has no condition in it', 1 + found.index);
+      if (code === '') problem(`This [${found[1]}] has no condition in it`, 1 + found.index);
     }
     line.text = text.trim();
     values(text, 1);
@@ -255,7 +260,7 @@ export function parse(text: string): Talk {
         body.push({ kind: 'line', key: line.key, speaker: line.speaker ?? '', text: line.text ?? '', tags: line.tags ?? [], choices: [], line: line.number });
         break;
       case 'choice': {
-        const choice: Choice = { key: line.key, text: line.text ?? '', code: line.code ?? null, body: [], line: line.number };
+        const choice: Choice = { key: line.key, text: line.text ?? '', code: line.code ?? null, show: line.show ?? null, body: [], line: line.number };
         // Choices belong to the line before them. With no line there, they stand on their own.
         if (last?.kind === 'line' || last?.kind === 'choices') last.choices.push(choice);
         else body.push({ kind: 'choices', choices: [choice], line: line.number });

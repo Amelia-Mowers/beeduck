@@ -81,10 +81,13 @@ func _show(line: Dictionary) -> void:
 		var button := Button.new()
 		button.text = choice["text"]
 		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		button.disabled = not choice["allowed"]
 		button.pressed.connect(func() -> void: run.choose(choice["key"]))
 		_choices.add_child(button)
-	if _choices.get_child_count() > 0:
-		(_choices.get_child(0) as Button).grab_focus.call_deferred()
+	for button: Button in _choices.get_children():
+		if not button.disabled:
+			button.grab_focus.call_deferred()
+			break
 	_hint.text = "" if not line["choices"].is_empty() else "▼"
 	_panel.visible = true
 

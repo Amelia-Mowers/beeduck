@@ -38,6 +38,7 @@ var problems: Array = []
 
 var _program: Dictionary = { "nodes": [], "keys": {}, "returns": {}, "starts": {}, "order": [], "first": "" }
 var _expressions: Dictionary = {}
+var _runs: Array = []  # WeakRef to each conversation begun and not yet over
 
 
 ## A dialogue from text the game has itself, not a file in the project.
@@ -65,6 +66,17 @@ func section_names() -> PackedStringArray:
 	for section: Dictionary in sections:
 		names.append(section["name"])
 	return names
+
+
+## The conversations from this file that are in progress.
+func runs() -> Array:
+	var live: Array = []
+	for ref: WeakRef in _runs:
+		var run: Variant = ref.get_ref()
+		if run != null and not run.finished:
+			live.append(run)
+	_runs = live.map(func(run: BeeDuckTalkRun) -> WeakRef: return weakref(run))
+	return live
 
 
 ## True if a line with this key is in the file.
@@ -97,8 +109,9 @@ func expression_problems() -> Array:
 				codes.append_array(values_in(node.get("text", "")))
 				for choice: Dictionary in node["choices"]:
 					codes.append_array(values_in(choice["text"]))
-					if choice["code"] != null:
-						codes.append(choice["code"])
+					for condition: Variant in [choice["code"], choice["show"]]:
+						if condition != null:
+							codes.append(condition)
 					_note(found, codes, choice["line"])
 					codes = []
 			"if":
@@ -245,7 +258,7 @@ func _compile_body(program: Dictionary, body: Array, after: int, section: String
 				var choices: Array = []
 				for choice: Dictionary in from["choices"]:
 					var key: String = _key_of(choice)
-					choices.append({ "key": key, "text": choice["text"], "code": choice["code"], "line": choice["line"], "first": _compile_body(program, choice["body"], next, section) })
+					choices.append({ "key": key, "text": choice["text"], "code": choice["code"], "show": choice["show"], "line": choice["line"], "first": _compile_body(program, choice["body"], next, section) })
 					program["keys"][key] = id
 				node["choices"] = choices
 				node["key"] = _key_of(from) if from["kind"] == "line" else choices[0]["key"]

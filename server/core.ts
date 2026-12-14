@@ -4,6 +4,7 @@
 // the same code runs under Node (app.ts) and on Cloudflare (worker/index.ts).
 import { alerter, CLIENT_HEADER, rateLimiter } from './guard.ts';
 import { createHash, randomBytes } from 'node:crypto';
+import { validKey } from '../shared/talk.ts';
 import { type Db, fileAt, filesAt, settingsAt, transaction, validPath } from './db.ts';
 import { typeFor } from '../shared/filetypes.ts';
 import { contentVersion, fileStatus, goodFileVersion, goodProjectVersion, recordReport, ReportError } from './reports.ts';
@@ -64,6 +65,8 @@ export const LINK_MS = 10 * 60 * 1000;
 export const MAX_LINKS = 5;
 /** Readers that may wait on one project at once for its next version. */
 export const MAX_WAITING = 32;
+/** How long a request to jump a game to a line waits for a game to take it. */
+export const JUMP_LASTS_MS = 30_000;
 export const MAX_TOKENS = 50;
 /** How many read tokens one person can hold on one project: a few computers, not a hoard. */
 export const MAX_OWN_TOKENS = 10;
@@ -108,8 +111,20 @@ export function createCore(db: Db, options: Options) {
   const rooms = new Rooms(db, options.flushMs ?? 2000, ownerLimits);
 
   // Readers waiting to hear of a project's next version (GET /raw/:project/wait), so a game need not keep asking.
-  const waiting = new Map<string, Set<() => void>>();
-  const wake = (projectId: string): void => { for (const answer of [...(waiting.get(projectId) ?? [])]) answer(); };
+  // Each is kept with the person whose token is asking, so the editor can say whether a game of theirs is listening.
+  const waiting = new Map<string, Map<() => void, number | null>>();
+  const wake = (projectId: string): void => { for (const answer of [...(waiting.get(projectId)?.keys() ?? [])]) answer(); };
+  // "Jump my game to this line": the newest request of each person in each project, kept only in memory
+  // and only for a short while. It goes to games reading with that person's own tokens and to nobody else's.
+  const jumps = new Map<string, { path: string; key: string; seq: number; at: number }>();
+  let jumpSeq = Date.now();
+  /** When a game of each person last asked to wait: a game between two waits is still listening. */
+  const lastWait = new Map<string, number>();
+  const jumpFor = (projectId: string, userId: number | null, seen: number): { path: string; key: string; seq: number } | null => {
+    const found = userId === null ? undefined : jumps.get(`${projectId}/${userId}`);
+    if (!found || found.seq <= seen || Date.now() - found.at > JUMP_LASTS_MS) return null;
+    return { path: found.path, key: found.key, seq: found.seq };
+  };
   rooms.recorded = (projectId) => wake(projectId);
   const rateLimit = options.rawRateLimit ?? 600;
   const rawHits = new Map<number, { windowStart: number; count: number }>();
@@ -222,16 +237,16 @@ export function createCore(db: Db, options: Options) {
     return project;
   }
 
-  function tokenProject(request: Request, projectId: string): Project & { tokenId: number } {
+  function tokenProject(request: Request, projectId: string): Project & { tokenId: number; tokenUser: number | null } {
     const match = /^Bearer (bd_[A-Za-z0-9_]+)$/.exec(request.headers.get('authorization') ?? '');
     if (!match) throw new HttpError(401, 'Send a project token as "Authorization: Bearer ..."');
     // A person's token works only while they are in the project and their account is in use.
     // A token of the project itself (no person) depends on neither.
     const token = db.prepare(`
-      SELECT t.id, t.user_id IS NOT NULL AND m.user_id IS NULL AS gone, u.suspended_at IS NOT NULL AS suspended FROM tokens t
+      SELECT t.id, t.user_id, t.user_id IS NOT NULL AND m.user_id IS NULL AS gone, u.suspended_at IS NOT NULL AS suspended FROM tokens t
       LEFT JOIN members m ON m.project_id = t.project_id AND m.user_id = t.user_id
       LEFT JOIN users u ON u.id = t.user_id
-      WHERE t.token_hash = ? AND t.project_id = ?`).get(sha256(match[1]), projectId) as { id: number; gone: number; suspended: number } | undefined;
+      WHERE t.token_hash = ? AND t.project_id = ?`).get(sha256(match[1]), projectId) as { id: number; user_id: number | null; gone: number; suspended: number } | undefined;
     if (!token || token.gone) throw new HttpError(401, 'Unknown token');
     if (token.suspended) throw new HttpError(403, SUSPENDED);
     const found = db.prepare('SELECT id, name, owner_id, version FROM projects WHERE id = ?').get(projectId) as Project;
@@ -242,7 +257,7 @@ export function createCore(db: Db, options: Options) {
     if (!hits || now - hits.windowStart > 60_000) rawHits.set(token.id, { windowStart: now, count: 1 });
     else if (++hits.count > rateLimit) throw new HttpError(429, 'Rate limit reached, retry in a minute');
     db.prepare('UPDATE tokens SET last_used_at = ? WHERE id = ?').run(now, token.id);
-    return { ...found, tokenId: token.id };
+    return { ...found, tokenId: token.id, tokenUser: token.user_id };
   }
 
   /** Current version, after recording any edits still waiting on the debounce. */
@@ -677,6 +692,18 @@ export function createCore(db: Db, options: Options) {
         return json(200, { tokens });
       }
 
+      case 'POST projects/:id/jump': {
+        // Any member, for their own games: it moves a conversation, it changes nothing in the project.
+        const { path, key } = await readBody(request);
+        if (typeof path !== 'string' || !validPath(path) || typeof key !== 'string' || !validKey(key)) throw new HttpError(400, 'A jump needs the path of a dialogue file and the key of a line in it');
+        jumps.set(`${project.id}/${user.id}`, { path, key, seq: ++jumpSeq, at: Date.now() });
+        // How many of the asker's games will hear: those waiting now, or one that was a moment ago and will ask again.
+        const waitingNow = [...(waiting.get(project.id)?.values() ?? [])].filter((holder) => holder === user.id).length;
+        const games = waitingNow || (Date.now() - (lastWait.get(`${project.id}/${user.id}`) ?? 0) < 10_000 ? 1 : 0);
+        wake(project.id);
+        return json(200, { games });
+      }
+
       case 'POST projects/:id/tokens': {
         const { label, shared } = await readBody(request);
         if (typeof label !== 'string' || label.trim().length === 0 || label.length > 80) throw new HttpError(400, 'Label must be 1-80 characters');
@@ -776,19 +803,24 @@ export function createCore(db: Db, options: Options) {
       const given = url.searchParams.get('after') ?? '';
       const after = Number(given);
       if (!/^\d{1,12}$/.test(given)) throw new HttpError(400, '"after" is the version you have');
-      if (currentVersion(project) <= after) {
-        const waiters = waiting.get(project.id) ?? new Set<() => void>();
+      // A game also says the last jump it took, and hears of a newer one asked for by the person whose token it reads with.
+      if (project.tokenUser !== null) lastWait.set(`${project.id}/${project.tokenUser}`, Date.now());
+      const seenJump = Number(/^\d{1,16}$/.test(url.searchParams.get('jump') ?? '') ? url.searchParams.get('jump') : 0);
+      if (currentVersion(project) <= after && !jumpFor(project.id, project.tokenUser, seenJump)) {
+        const waiters = waiting.get(project.id) ?? new Map<() => void, number | null>();
         if (waiters.size >= MAX_WAITING) throw new HttpError(429, 'Too many readers are waiting on this project. Ask for the manifest now and then instead.');
         waiting.set(project.id, waiters);
         await new Promise<void>((resolve) => {
           const done = (): void => { clearTimeout(timer); waiters.delete(done); if (waiters.size === 0) waiting.delete(project.id); resolve(); };
           const timer = setTimeout(done, options.waitMs ?? 25_000);
-          waiters.add(done);
+          waiters.set(done, project.tokenUser);
           request.signal?.addEventListener('abort', done);
         });
       }
       const now = db.prepare('SELECT version FROM projects WHERE id = ?').get(project.id) as { version: number } | undefined;
-      return json(200, { version: now?.version ?? after });
+      if (project.tokenUser !== null) lastWait.set(`${project.id}/${project.tokenUser}`, Date.now());
+      const jump = jumpFor(project.id, project.tokenUser, seenJump);
+      return json(200, { version: now?.version ?? after, ...(jump ? { jump } : {}) });
     }
     let version = requestedVersion(project, url.searchParams);
 
