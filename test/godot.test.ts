@@ -448,7 +448,7 @@ test('every way a value can be missing gets its own explanation', { skip: !hasGo
 
   // Set up, but the server cannot be used.
   assert.match((await explained({ ...cloud, BEEDUCK_SERVER: 'http://127.0.0.1:9' }, 'data/enemies2.json', 'slime')).text, /could not reach http:\/\/127\.0\.0\.1:9, and nothing was fetched earlier/);
-  assert.match((await explained({ ...cloud, BEEDUCK_TOKEN: `bd_${projectId}_${'0'.repeat(48)}` }, 'data/enemies2.json', 'slime')).text, /refused the read token.*Make a new one in the app's Access panel/);
+  assert.match((await explained({ ...cloud, BEEDUCK_TOKEN: `bd_${projectId}_${'0'.repeat(48)}` }, 'data/enemies2.json', 'slime')).text, /refused the read token.*Choose Connect on the BeeDuck tab in the editor to get a new one/);
   assert.match((await explained({ ...cloud, BEEDUCK_SOURCE: 'snapshot:nope' }, 'data/enemies2.json', 'slime')).text, /no snapshot named "nope"/);
 
   // Connected, but the thing asked for is not there or cannot be used.
