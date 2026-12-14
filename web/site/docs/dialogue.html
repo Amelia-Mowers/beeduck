@@ -21,8 +21,10 @@
   <main class="doc">
     <p class="docnav"><a href="/docs/godot">Get started</a><a href="/docs/godot-reference">Addon reference</a><a href="/docs/dialogue" aria-current="page">Dialogue</a><a href="/docs/releases">Releases and playtests</a><a href="/docs/self-hosting">Run your own server</a></p>
     <h1>Dialogue</h1>
-    <p class="intro">BeeDuck Talk is a dialogue language for files ending in <code>.bdtalk</code>. You write conversations in the BeeDuck editor, the game plays them, and you can edit a conversation while the game is in the middle of it: the game keeps its place. It needs version 0.3 of the Godot addon.</p>
-    <p>On this page: <a href="#first">a first conversation</a> · <a href="#writing">writing</a> · <a href="#code">conditions, values and changes</a> · <a href="#game">in the game</a> · <a href="#box">a dialogue box</a> · <a href="#saving">saving</a> · <a href="#live">editing live and jumping to a line</a> · <a href="#keys">keys</a> · <a href="#problems">problems</a> · <a href="#release">releases</a> · <a href="#dm">coming from Dialogue Manager</a> · <a href="#limits">not there yet</a></p>
+    <p class="intro">BeeDuck Talk is a dialogue language for files ending in <code>.bdtalk</code>. You write conversations in the BeeDuck editor, the game plays them, and you can edit a conversation while the game is in the middle of it: the game keeps its place. It needs version 0.3 or later of the Godot addon.</p>
+    <nav class="onpage" aria-label="On this page"><b>On this page</b><ul>
+      <li><a href="#first">A first conversation</a></li><li><a href="#names">Giving dialogue your game’s objects</a></li><li><a href="#writing">Writing</a></li><li><a href="#code">Expressions</a></li><li><a href="#game">In the game</a></li><li><a href="#box">A dialogue box</a></li><li><a href="#saving">Saving</a></li><li><a href="#live">Editing live and jumping to a line</a></li><li><a href="#keys">Keys</a></li><li><a href="#problems">Problems</a></li><li><a href="#release">Releases</a></li><li><a href="#dm">Coming from Dialogue Manager</a></li><li><a href="#limits">Not there yet</a></li>
+    </ul></nav>
 
     <h2 id="first">A first conversation</h2>
     <ol>
@@ -41,6 +43,35 @@ Guard: Move along.</code></pre></li>
       <li>Run the game. The guard speaks; Space, Enter or a click goes on; the choices are buttons.</li>
       <li>With the game still running, change “Halt.” in the editor. The line on screen changes.</li>
     </ol>
+
+    <h2 id="names">Giving dialogue your game’s objects</h2>
+    <p>Dialogue reads and changes your game through names: <code>{{player.gold}}</code> shows a value, <code>if guard.trust &gt; 2</code> tests one, <code>$&gt; main.shake_camera()</code> calls a function. A conversation knows only the names you give it. There are three ways to give one.</p>
+    <table>
+      <tr><th>Way</th><th>Who can use the name</th></tr>
+      <tr><td><code>BeeDuck.register_name("main", self)</code></td><td>Every conversation, from then on.</td></tr>
+      <tr><td><code>gate.start("gate", { "guard": $Guard })</code></td><td>That one conversation.</td></tr>
+      <tr><td>An autoload</td><td>Every conversation, by the autoload’s own name. Nothing to register.</td></tr>
+    </table>
+    <p>To reach your game’s top-level functions from any dialogue, register the node that has them, once, when it is ready:</p>
+<pre><code class="lang-gdscript"># main.gd, on the game's main node
+func _ready() -&gt; void:
+    BeeDuck.register_name("main", self)
+    BeeDuck.register_name("player", $Player)
+    # A Dictionary works too.
+    BeeDuck.register_name("flags", flags)
+
+func _exit_tree() -&gt; void:
+    BeeDuck.unregister_name("main")
+    BeeDuck.unregister_name("player")</code></pre>
+<pre><code class="lang-talk">Guard: You have {{player.gold}} gold.
+$&gt; main.shake_camera()
+$&gt; main.score += 10</code></pre>
+    <ul>
+      <li>A name can stand for a node, any other object, or a Dictionary.</li>
+      <li>When two ways give the same name, the one passed to <code>start()</code> wins, then the registered one, then the autoload.</li>
+      <li>A name nobody gave is reported when the line runs: <i>"guard" is not a name this conversation knows.</i></li>
+      <li>The examples on this page use <code>player</code>, <code>guard</code>, <code>toll</code>, <code>gate</code> and <code>flags</code>. To try one, give those names first.</li>
+    </ul>
 
     <h2 id="writing">Writing</h2>
     <p>A file is read from the top, one line at a time. Each line is one of the things below.</p>
@@ -130,20 +161,14 @@ $&gt; gate.open()</code></pre>
       <li>A line starting with <code>#</code> is a comment.</li>
     </ul>
 
-    <h2 id="code">Conditions, values and changes are GDScript</h2>
-    <p>What is inside <code>{{ }}</code>, after <code>if</code> and <code>elif</code>, inside <code>[if ]</code> and <code>[show_if ]</code>, and after <code>$&gt;</code> is a GDScript expression, run by Godot in your game. BeeDuck does not keep any state for a conversation: what a conversation knows and changes is your game’s own objects.</p>
-
-    <h3>Names</h3>
-    <p>A name in an expression is looked up in this order:</p>
-    <ol>
-      <li>Names given to this conversation: <code>gate.start("gate", { "guard": $Guard, "toll": toll })</code>.</li>
-      <li>Names registered for every conversation: <code>BeeDuck.register_name("player", player)</code>. Take one away with <code>BeeDuck.unregister_name("player")</code>.</li>
-      <li>Autoloads, by their own names. They need no registering.</li>
-    </ol>
+    <h2 id="code">Expressions: conditions, values and changes</h2>
+    <p>What is inside <code>{{ }}</code>, after <code>if</code> and <code>elif</code>, inside <code>[if ]</code> and <code>[show_if ]</code>, and after <code>$&gt;</code> is one GDScript expression: what you could write on the right of an <code>=</code>. Godot runs it in your game. BeeDuck does not keep any state for a conversation: what a conversation knows and changes is your game’s own objects, under the <a href="#names">names you gave it</a>.</p>
     <ul>
-      <li>A name can stand for a node, any other object, or a Dictionary. Dots read properties and Dictionary entries alike: <code>flags.met_guard</code>.</li>
+      <li>Dots read properties and Dictionary entries alike: <code>flags.met_guard</code>.</li>
       <li>Methods can be called: <code>player.has_item("key")</code>. So can GDScript’s own functions: <code>max(player.gold, 10)</code>, <code>str(…)</code>.</li>
-      <li>Nothing else can be named: not <code>OS</code>, not <code>FileAccess</code>, not <code>load()</code>, not the scene tree. What a conversation can reach is what you gave it.</li>
+      <li>One value or another: <code>{{"key" if count == 1 else "keys"}}</code>.</li>
+      <li><b>A Dictionary entry that is not there is an error</b>, not false. For a flag that may not be set yet, write <code>flags.get("met_guard", false)</code>.</li>
+      <li>An expression starts from a name you gave. <code>OS</code>, <code>FileAccess</code> and <code>load()</code> are not names a conversation knows. What you do give it, it can use in full: a node gives its children and the scene tree with it.</li>
     </ul>
 
     <h3>Changes</h3>
@@ -184,8 +209,10 @@ func talk_to_guard() -&gt; void:
 func show_line(line: Dictionary) -&gt; void:
     name_label.text = line.speaker
     text_label.text = line.text
-    portrait.texture = portraits.get(line.tags[0]) if line.tags else null
-    show_buttons(line.choices)          # each has .text, .key and .allowed
+    # A choice has .text, .key and .allowed.
+    show_buttons(line.choices)
+    if line.tags:
+        portrait.texture = portraits.get(line.tags[0])
 
 func _on_next_pressed() -&gt; void:
     run.advance()
@@ -205,7 +232,12 @@ func _on_choice_pressed(choice: Dictionary) -&gt; void:
       <tr><td><code>has_line(key)</code></td><td>Whether a line with that key is in the file.</td></tr>
       <tr><td><code>sections</code></td><td>The whole file as a tree of Dictionaries and Arrays, for a game that wants to walk it itself.</td></tr>
       <tr><td><code>problems</code></td><td>What is wrong with the newest text, if anything.</td></tr>
+      <tr><td><code>expression_problems()</code></td><td>Expressions in the file that Godot cannot read.</td></tr>
+      <tr><td><code>runs()</code></td><td>The conversations from this file that are in progress.</td></tr>
+      <tr><td><code>set_text(text)</code></td><td>Gives new text to a dialogue made with <code>from_text()</code>. Conversations in progress keep their place.</td></tr>
+      <tr><td><code>path</code></td><td>The file’s path, or "" for one made from text.</td></tr>
       <tr><td><code>changed</code></td><td>A signal: a new version of the file is in use.</td></tr>
+      <tr><td><code>run_moved(key)</code></td><td>A signal: a conversation from this file showed a line, or ended ("").</td></tr>
     </table>
 
     <h3>BeeDuckTalkRun: a conversation in progress</h3>
@@ -214,7 +246,7 @@ func _on_choice_pressed(choice: Dictionary) -&gt; void:
       <tr><td><code>begin()</code></td><td>Shows the first line. Call it after connecting to the signals.</td></tr>
       <tr><td><code>advance()</code></td><td>Goes on to what follows. Does nothing, and returns false, if the line has choices, the run is waiting, or it is over.</td></tr>
       <tr><td><code>choose(choice)</code></td><td>Takes a choice: its place in <code>line.choices</code>, its key, or the choice itself.</td></tr>
-      <tr><td><code>stop()</code></td><td>Ends the conversation now.</td></tr>
+      <tr><td><code>stop(reason)</code></td><td>Ends the conversation now. The reason, if you give one, is what <code>ended</code> carries.</td></tr>
       <tr><td><code>jump_to(key)</code></td><td>Goes straight to a line and shows it.</td></tr>
       <tr><td><code>line_shown(line)</code></td><td>A line to show.</td></tr>
       <tr><td><code>line_changed(line)</code></td><td>The line on screen was edited: show it again.</td></tr>
@@ -222,6 +254,7 @@ func _on_choice_pressed(choice: Dictionary) -&gt; void:
       <tr><td><code>ended(reason)</code></td><td>Over. The reason is empty unless something went wrong.</td></tr>
       <tr><td><code>problem(message)</code></td><td>An expression failed.</td></tr>
       <tr><td><code>line</code>, <code>waiting</code>, <code>finished</code>, <code>position</code></td><td>The same things, to read at any time.</td></tr>
+      <tr><td><code>talk</code></td><td>The <code>BeeDuckTalk</code> the conversation is from.</td></tr>
     </table>
     <p>A line is a Dictionary:</p>
     <table>
@@ -249,14 +282,18 @@ await box.finished</code></pre>
     </ul>
 
     <h2 id="saving">Saving and loading</h2>
-<pre><code class="lang-gdscript">save["talk"] = run.position                    # an Array of keys
-…
+<pre><code class="lang-gdscript"># Saving: the position is an Array of keys.
+save["talk"] = run.position
+
+# Loading: begin() shows the line it was on.
 run = gate.start_at(save["talk"], { "guard": $Guard })
-run.begin()                                    # shows the line it was on</code></pre>
+run.begin()</code></pre>
     <ul>
       <li>The position is the key of the line on screen, after the keys of any <code>=&gt;&lt;</code> the conversation is inside.</li>
       <li>It survives edits to the file, because keys do.</li>
       <li>If the line has since been deleted, the run ends at once with a reason.</li>
+      <li>The position does not say which file it is in, and the names are your game’s own objects: save both yourself.</li>
+      <li>A dialogue made with <code>from_text()</code> from text without keys has no lasting positions: its lines are known by their line numbers.</li>
     </ul>
 
     <h2 id="live">Editing while the game is talking</h2>

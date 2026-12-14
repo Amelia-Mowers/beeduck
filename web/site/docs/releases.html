@@ -23,19 +23,24 @@
     <h1>Releases and playtests</h1>
     <p class="intro">A game in development reads from the cloud. A released game must not: it reads a copy of the content kept in the game’s own folder. This page covers making that copy, and pinning a playtest build to a fixed point.</p>
 
-    <h2>Why a local copy</h2>
+    <nav class="onpage" aria-label="On this page"><b>On this page</b><ul>
+      <li><a href="#why">Why a local copy</a></li><li><a href="#install">Install the tool</a></li><li><a href="#pull">Pull the content</a></li><li><a href="#commands">Every command</a></li><li><a href="#create">Start from files you have</a></li><li><a href="#release">Before each release</a></li><li><a href="#playtests">Playtest builds</a></li><li><a href="#good">Trying risky changes</a></li>
+    </ul></nav>
+
+    <h2 id="why">Why a local copy</h2>
     <ul>
       <li>An exported game never uses the network or the read token. This is built into the addon and cannot be switched on.</li>
       <li>The copy is ordinary files in your game’s folder, committed with the game. A release is then exactly what was committed.</li>
     </ul>
 
-    <h2>Install the command-line tool</h2>
+    <h2 id="install">Install the command-line tool</h2>
     <p>The tool needs <a href="https://nodejs.org">Node.js</a> 24 or later. Get the BeeDuck source and make a short name for the tool:</p>
 <pre><code class="lang-sh">git clone https://github.com/Amelia-Mowers/beeduck
 cd beeduck &amp;&amp; npm install
 alias beeduck="node $PWD/cli/beeduck.ts"</code></pre>
+    <p>The alias lasts until the terminal is closed. To keep it, put that last line, with the folder written out in place of <code>$PWD</code>, in your shell’s start-up file (<code>~/.bashrc</code> or <code>~/.zshrc</code>).</p>
 
-    <h2>Pull the content</h2>
+    <h2 id="pull">Pull the content</h2>
     <p>Run these in your game’s folder, the one with <code>project.godot</code>. If you set up the addon on the BeeDuck tab, the first two are already done: skip to <code>status</code>.</p>
 <pre><code class="lang-sh">beeduck init --project &lt;project id&gt;
 beeduck login
@@ -44,11 +49,23 @@ beeduck pull</code></pre>
     <table>
       <tr><th>Command</th><th>Does</th></tr>
       <tr><td><code>beeduck init --project</code></td><td>Writes <code>beeduck.json</code> and adds <code>.beeduck-token</code> to <code>.gitignore</code>. Add <code>--server &lt;address&gt;</code> if you host your own server, and <code>--dir &lt;folder&gt;</code> to put the copy somewhere other than <code>content</code>.</td></tr>
-      <tr><td><code>beeduck login</code></td><td>Gets a read token without copying one. It prints a page address and a code; you open the page signed in as yourself, check the code matches, and approve. Anyone in the project can do this for their own computer; the token is theirs, and stops working if they leave the project. The token is saved in <code>.beeduck-token</code> and never shown. On a build machine, set <code>BEEDUCK_TOKEN</code> instead, or save a token from the Access panel with <code>beeduck trust --token &lt;token&gt;</code>.</td></tr>
+      <tr><td><code>beeduck login</code></td><td>Gets a read token without copying one. It opens a page in your browser and shows a code; signed in as yourself, you check the code matches and approve. With <code>--no-browser</code>, or when it is not run in a terminal, it prints the page’s address instead. Anyone in the project can do this for their own computer; the token is theirs, and stops working if they leave the project. The token is saved in <code>.beeduck-token</code> and never shown. On a build machine, set <code>BEEDUCK_TOKEN</code> instead, or save a token from the Access panel with <code>beeduck trust --token &lt;token&gt;</code>.</td></tr>
       <tr><td><code>beeduck status</code></td><td>Lists what changed in the project since the last pull and what you edited locally. Changes nothing.</td></tr>
       <tr><td><code>beeduck pull</code></td><td>Writes the files into <code>content/</code> and records each file’s version and checksum in <code>beeduck.lock</code>.</td></tr>
     </table>
-    <h3>Start from files you already have</h3>
+    <h3 id="commands">Every command</h3>
+    <table>
+      <tr><th>Command</th><th>Options</th></tr>
+      <tr><td><code>beeduck init --project &lt;id&gt;</code></td><td><code>--server &lt;address&gt;</code>, <code>--dir &lt;folder&gt;</code></td></tr>
+      <tr><td><code>beeduck init --create [name]</code></td><td><code>--server &lt;address&gt;</code>, <code>--dir &lt;folder&gt;</code>, <code>--no-browser</code></td></tr>
+      <tr><td><code>beeduck login</code></td><td><code>--no-browser</code></td></tr>
+      <tr><td><code>beeduck trust</code></td><td>Records that the saved token is for the server <code>beeduck.json</code> names now. <code>--token &lt;token&gt;</code> saves a token made in the Access panel.</td></tr>
+      <tr><td><code>beeduck status</code></td><td><code>--snapshot &lt;name&gt;</code> or <code>--version &lt;number&gt;</code>: compare against that, not the newest.</td></tr>
+      <tr><td><code>beeduck pull</code></td><td><code>--snapshot &lt;name&gt;</code> or <code>--version &lt;number&gt;</code>, <code>--force</code></td></tr>
+      <tr><td><code>beeduck help</code></td><td>Prints this list.</td></tr>
+    </table>
+
+    <h3 id="create">Start from files you already have</h3>
     <p>If the game already has a folder of content and no BeeDuck project yet, one command makes the project from the folder:</p>
 <pre><code class="lang-sh">beeduck init --create "Warlord"</code></pre>
     <ul>
@@ -68,7 +85,7 @@ beeduck pull</code></pre>
       <li><b>The token goes to one server.</b> <code>beeduck trust</code> records, on your computer, the server the token is for. If <code>beeduck.json</code> later names a different server, the tool stops and sends nothing until you run <code>beeduck trust</code> again. Servers must use HTTPS unless they run on your own computer. The tool also refuses to write or delete through a link (symlink) in the content folder.</li>
     </ul>
 
-    <h2>Before each release</h2>
+    <h2 id="release">Before each release</h2>
     <ol>
       <li>In the app, open the <b>Snapshots</b> panel and tag the project, for example <code>release-1.2</code>.</li>
       <li>In the game’s folder, run <code>beeduck pull --snapshot release-1.2</code>.</li>
@@ -76,7 +93,7 @@ beeduck pull</code></pre>
     </ol>
     <p>The export contains the content as it was at that tag. Later edits in the app do not reach it.</p>
 
-    <h2>Playtest builds</h2>
+    <h2 id="playtests">Playtest builds</h2>
     <p>A playtest should not change under the players while writers keep working. Pin it to a snapshot:</p>
     <ol>
       <li>In the app, tag a snapshot, for example <code>playtest-3</code>.</li>
@@ -84,8 +101,14 @@ beeduck pull</code></pre>
     </ol>
     <p>The game loads that snapshot once and stays on it. This works for a game run from the Godot editor. Every exported build, debug or release, reads the local copy, so for a playtest you hand out, pull the snapshot and export, as for a release.</p>
 
-    <h2>Trying risky changes</h2>
-    <p>The two “last good” sources keep a build away from content that has not been checked. A game on the cloud source reports whether each file parsed and passed the game’s own checks; a game started with <code>-- --beeduck-source=good</code> loads, for each file, the newest version that passed. <code>good-project</code> loads the newest project version in which every file passed.</p>
+    <h2 id="good">Trying risky changes</h2>
+    <p>The two “last good” sources keep a game away from content that has not been checked.</p>
+    <ul>
+      <li>A game on the cloud source reports whether each file parsed and passed the game’s own checks.</li>
+      <li>A game started with <code>-- --beeduck-source=good</code> loads, for each file, the newest version that passed.</li>
+      <li><code>good-project</code> loads the newest project version in which every file passed.</li>
+      <li>Nobody needs a game open for the checks to happen: a <a href="/docs/godot-reference#check">build machine can run them</a>.</li>
+    </ul>
   </main>
 
   <footer><span>BeeDuck is open source.</span> <a href="https://github.com/Amelia-Mowers/beeduck">github.com/Amelia-Mowers/beeduck</a> <span class="legal"><a href="/privacy">Privacy</a><a href="/terms">Terms</a></span></footer>
