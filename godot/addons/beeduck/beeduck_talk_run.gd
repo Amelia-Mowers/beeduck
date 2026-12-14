@@ -1,0 +1,381 @@
+class_name BeeDuckTalkRun extends RefCounted
+## One conversation in progress. Made by [method BeeDuckTalk.start].
+##
+## The run shows one line at a time and waits: call [method advance], or
+## [method choose] when the line has choices. It draws nothing; connect to its
+## signals and show the line however the game shows dialogue.
+##
+## While someone edits the file, the run keeps its place. If the line on
+## screen is edited, [signal line_changed] says so. If it is deleted, the run
+## goes back to the line before it and shows that again.
+
+## A line to show: [code]{ "key", "speaker", "text", "tags", "choices", "section" }[/code].
+## Each choice is [code]{ "key", "text" }[/code]; choices whose condition is false are left out.
+signal line_shown(line: Dictionary)
+## The line on screen was edited, or its choices were: show it again.
+signal line_changed(line: Dictionary)
+## A [code]$>[/code] line started something that takes time (true), or it finished (false).
+## While waiting, [method advance] and [method choose] do nothing.
+signal waiting_changed(waiting: bool)
+## The conversation is over. [param reason] is "" when it simply ended.
+signal ended(reason: String)
+## An expression failed. The conversation carries on: a condition counts as
+## false, a value is left as written, a mutation is skipped.
+signal problem(message: String)
+
+var talk: BeeDuckTalk
+## The line being shown; empty before [method begin] and after the end.
+var line: Dictionary = {}
+var waiting: bool = false
+var finished: bool = false
+## Where the conversation is, to keep in a save file and hand to
+## [method BeeDuckTalk.start_at]: the key of the line on screen, after the
+## keys of any jump-and-returns it is inside.
+var position: Array:
+	get:
+		var keys: Array = _stack.duplicate()
+		if not line.is_empty():
+			keys.append(line["key"])
+		return keys
+
+var _names: Lookup
+var _program: Dictionary
+var _stack: Array = []
+var _start_section: String
+var _start_keys: Array
+var _id: int = -1
+var _choice_firsts: Array = []
+var _busy: bool = false
+var _stale: bool = false
+var _begun: bool = false
+
+
+## Resolves the names an expression uses: this conversation's own, then the
+## registered ones, then autoloads.
+class Lookup extends RefCounted:
+	var locals: Dictionary = {}
+	var missing: Array = []
+
+	func _get(property: StringName) -> Variant:
+		var name := String(property)
+		if locals.has(name):
+			return locals[name]
+		if BeeDuckTalk.registered.has(name):
+			return BeeDuckTalk.registered[name]
+		if ProjectSettings.has_setting("autoload/" + name):
+			var loop: MainLoop = Engine.get_main_loop()
+			if loop is SceneTree:
+				var node: Node = loop.root.get_node_or_null(name)
+				if node:
+					return node
+		if name != "script":
+			missing.append(name)
+		return null
+
+
+func _init(from: BeeDuckTalk, names: Dictionary, section: String, keys: Array) -> void:
+	talk = from
+	_program = talk._program
+	_names = Lookup.new()
+	_names.locals = names
+	_start_section = section
+	_start_keys = keys
+	talk.changed.connect(_on_changed)
+
+
+## Show the first line. Call this after connecting to the signals.
+func begin() -> void:
+	if _begun:
+		return
+	_begun = true
+	if not _start_keys.is_empty():
+		var keys: Array = _start_keys.duplicate()
+		var key: String = keys.pop_back()
+		_stack = keys
+		if not _program["keys"].has(key):
+			_end("The line this conversation was on is no longer in %s." % _where())
+			return
+		_show(_program["keys"][key], false)
+		return
+	if not _program["starts"].has(_start_section):
+		_end("There is no section named %s in %s." % [_start_section, _where()])
+		return
+	_go(_program["starts"][_start_section])
+
+
+## Go on to what follows the line on screen. Returns false, and does nothing,
+## if the line has choices, if the run is waiting, or if it is over.
+func advance() -> bool:
+	if finished or waiting or _busy or line.is_empty() or not line["choices"].is_empty():
+		return false
+	_go(_program["nodes"][_id]["next"])
+	return true
+
+
+## Take one of the choices of the line on screen: its place in
+## [code]line.choices[/code], its key, or the choice itself.
+func choose(choice: Variant) -> bool:
+	if finished or waiting or _busy or line.is_empty():
+		return false
+	var index: int = -1
+	if choice is int:
+		index = choice
+	else:
+		var key: Variant = choice.get("key") if choice is Dictionary else choice
+		for i: int in line["choices"].size():
+			if line["choices"][i]["key"] == key:
+				index = i
+	if index < 0 or index >= _choice_firsts.size():
+		return false
+	_go(_choice_firsts[index])
+	return true
+
+
+## End the conversation now.
+func stop(reason: String = "") -> void:
+	_end(reason)
+
+
+func _where() -> String:
+	return talk.path if talk.path != "" else "this dialogue"
+
+
+func _set_waiting(value: bool) -> void:
+	if waiting != value:
+		waiting = value
+		waiting_changed.emit(value)
+
+
+func _fail(message: String, at: int) -> void:
+	var said: String = "%s line %d: %s" % [_where(), at + 1, message]
+	push_warning("BeeDuck Talk: " + said)
+	problem.emit(said)
+
+
+func _end(reason: String) -> void:
+	if finished:
+		return
+	finished = true
+	line = {}
+	_id = -1
+	_set_waiting(false)
+	if talk.changed.is_connected(_on_changed):
+		talk.changed.disconnect(_on_changed)
+	ended.emit(reason)
+
+
+## Walk from one step to the next until there is a line to show or nothing left.
+func _go(id: int) -> void:
+	_busy = true
+	while not finished:
+		if id < 0:
+			# The end of a section: back to whoever jumped here meaning to return, or the end.
+			id = _return()
+			if id < 0:
+				_end("")
+			continue
+		var node: Dictionary = _program["nodes"][id]
+		match node["kind"]:
+			"line", "choices":
+				if _show(id, false):
+					break
+				id = node["next"]  # choices that are all hidden: nothing to stop for
+			"mutation":
+				await _mutate(node["code"], node["line"])
+				id = node["next"]
+			"if":
+				var chosen: int = node["next"]
+				for branch: Dictionary in node["branches"]:
+					if branch["code"] == null or _true(branch["code"], branch["line"]):
+						chosen = branch["first"]
+						break
+				id = chosen
+			"jump":
+				if node["target"] == "END":
+					if node["all"]:
+						_stack.clear()
+					id = -1
+				elif not _program["starts"].has(node["target"]):
+					_end("There is no section named %s in %s." % [node["target"], _where()])
+				else:
+					if node["returns"]:
+						_stack.append(node["key"])
+					id = _program["starts"][node["target"]]
+	_busy = false
+	if _stale:
+		_stale = false
+		_adopt()
+
+
+## Where to carry on after a jump-and-return, or -1 if there is none to go back to.
+func _return() -> int:
+	while not _stack.is_empty():
+		var key: String = _stack.pop_back()
+		# A way back that was deleted while the player was away is dropped: one level further up.
+		if _program["returns"].has(key):
+			return _program["nodes"][_program["returns"][key]]["next"]
+	return -1
+
+
+## Show a step. False if there was nothing to show (choices with none on offer).
+func _show(id: int, again: bool) -> bool:
+	var node: Dictionary = _program["nodes"][id]
+	var shown: Dictionary = _render(node)
+	if node["kind"] == "choices" and shown["choices"].is_empty():
+		return false
+	_id = id
+	_choice_firsts = shown["_firsts"]
+	shown.erase("_firsts")
+	var same: bool = again and shown == line
+	line = shown
+	if again:
+		if not same:
+			line_changed.emit(line)
+	else:
+		line_shown.emit(line)
+	return true
+
+
+func _render(node: Dictionary) -> Dictionary:
+	var choices: Array = []
+	var firsts: Array = []
+	for choice: Dictionary in node["choices"]:
+		if choice["code"] == null or _true(choice["code"], choice["line"]):
+			choices.append({ "key": choice["key"], "text": _fill(choice["text"], choice["line"]) })
+			firsts.append(choice["first"])
+	return {
+		"key": node["key"], "speaker": node["speaker"], "text": _fill(node["text"], node["line"]),
+		"tags": node["tags"].duplicate(), "choices": choices, "section": node["section"], "_firsts": firsts,
+	}
+
+
+## A text with each {{ }} replaced by its value.
+func _fill(text: String, at: int) -> String:
+	var out: String = ""
+	var from: int = 0
+	var open: int = text.find("{{")
+	while open >= 0:
+		var close: int = text.find("}}", open + 2)
+		if close < 0:
+			break
+		var result: Array = _eval(text.substr(open + 2, close - open - 2).strip_edges(), at)
+		out += text.substr(from, open - from) + (str(result[1]) if result[0] else text.substr(open, close + 2 - open))
+		from = close + 2
+		open = text.find("{{", from)
+	return out + text.substr(from)
+
+
+func _true(code: String, at: int) -> bool:
+	var result: Array = _eval(code, at)
+	return result[0] and bool(result[1])
+
+
+## The value of an expression: [ok, value].
+func _eval(code: String, at: int) -> Array:
+	var expression: Expression = talk._expression(code)
+	if expression == null:
+		_fail("Godot cannot read \"%s\"." % code, at)
+		return [false, null]
+	_names.missing.clear()
+	var value: Variant = expression.execute([], _names, false)
+	if expression.has_execute_failed():
+		if not _names.missing.is_empty():
+			_fail("\"%s\" is not a name this conversation knows. Pass it to start(), register it with BeeDuck.register_name(\"%s\", ...), or make it an autoload." % [_names.missing[0], _names.missing[0]], at)
+		else:
+			_fail("\"%s\" failed: %s" % [code, expression.get_error_text()], at)
+		return [false, null]
+	return [true, value]
+
+
+## Wait for a value that is a function still running, holding the conversation meanwhile.
+func _settle(value: Variant) -> Variant:
+	if value is Object and is_instance_valid(value) and value.get_class() == "GDScriptFunctionState":
+		_set_waiting(true)
+		value = await value.completed
+		_set_waiting(false)
+	return value
+
+
+## Carry out a $> line: a call, or setting something.
+func _mutate(code: String, at: int) -> void:
+	var parts: Dictionary = BeeDuckTalk.split_assignment(code)
+	if parts.is_empty():
+		var called: Array = _eval(code, at)
+		if called[0]:
+			await _settle(called[1])
+		return
+	var result: Array = _eval(parts["right"], at)
+	if not result[0]:
+		return
+	var value: Variant = await _settle(result[1])
+	var target: Dictionary = BeeDuckTalk.split_target(parts["left"])
+	var owner: Variant = _names.locals
+	var key: Variant = target.get("name")
+	if target.has("owner"):
+		var found: Array = _eval(target["owner"], at)
+		if not found[0]:
+			return
+		owner = found[1]
+		if target.has("index"):
+			var index: Array = _eval(target["index"], at)
+			if not index[0]:
+				return
+			key = index[1]
+	elif not _names.locals.has(key):
+		_fail("\"%s\" cannot be set here. Set something inside an object, as in guard.trust = 1, or pass \"%s\" to start()." % [key, key], at)
+		return
+	if owner == null or (owner is Object and not is_instance_valid(owner)):
+		_fail("\"%s\" is nothing, so nothing in it can be set." % target.get("owner", ""), at)
+		return
+	if owner is Object and not ((key is String or key is StringName) and key in owner):
+		_fail("\"%s\" has no \"%s\" to set." % [target["owner"], key], at)
+		return
+	if owner is Dictionary and parts["op"] != "=" and not owner.has(key):
+		_fail("\"%s\" has no \"%s\" yet, so %s has nothing to work on." % [target.get("owner", "this conversation"), key, parts["op"]], at)
+		return
+	match parts["op"]:
+		"=": owner[key] = value
+		"+=": owner[key] = owner[key] + value
+		"-=": owner[key] = owner[key] - value
+		"*=": owner[key] = owner[key] * value
+		"/=": owner[key] = owner[key] / value
+
+
+func _on_changed() -> void:
+	if finished:
+		return
+	# In the middle of a slow $> the steps being walked are the old ones; take the new at the next line.
+	if _busy:
+		_stale = true
+	else:
+		_adopt()
+
+
+## Take the file's new version, keeping the conversation's place.
+func _adopt() -> void:
+	var old: Dictionary = _program
+	_program = talk._program
+	if finished or line.is_empty():
+		return
+	var key: String = line["key"]
+	if _program["keys"].has(key):
+		_show(_program["keys"][key], true)
+		return
+	# The line on screen was deleted: back to the nearest line before it that is still there,
+	# or on to the next one if it was the first of its section.
+	var order: Array = old["order"]
+	var at: int = -1
+	for i: int in order.size():
+		if order[i]["key"] == key:
+			at = i
+	if at >= 0:
+		var section: String = order[at]["section"]
+		for i: int in range(at - 1, -1, -1):
+			if order[i]["section"] == section and _program["keys"].has(order[i]["key"]):
+				_show(_program["keys"][order[i]["key"]], false)
+				return
+		for i: int in range(at + 1, order.size()):
+			if order[i]["section"] == section and _program["keys"].has(order[i]["key"]):
+				_show(_program["keys"][order[i]["key"]], false)
+				return
+	_end("The part of %s this conversation was in was deleted." % _where())

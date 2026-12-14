@@ -553,6 +553,55 @@ test('a token is sent only to the server it was approved for, and only encrypted
   assert.match(refused.text, /http:\/\/content\.example is not HTTPS/);
 });
 
+test('talk: a conversation in the game keeps its place while the dialogue file is edited', { skip: !hasGodot }, async () => {
+  await quit();
+  const path = 'dialogue/gate.bdtalk';
+  const text = (): string => client.files.get(path)!.toString();
+  const keyOf = (line: string): string => new RegExp(`\\[([a-z0-9]{6})\\] ${line}`).exec(text())![1];
+  client.write(path, '~ gate\nGuard: Halt. You have {{purse.gold}} gold.\n- A friend.\n- Leave. => END\n');
+  await helpers.eventually(() => { assert.match(text(), /^~ gate\n\[[a-z0-9]{6}\] Guard: Halt/); });
+  const halt = keyOf('Guard: Halt');
+  launch({ PROBE_TALK: path });
+  const talked = (what: string, check: (event: any) => boolean = () => true) => (event: any) => event.kind === 'talk' && event.what === what && check(event);
+  const first = await seen('the first line, with the key the server wrote', talked('shown'));
+  assert.deepEqual([first.key, first.speaker, first.text, first.choices, first.position], [halt, 'Guard', 'Halt. You have 12 gold.', ['A friend.', 'Leave.'], [halt]]);
+
+  // A line added above and the line itself reworded: the same place, shown again.
+  let from = events.length;
+  const file = client.files.get(path)!;
+  client.doc.transact(() => {
+    file.insert(text().indexOf('Halt.'), 'Stop! ');
+    file.insert(text().indexOf('['), 'Narrator: A gate.\n');
+  });
+  const changed = await seen('the reworded line', talked('changed'), from);
+  assert.deepEqual([changed.key, changed.text], [halt, 'Stop! Halt. You have 12 gold.']);
+  assert.ok(!events.slice(from).some(talked('shown')), 'the conversation did not move');
+
+  // Text with a problem is not taken, the game says why, and the editor is told where.
+  from = events.length;
+  file.insert(file.length, '=> nowhere\n$> purse.gold +\n');
+  const report = async (): Promise<any> => (await helpers.call(server.base, 'GET', `/api/projects/${projectId}/reports?path=${path}`, { cookie })).data.report;
+  await helpers.eventually(async () => {
+    const found = await report();
+    assert.equal(found?.ok, false);
+    assert.deepEqual(found.diagnostics.map((d: any) => [d.range.start.line, d.message.replace(/:.*/, '')]), [[5, 'There is no section named nowhere in this file'], [6, 'Godot cannot read "purse.gold +"']]);
+  });
+  await seen('the problem as the game has it', status((e) => /line 6: There is no section named nowhere/.test(e.errors[path] ?? '')), from);
+
+  // The line on screen is deleted: back to the line before it.
+  from = events.length;
+  client.doc.transact(() => {
+    const at = text().indexOf('=> nowhere');
+    file.delete(at, text().length - at);
+    const start = text().indexOf(`[${halt}]`);
+    file.delete(start, text().indexOf('\n', start) + 1 - start);
+  });
+  const back = await seen('the line before the deleted one', talked('shown'), from);
+  assert.deepEqual([back.speaker, back.text, back.choices], ['Narrator', 'A gate.', ['A friend.', 'Leave.']]);
+  await helpers.eventually(async () => { assert.equal((await report())?.ok, true); });
+  await quit();
+});
+
 /** Run the addon's check scene once, as a build machine would, and collect what it said and how it ended. */
 function checkOnce(settings: Record<string, string>): Promise<{ code: number | null; out: string }> {
   const env: Record<string, string | undefined> = { ...process.env, BEEDUCK_CACHE_DIR: mkdtempSync(join(tmpdir(), 'beeduck-check-')) };

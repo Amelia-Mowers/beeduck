@@ -412,7 +412,7 @@ async function pull(cwd: string, flags: Flags, out: (line: string) => void): Pro
     pulledAt: new Date().toISOString(),
     files: Object.fromEntries(manifest.files.map((file) => [file.path, file.sha256]).sort(([a], [b]) => a.localeCompare(b))),
     types: Object.fromEntries(manifest.files
-      .map((file): [string, FileKind] => [file.path, { type: String(file.type ?? ''), format: file.format === 'json' || file.format === 'csv' ? file.format : '', live: file.live === true, ...(typeof file.schema === 'string' && file.schema ? { schema: file.schema } : {}) }])
+      .map((file): [string, FileKind] => [file.path, { type: String(file.type ?? ''), format: file.format === 'json' || file.format === 'csv' || file.format === 'talk' ? file.format : '', live: file.live === true, ...(typeof file.schema === 'string' && file.schema ? { schema: file.schema } : {}) }])
       .sort(([a], [b]) => a.localeCompare(b))),
   };
   await writeFile(join(cwd, LOCK_FILE), JSON.stringify(next, null, 2) + '\n');

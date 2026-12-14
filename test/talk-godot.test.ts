@@ -1,0 +1,47 @@
+// BeeDuck Talk in the game: the GDScript parser against the cases the editor's
+// parser is held to, and scripted conversations (talk-plays.json) through the
+// runner, live edits included. Skipped when no `godot` binary is on PATH.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const project = join(import.meta.dirname, '..', 'godot');
+const hasGodot = spawnSync('godot', ['--version']).status === 0;
+const casesPath = join(import.meta.dirname, 'talk-cases.json');
+const playsPath = join(import.meta.dirname, 'talk-plays.json');
+type Play = { name: string; expect: { said: unknown[]; state?: Record<string, unknown> } };
+
+test('talk in Godot: the same cases, and conversations that keep their place through edits', { skip: !hasGodot }, () => {
+  assert.equal(spawnSync('godot', ['--headless', '--path', project, '--import'], { timeout: 120_000 }).status, 0, 'godot --import');
+  const ran = spawnSync('godot', ['--headless', '--path', project, 'res://tests/talk_probe.tscn'], { env: { ...process.env, TALK_CASES: casesPath, TALK_PLAYS: playsPath }, encoding: 'utf8', timeout: 90_000 });
+  const lines = ran.stdout.split('\n').filter((l) => l.startsWith('BD|')).map((l) => JSON.parse(l.slice(3)));
+  assert.doesNotMatch(ran.stderr, /SCRIPT ERROR|Parse Error/, ran.stderr);
+
+  const cases = JSON.parse(readFileSync(casesPath, 'utf8')) as { name: string; sections?: unknown; problems: number; says?: string }[];
+  const parsed = lines.find((l) => l.kind === 'cases')?.parsed as { sections: unknown; problems: string[] }[];
+  assert.ok(parsed, `the probe said nothing:\n${ran.stdout}\n${ran.stderr}`);
+  cases.forEach((entry, i) => {
+    assert.equal(parsed[i].problems.length, entry.problems, `${entry.name}: ${JSON.stringify(parsed[i].problems)}`);
+    if (entry.says) assert.ok(parsed[i].problems.some((message) => message.includes(entry.says!)), `${entry.name}: ${JSON.stringify(parsed[i].problems)}`);
+    if (entry.sections) assert.deepEqual(parsed[i].sections, entry.sections, entry.name);
+  });
+
+  // The example box: a line with choices, a choice taken, the accept key, and the end.
+  const boxed = spawnSync('godot', ['--headless', '--path', project, 'res://tests/talk_box_probe.tscn'], { encoding: 'utf8', timeout: 60_000 });
+  const box = boxed.stdout.split('\n').filter((l) => l.startsWith('BD|')).map((l) => JSON.parse(l.slice(3)));
+  assert.deepEqual(box, [
+    { kind: 'box', what: 'first', speaker: 'Guard', text: 'Halt. You have 12 gold.', buttons: ['A friend.', 'Leave.'] },
+    { kind: 'box', what: 'second', text: 'Then pass, friend.', buttons: 0 },
+    { kind: 'box', what: 'finished' },
+  ], boxed.stdout + boxed.stderr);
+
+  const plays = JSON.parse(readFileSync(playsPath, 'utf8')) as Play[];
+  const played = lines.filter((l) => l.kind === 'play');
+  assert.equal(played.length, plays.length);
+  plays.forEach((play, i) => {
+    assert.deepEqual(played[i].said, play.expect.said, play.name);
+    for (const [name, value] of Object.entries(play.expect.state ?? {})) assert.deepEqual(played[i][name], value, `${play.name}: ${name}`);
+  });
+});

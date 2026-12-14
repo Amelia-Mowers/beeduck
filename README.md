@@ -422,6 +422,40 @@ above zero).
 The art is Kenney's Tiny Dungeon pack (CC0); see `godot/demo/assets/CREDITS.txt`.
 The logo is in `assets/`.
 
+### Dialogue (addon 0.3.0)
+
+BeeDuck Talk is a dialogue language for `.bdtalk` files that can be edited
+while the game is in the middle of a conversation.
+
+```
+~ gate
+Guard: [#stern] Halt. You have {{player.gold}} gold.
+- A friend.
+    $> guard.trust += 1
+    => inside
+- Leave. => END
+```
+
+- Every line a conversation can stop on carries a key, as in
+  `[k3f9x2] Guard: Halt.` The server writes the keys (`server/sync.ts`) and
+  keeps each one unique in the project; the editor hides them
+  (`web/src/talk.ts`). A game holds its place by key, so an edit above the
+  line it is on moves nothing.
+- One hand-written parser, twice: `shared/talk.ts` for the editor and the
+  server, `godot/addons/beeduck/talk_parser.gd` for the game. Both are held to
+  `test/talk-cases.json`.
+- What is inside `{{ }}`, after `if` and after `$>` is run by Godot's
+  `Expression` against the names the game gives: those passed to `start()`,
+  those registered with `BeeDuck.register_name()`, then autoloads. Nothing else
+  can be named. A `$>` that calls a function still running holds the
+  conversation until it finishes.
+- `BeeDuck.open_dialogue(path)` gives a `BeeDuckTalk`; `start(section, names)`
+  gives a `BeeDuckTalkRun` with `line_shown`, `line_changed`, `waiting_changed`
+  and `ended`. `test/talk-plays.json` is the record of what each edit does to
+  a conversation in progress.
+
+The full description is on the site: `web/site/docs/dialogue.html`.
+
 ### Scripts from the project (addon 0.2.0)
 
 `BeeDuck.load_script("scripts/abilities.gd")` returns a GDScript file of the

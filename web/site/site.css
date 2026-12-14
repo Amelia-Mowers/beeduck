@@ -86,3 +86,5 @@ nav a[aria-current="page"] { color: var(--ink); }
 
 footer .legal { float: right; display: inline-flex; gap: 16px; }
 @media (max-width: 640px) { footer .legal { float: none; display: flex; margin-top: 8px; } }
+/* Code on a doc page is there to be typed: => stays two characters, not one arrow. */
+.doc pre, .doc code { font-variant-ligatures: none; }

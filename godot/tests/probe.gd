@@ -23,8 +23,25 @@ func _ready() -> void:
 	_status()
 	for path: String in ["data/enemies.json", "data/items.csv", "dialogue/intro.txt"]:
 		_report(path)
+	if OS.get_environment("PROBE_TALK") != "":
+		_converse(OS.get_environment("PROBE_TALK"))
 	if OS.get_environment("PROBE_SCRIPT") != "":
 		_report(OS.get_environment("PROBE_SCRIPT"))
+
+
+## A conversation left on its first line, to see what edits to the file do to it.
+var talk_run: BeeDuckTalkRun
+
+func _converse(path: String) -> void:
+	BeeDuck.register_name("purse", { "gold": 12 })
+	var talk: BeeDuckTalk = BeeDuck.open_dialogue(path)
+	talk_run = talk.start()
+	var tell := func(what: String, line: Dictionary) -> void:
+		_say("talk", { "what": what, "key": line.get("key"), "speaker": line.get("speaker"), "text": line.get("text"), "choices": line.get("choices", []).map(func(c: Dictionary) -> String: return c["text"]), "position": talk_run.position, "error": BeeDuck.errors.get(path, "") })
+	talk_run.line_shown.connect(func(line: Dictionary) -> void: tell.call("shown", line))
+	talk_run.line_changed.connect(func(line: Dictionary) -> void: tell.call("changed", line))
+	talk_run.ended.connect(func(reason: String) -> void: _say("talk", { "what": "ended", "reason": reason }))
+	talk_run.begin()
 
 
 func _say(kind: String, data: Dictionary) -> void:

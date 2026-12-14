@@ -40,8 +40,8 @@ const PLUGIN_VERSION := "0.3.0"  # the same as plugin.cfg; a test holds them tog
 ## each file, how its contents are stored ("json", "csv" or "") and whether it
 ## may update live. These lists are only the fallback for a file nothing has
 ## described: a local copy that was never pulled, or an older server.
-const DEFAULT_LIVE: Array = ["json", "csv", "txt", "md", "yaml", "yml", "toml"]
-const DEFAULT_FORMATS: Dictionary = { "json": "json", "csv": "csv" }
+const DEFAULT_LIVE: Array = ["json", "csv", "txt", "md", "yaml", "yml", "toml", "bdtalk"]
+const DEFAULT_FORMATS: Dictionary = { "json": "json", "csv": "csv", "bdtalk": "talk" }
 ## Engine files are never taken live, whatever the server says about them.
 const NEVER_LIVE: Array = ["cs", "gdshader", "gdshaderinc", "tscn", "scn", "tres", "res", "gdextension"]
 
@@ -77,6 +77,7 @@ var _hashes: Dictionary = {}     # path -> sha256 of that text
 var _remote_ready: bool = false  # a remote version is in use
 var _data: Dictionary = {}       # path -> last good parsed value, updated in place
 var _relays: Dictionary = {}     # path -> BeeDuckData
+var _talks: Dictionary = {}      # path -> BeeDuckTalk
 var _checks: Dictionary = {}     # path -> Array of Callable: the game's own rules
 var _http: HTTPRequest
 var _timer: Timer
@@ -282,6 +283,39 @@ func add_check(path: String, check: Callable) -> void:
 		_refresh_data(path)
 	if _remote_ready and _files.has(path):
 		_report(version, [path])
+
+
+## A dialogue file written in BeeDuck Talk, as an object that stays current:
+## see [BeeDuckTalk]. A conversation started from it keeps its place while the
+## file is edited.
+func open_dialogue(path: String) -> BeeDuckTalk:
+	if not _talks.has(path):
+		var talk := BeeDuckTalk.new()
+		talk.path = path
+		_talks[path] = talk
+		_refresh_talk(path)
+	return _talks[path]
+
+
+## Let every conversation's expressions use [param object] by this name, as in
+## [code]{{player.gold}}[/code] or [code]$> player.gold -= 5[/code]. Autoloads
+## can be named without this. Call [method unregister_name] when the object goes.
+func register_name(name: String, object: Variant) -> void:
+	BeeDuckTalk.registered[name] = object
+
+
+func unregister_name(name: String) -> void:
+	BeeDuckTalk.registered.erase(name)
+
+
+## Give an open dialogue the file's current text. Text with a problem is not
+## taken: the last good version stays in use and [member errors] says why.
+func _refresh_talk(path: String) -> void:
+	if not _talks.has(path) or not has_file(path):
+		return
+	var talk: BeeDuckTalk = _talks[path]
+	talk.set_text(get_text(path))
+	_set_error(path, "" if talk.problems.is_empty() else "line %d: %s" % [talk.problems[0]["line"] + 1, talk.problems[0]["message"]])
 
 
 func get_data(path: String) -> Variant:
@@ -502,14 +536,14 @@ func _choose_source() -> void:
 func _clean_meta(path: String, entry: Dictionary) -> Dictionary:
 	var extension: String = path.get_extension()
 	var format: Variant = entry.get("format")
-	if not format is String or not ["", "json", "csv"].has(format):
+	if not format is String or not ["", "json", "csv", "talk"].has(format):
 		format = DEFAULT_FORMATS.get(extension, "")
 	var live: Variant = entry.get("live")
 	if not live is bool:
 		live = DEFAULT_LIVE.has(extension)
 	# The schema is another file of the project, named by its path; only data is checked against one.
 	var schema: Variant = entry.get("schema")
-	if not schema is String or format == "" or not _safe_path(schema):
+	if not schema is String or format == "" or format == "talk" or not _safe_path(schema):
 		schema = ""
 	return { "format": format, "live": live, "schema": schema }
 
@@ -827,6 +861,8 @@ func _sync() -> String:
 			_refresh_script(path)
 		elif _data.has(path):
 			_refresh_data(path)
+		elif _talks.has(path):
+			_refresh_talk(path)
 		file_changed.emit(path)
 	if changed_version or first:
 		status_changed.emit()
@@ -919,6 +955,12 @@ func _schema_problems(path: String, text: String, format: String) -> PackedStrin
 func _diagnose(path: String) -> Array:
 	var text: String = _files[path]
 	var format: String = _meta[path]["format"]
+	if format == "talk":
+		# What the parser says, then any expression Godot itself cannot read.
+		var talk := BeeDuckTalk.new()
+		talk.set_text(text)
+		var found: Array = talk.problems + talk.expression_problems()
+		return found.map(func(problem: Dictionary) -> Dictionary: return _diagnostic(problem["line"], 0, 0, problem["message"]))
 	var parsed: Variant
 	if format == "json":
 		var parser := JSON.new()
@@ -1065,6 +1107,10 @@ func _refresh_data(path: String) -> void:
 		_set_error(path, "")
 		return
 	var format: String = _format(path)
+	if format == "talk":
+		_data.erase(path)
+		push_error("BeeDuck: %s is a dialogue file. Use BeeDuck.open_dialogue(\"%s\") for it." % [path, path])
+		return
 	if format == "":
 		_data.erase(path)
 		push_error("BeeDuck: %s is not a data file. Properties work on files whose type is stored as JSON or CSV (set in the editor's File types panel); use get_text() for the rest." % path)

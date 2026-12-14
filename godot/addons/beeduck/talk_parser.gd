@@ -1,0 +1,261 @@
+extends RefCounted
+## Reads BeeDuck Talk, the dialogue language. This is the game's half of one
+## parser: the editor's half is shared/talk.ts in the BeeDuck source, and both
+## are held to the same cases, so a file means the same thing in both places.
+##
+## [codeblock]
+## ~ gate
+## [k3f9x2] Guard: [#stern] Halt. You have {{player.gold}} gold.
+## [b7d2rt] - A friend.
+##     $> guard.trust += 1
+##     => inside
+## [x4t8vb] - Leave. => END
+## [/codeblock]
+##
+## The key in front of a line is written by the server. A game holds its place
+## in a conversation by key, so editing the lines above it moves nothing.
+
+const KEY_LENGTH := 6
+const LETTERS := "bcdfghjkmnpqrstvwxz"
+const DIGITS := "23456789"
+
+static var _name: RegEx = RegEx.create_from_string("^[A-Za-z_][A-Za-z0-9_]*$")
+static var _jump: RegEx = RegEx.create_from_string("^=>(<?)\\s*(.*)$")
+static var _condition: RegEx = RegEx.create_from_string("^(if|elif)(?:\\s+(.*))?$")
+static var _mutation: RegEx = RegEx.create_from_string("^\\$>\\s*(.*)$")
+static var _inline_jump: RegEx = RegEx.create_from_string("\\s=>(<?)\\s*(\\S*)\\s*$")
+static var _inline_if: RegEx = RegEx.create_from_string("\\s*\\[if\\s+([^\\]]*)\\]\\s*$")
+static var _speaker: RegEx = RegEx.create_from_string("^([^:\\[\\]{}]{1,60}):(?:\\s+|$)")
+static var _tags: RegEx = RegEx.create_from_string("^\\[#([^\\]]*)\\]\\s*")
+
+
+## True for a key the server could have written: six characters, no vowels, a letter and a digit.
+static func valid_key(key: String) -> bool:
+	if key.length() != KEY_LENGTH:
+		return false
+	var letter := false
+	var digit := false
+	for c: String in key:
+		if LETTERS.contains(c):
+			letter = true
+		elif DIGITS.contains(c):
+			digit = true
+		else:
+			return false
+	return letter and digit
+
+
+## One line as written: its kind, its key, and the parts of it.
+static func read_line(raw: String, number: int, problems: Array) -> Dictionary:
+	var indent := 0
+	var at := 0
+	while at < raw.length() and (raw[at] == " " or raw[at] == "\t"):
+		indent += 4 if raw[at] == "\t" else 1
+		at += 1
+	var rest: String = raw.substr(at)
+	var key: Variant = null
+	if rest.length() >= KEY_LENGTH + 2 and rest[0] == "[" and rest[KEY_LENGTH + 1] == "]" and valid_key(rest.substr(1, KEY_LENGTH)):
+		key = rest.substr(1, KEY_LENGTH)
+		rest = rest.substr(KEY_LENGTH + 2)
+		if rest.begins_with(" "):
+			rest = rest.substr(1)
+	var body: String = rest.strip_edges(false, true)
+	var line: Dictionary = { "number": number, "indent": indent, "kind": "blank", "key": key }
+	var problem := func(message: String) -> void:
+		problems.append({ "line": number, "message": message })
+	if body == "":
+		return line
+	var found: RegExMatch
+	if body.begins_with("#"):
+		line["kind"] = "comment"
+		return line
+	if body.begins_with("~"):
+		line["kind"] = "section"
+		line["name"] = body.substr(1).strip_edges()
+		if _name.search(line["name"]) == null:
+			problem.call("A section needs a name after the ~" if line["name"] == "" else "A section name is letters, digits and _ only, and does not start with a digit")
+		elif line["name"] == "END":
+			problem.call("END is how a conversation ends, so a section cannot have that name")
+		return line
+	found = _jump.search(body)
+	if found:
+		line["kind"] = "jump"
+		_read_jump(line, found.get_string(2), found.get_string(1) == "<", problem)
+		return line
+	found = _condition.search(body)
+	if found:
+		line["kind"] = found.get_string(1)
+		line["code"] = found.get_string(2).strip_edges()
+		if line["code"] == "":
+			problem.call("This %s has no condition after it" % line["kind"])
+		return line
+	if body == "else":
+		line["kind"] = "else"
+		return line
+	found = _mutation.search(body)
+	if found:
+		line["kind"] = "mutation"
+		line["code"] = found.get_string(1)
+		if line["code"] == "":
+			problem.call("This $> has nothing after it to do")
+		return line
+	if body == "-" or body.begins_with("- "):
+		line["kind"] = "choice"
+		var text: String = body.substr(1)
+		# A jump ends the line; a condition comes before it.
+		found = _inline_jump.search(text)
+		if found:
+			_read_jump(line, found.get_string(2), found.get_string(1) == "<", problem)
+			text = text.substr(0, found.get_start())
+		found = _inline_if.search(text)
+		if found:
+			line["code"] = found.get_string(1).strip_edges()
+			text = text.substr(0, found.get_start())
+			if line["code"] == "":
+				problem.call("This [if] has no condition in it")
+		line["text"] = text.strip_edges()
+		_check_values(text, problem)
+		if line["text"] == "":
+			problem.call("A choice needs some text for the player to pick")
+		return line
+	line["kind"] = "line"
+	# A backslash first lets a line begin with what would otherwise be read as something else: \if only...
+	var said: String = body.substr(1) if body.begins_with("\\") else body
+	line["speaker"] = ""
+	found = _speaker.search(said)
+	if found:
+		line["speaker"] = found.get_string(1).strip_edges()
+		said = said.substr(found.get_end())
+	var tags: Array = []
+	found = _tags.search(said)
+	while found:
+		for tag: String in found.get_string(1).split(","):
+			var name: String = tag.strip_edges().trim_prefix("#")
+			if name != "":
+				tags.append(name)
+		said = said.substr(found.get_end())
+		found = _tags.search(said)
+	line["tags"] = tags
+	line["text"] = said
+	_check_values(said, problem)
+	return line
+
+
+static func _read_jump(line: Dictionary, target: String, returns: bool, problem: Callable) -> void:
+	line["returns"] = returns
+	line["all"] = target == "END!"
+	line["target"] = "END" if line["all"] else target
+	if target == "":
+		problem.call("This jump does not say where to")
+	elif line["target"] != "END" and _name.search(target) == null:
+		problem.call("A jump goes to a section by its name: letters, digits and _")
+	elif returns and line["target"] == "END":
+		problem.call("=>< comes back afterwards, so it cannot go to END")
+
+
+static func _check_values(text: String, problem: Callable) -> void:
+	var at: int = text.find("{{")
+	while at >= 0:
+		var end: int = text.find("}}", at + 2)
+		if end < 0:
+			problem.call("This {{ is never closed with }}")
+			return
+		at = text.find("{{", end + 2)
+
+
+## Read a whole file. Returns [code]{ "sections": [...], "problems": [...] }[/code]:
+## the sections as a tree (the same shape the editor's parser gives), and what
+## is wrong, each problem a [code]{ "line", "message" }[/code] with the line counted from 0.
+static func parse(text: String) -> Dictionary:
+	var problems: Array = []
+	var lines: Array = []
+	var number := 0
+	for raw: String in text.split("\n"):
+		lines.append(read_line(raw.trim_suffix("\r"), number, problems))
+		number += 1
+
+	var sections: Array = []
+	var section: Variant = null
+	var open: Array = []        # the blocks the current line is inside: { indent, body }
+	var awaiting: Variant = null  # the body of a choice or condition just read
+	var inline_jumps: Array = []
+	var say := func(line: Dictionary, message: String) -> void:
+		problems.append({ "line": line["number"], "message": message })
+
+	for line: Dictionary in lines:
+		var kind: String = line["kind"]
+		if kind == "blank" or kind == "comment":
+			continue
+		if kind == "section":
+			if line["indent"] > 0:
+				say.call(line, "A section starts at the left edge, with no indentation")
+			section = { "name": line["name"], "line": line["number"], "body": [] }
+			sections.append(section)
+			open = [{ "indent": 0, "body": section["body"] }]
+			awaiting = null
+			continue
+		if section == null:
+			# Lines before the first section are the start of the conversation: a section with no name.
+			section = { "name": "", "line": line["number"], "body": [] }
+			sections.append(section)
+			open = [{ "indent": line["indent"], "body": section["body"] }]
+		var top: Dictionary = open[-1]
+		if line["indent"] > top["indent"]:
+			if awaiting != null:
+				top = { "indent": line["indent"], "body": awaiting }
+				open.append(top)
+			else:
+				say.call(line, "This line is indented, but the line above it is not a choice or a condition, so nothing can go under it")
+		else:
+			while open.size() > 1 and line["indent"] < top["indent"]:
+				open.pop_back()
+				top = open[-1]
+			if line["indent"] != top["indent"]:
+				say.call(line, "This line does not line up with any line above it")
+		awaiting = null
+		var body: Array = top["body"]
+		var last: Variant = body[-1] if not body.is_empty() else null
+		match kind:
+			"line":
+				body.append({ "kind": "line", "key": line["key"], "speaker": line["speaker"], "text": line["text"], "tags": line["tags"], "choices": [], "line": line["number"] })
+			"choice":
+				var choice: Dictionary = { "key": line["key"], "text": line["text"], "code": line.get("code"), "body": [], "line": line["number"] }
+				# Choices belong to the line before them. With no line there, they stand on their own.
+				if last != null and (last["kind"] == "line" or last["kind"] == "choices"):
+					last["choices"].append(choice)
+				else:
+					body.append({ "kind": "choices", "choices": [choice], "line": line["number"] })
+				awaiting = choice["body"]
+				# A jump written on the choice's own line happens after anything indented under it.
+				if line.has("target"):
+					inline_jumps.append([choice, { "kind": "jump", "target": line["target"], "returns": line["returns"], "all": line["all"], "key": line["key"] if line["returns"] else null, "line": line["number"] }])
+			"jump":
+				body.append({ "kind": "jump", "target": line["target"], "returns": line["returns"], "all": line["all"], "key": line["key"] if line["returns"] else null, "line": line["number"] })
+			"mutation":
+				body.append({ "kind": "mutation", "code": line["code"], "line": line["number"] })
+			"if":
+				var branch: Dictionary = { "code": line["code"], "body": [], "line": line["number"] }
+				body.append({ "kind": "if", "branches": [branch], "line": line["number"] })
+				awaiting = branch["body"]
+			"elif", "else":
+				if last == null or last["kind"] != "if" or last["branches"][-1]["code"] == null:
+					say.call(line, "This %s has no if before it at the same indentation" % kind)
+				else:
+					var next: Dictionary = { "code": null if kind == "else" else line["code"], "body": [], "line": line["number"] }
+					last["branches"].append(next)
+					awaiting = next["body"]
+	for pair: Array in inline_jumps:
+		pair[0]["body"].append(pair[1])
+
+	var names: Dictionary = {}
+	for found: Dictionary in sections:
+		if found["name"] != "" and names.has(found["name"]):
+			problems.append({ "line": found["line"], "message": "There is already a section named %s" % found["name"] })
+		names[found["name"]] = true
+	for line: Dictionary in lines:
+		var target: String = line.get("target", "")
+		if target == "" or target == "END" or _name.search(target) == null or names.has(target):
+			continue
+		problems.append({ "line": line["number"], "message": "There is no section named %s in this file" % target })
+	problems.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["line"] < b["line"])
+	return { "sections": sections, "problems": problems }

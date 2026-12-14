@@ -1,0 +1,277 @@
+class_name BeeDuckTalk extends RefCounted
+## A dialogue file, written in BeeDuck Talk, that stays current while the game runs.
+##
+## [codeblock]
+## var gate: BeeDuckTalk = BeeDuck.open_dialogue("dialogue/gate.bdtalk")
+##
+## func talk_to_guard() -> void:
+##     var run := gate.start("gate", { "guard": $Guard })
+##     run.line_shown.connect(show_line)      # a Dictionary: speaker, text, tags, choices
+##     run.line_changed.connect(show_line)    # the line on screen was edited
+##     run.ended.connect(hide_box)
+##     run.begin()
+## [/codeblock]
+## Then call [method BeeDuckTalkRun.advance] or [method BeeDuckTalkRun.choose]
+## as the player goes. When someone edits the file, a conversation in progress
+## keeps its place: the game knows where it is by the line's key, not its number.
+##
+## If the newest text has a problem (a jump to a section that is not there,
+## say), the last good version stays in use and [member problems] says why.
+
+## Emitted when a new version of the file is in use.
+signal changed
+
+const Parser := preload("res://addons/beeduck/talk_parser.gd")
+
+## Objects every conversation can name in its expressions. Use
+## [code]BeeDuck.register_name()[/code]; autoloads need no registering.
+static var registered: Dictionary = {}
+
+## Path of the file in the project, or "" for one made with [method from_text].
+var path: String = ""
+## The file as a tree: an Array of sections, each
+## [code]{ "name", "body" }[/code]; a body is an Array of lines, conditions,
+## jumps and mutations, in the order written.
+var sections: Array = []
+## What is wrong with the newest text: [code]{ "line", "message" }[/code], the line counted from 0.
+var problems: Array = []
+
+var _program: Dictionary = { "nodes": [], "keys": {}, "returns": {}, "starts": {}, "order": [], "first": "" }
+var _expressions: Dictionary = {}
+
+
+## A dialogue from text the game has itself, not a file in the project.
+static func from_text(text: String) -> BeeDuckTalk:
+	var talk := BeeDuckTalk.new()
+	talk.set_text(text)
+	return talk
+
+
+## Take new text. Returns false, keeping what was in use, if it has problems.
+func set_text(text: String) -> bool:
+	var parsed: Dictionary = Parser.parse(text)
+	problems = parsed["problems"]
+	if not problems.is_empty() and not _program["nodes"].is_empty():
+		return false
+	sections = parsed["sections"]
+	_program = _compile(sections)
+	changed.emit()
+	return problems.is_empty()
+
+
+## The names of the sections, in the order written. Lines before the first section are in one named "".
+func section_names() -> PackedStringArray:
+	var names: PackedStringArray = []
+	for section: Dictionary in sections:
+		names.append(section["name"])
+	return names
+
+
+## True if a line with this key is in the file.
+func has_line(key: String) -> bool:
+	return _program["keys"].has(key)
+
+
+## A conversation from the start of [param section] (the first one, if not
+## given). [param names] are objects this conversation's expressions can use
+## by name, on top of the registered ones and the autoloads. Connect to the
+## run's signals, then call [method BeeDuckTalkRun.begin].
+func start(section: String = "", names: Dictionary = {}) -> BeeDuckTalkRun:
+	return BeeDuckTalkRun.new(self, names, section if section != "" else _program["first"], [])
+
+
+## A conversation picked up where another left off: [param position] is what
+## [member BeeDuckTalkRun.position] gave, as kept in a save file.
+func start_at(position: Variant, names: Dictionary = {}) -> BeeDuckTalkRun:
+	var keys: Array = position if position is Array else [position]
+	return BeeDuckTalkRun.new(self, names, "", keys)
+
+
+## Expressions in this file that Godot cannot read: [code]{ "line", "message" }[/code].
+func expression_problems() -> Array:
+	var found: Array = []
+	for node: Dictionary in _program["nodes"]:
+		var codes: Array = []
+		match node["kind"]:
+			"line", "choices":
+				codes.append_array(values_in(node.get("text", "")))
+				for choice: Dictionary in node["choices"]:
+					codes.append_array(values_in(choice["text"]))
+					if choice["code"] != null:
+						codes.append(choice["code"])
+					_note(found, codes, choice["line"])
+					codes = []
+			"if":
+				for branch: Dictionary in node["branches"]:
+					if branch["code"] != null:
+						_note(found, [branch["code"]], branch["line"])
+			"mutation":
+				var parts: Dictionary = split_assignment(node["code"])
+				if parts.is_empty():
+					codes.append(node["code"])
+				else:
+					codes.append(parts["right"])
+					var target: Dictionary = split_target(parts["left"])
+					if target.has("owner"):
+						codes.append(target["owner"])
+					if target.has("index"):
+						codes.append(target["index"])
+		_note(found, codes, node["line"])
+	found.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["line"] < b["line"])
+	return found
+
+
+func _note(found: Array, codes: Array, line: int) -> void:
+	for code: String in codes:
+		var expression := Expression.new()
+		if expression.parse(code) != OK:
+			found.append({ "line": line, "message": "Godot cannot read \"%s\": %s" % [code, expression.get_error_text()] })
+
+
+## The parsed form of an expression, or null if Godot cannot read it.
+func _expression(code: String) -> Expression:
+	if not _expressions.has(code):
+		var expression := Expression.new()
+		_expressions[code] = expression if expression.parse(code) == OK else null
+	return _expressions[code]
+
+
+## The expressions inside each {{ }} of a text.
+static func values_in(text: String) -> Array:
+	var codes: Array = []
+	var at: int = text.find("{{")
+	while at >= 0:
+		var end: int = text.find("}}", at + 2)
+		if end < 0:
+			break
+		codes.append(text.substr(at + 2, end - at - 2).strip_edges())
+		at = text.find("{{", end + 2)
+	return codes
+
+
+## Split [code]a.b += c[/code] into what is set, how, and the value. Empty if
+## the code sets nothing (a call, say). Godot's expressions cannot assign, so
+## this is done here.
+static func split_assignment(code: String) -> Dictionary:
+	var depth := 0
+	var quote := ""
+	var i := 0
+	while i < code.length():
+		var c: String = code[i]
+		if quote != "":
+			if c == "\\":
+				i += 1
+			elif c == quote:
+				quote = ""
+		elif c == "\"" or c == "'":
+			quote = c
+		elif c == "(" or c == "[" or c == "{":
+			depth += 1
+		elif c == ")" or c == "]" or c == "}":
+			depth -= 1
+		elif c == "=" and depth == 0:
+			var next: String = code[i + 1] if i + 1 < code.length() else ""
+			var prev: String = code[i - 1] if i > 0 else ""
+			if next == "=":
+				i += 2
+				continue
+			if prev != "!" and prev != "<" and prev != ">":
+				var compound: bool = prev == "+" or prev == "-" or prev == "*" or prev == "/"
+				return {
+					"left": code.substr(0, i - 1 if compound else i).strip_edges(),
+					"op": prev + "=" if compound else "=",
+					"right": code.substr(i + 1).strip_edges(),
+				}
+		i += 1
+	return {}
+
+
+## Split what is being set into its owner and the name or index in it:
+## [code]guard.trust[/code] is trust in guard, [code]flags["met"][/code] is "met" in flags.
+static func split_target(left: String) -> Dictionary:
+	if left.ends_with("]"):
+		var depth := 0
+		for i: int in range(left.length() - 1, -1, -1):
+			if left[i] == "]":
+				depth += 1
+			elif left[i] == "[":
+				depth -= 1
+				if depth == 0:
+					return { "owner": left.substr(0, i).strip_edges(), "index": left.substr(i + 1, left.length() - i - 2) }
+		return { "name": left }
+	var dot: int = left.rfind(".")
+	if dot > 0:
+		return { "owner": left.substr(0, dot).strip_edges(), "name": left.substr(dot + 1).strip_edges() }
+	return { "name": left }
+
+
+static func _key_of(node: Dictionary) -> String:
+	return node["key"] if node.get("key") != null else "@%d" % node["line"]
+
+
+## Turn the tree into steps that each know what comes after them, so a
+## conversation is a walk from one step to the next.
+func _compile(tree: Array) -> Dictionary:
+	var program: Dictionary = { "nodes": [], "keys": {}, "returns": {}, "starts": {}, "order": [], "first": "" }
+	for i: int in tree.size():
+		var section: Dictionary = tree[i]
+		if i == 0:
+			program["first"] = section["name"]
+		if not program["starts"].has(section["name"]):
+			program["starts"][section["name"]] = _compile_body(program, section["body"], -1, section["name"])
+		_note_order(program, section["body"], section["name"])
+	_expressions = {}
+	return program
+
+
+## Steps for one body. [param after] is the step that follows the whole body, -1 for none.
+func _compile_body(program: Dictionary, body: Array, after: int, section: String) -> int:
+	var nodes: Array = program["nodes"]
+	var next: int = after
+	for i: int in range(body.size() - 1, -1, -1):
+		var from: Dictionary = body[i]
+		var id: int = nodes.size()
+		var node: Dictionary = { "kind": from["kind"], "line": from["line"], "next": next, "section": section }
+		nodes.append(node)
+		match from["kind"]:
+			"line", "choices":
+				node["speaker"] = from.get("speaker", "")
+				node["text"] = from.get("text", "")
+				node["tags"] = from.get("tags", [])
+				var choices: Array = []
+				for choice: Dictionary in from["choices"]:
+					var key: String = _key_of(choice)
+					choices.append({ "key": key, "text": choice["text"], "code": choice["code"], "line": choice["line"], "first": _compile_body(program, choice["body"], next, section) })
+					program["keys"][key] = id
+				node["choices"] = choices
+				node["key"] = _key_of(from) if from["kind"] == "line" else choices[0]["key"]
+				program["keys"][node["key"]] = id
+			"if":
+				var branches: Array = []
+				for branch: Dictionary in from["branches"]:
+					branches.append({ "code": branch["code"], "line": branch["line"], "first": _compile_body(program, branch["body"], next, section) })
+				node["branches"] = branches
+			"mutation":
+				node["code"] = from["code"]
+			"jump":
+				node["target"] = from["target"]
+				node["returns"] = from["returns"]
+				node["all"] = from["all"]
+				node["key"] = _key_of(from)
+				if from["returns"]:
+					program["returns"][node["key"]] = id
+		next = id
+	return next
+
+
+## The lines a conversation can stop on, in the order written, for finding the one before a deleted line.
+func _note_order(program: Dictionary, body: Array, section: String) -> void:
+	for from: Dictionary in body:
+		match from["kind"]:
+			"line", "choices":
+				program["order"].append({ "key": _key_of(from) if from["kind"] == "line" else _key_of(from["choices"][0]), "section": section })
+				for choice: Dictionary in from["choices"]:
+					_note_order(program, choice["body"], section)
+			"if":
+				for branch: Dictionary in from["branches"]:
+					_note_order(program, branch["body"], section)
