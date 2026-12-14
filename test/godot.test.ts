@@ -438,7 +438,7 @@ test('every way a value can be missing gets its own explanation', { skip: !hasGo
   // Not set up. The local copy is used, and the message says what to do in the editor.
   const fresh = await explained({}, 'data/missing.json', 'slime');
   assert.equal(fresh.source, 'local');
-  assert.match(fresh.text, /cannot read data\/missing\.json\. This game is not connected to a BeeDuck project yet\..*BeeDuck tab.*paste a read token and choose Save/);
+  assert.match(fresh.text, /cannot read data\/missing\.json\. This game is not connected to a BeeDuck project yet\..*BeeDuck tab.*and choose Connect\./);
   assert.match((await explained({ BEEDUCK_PROJECT: projectId }, 'data/missing.json', 'slime')).text, new RegExp(`set to BeeDuck project ${projectId}, but no read token is saved on this computer`));
   assert.match((await explained({ BEEDUCK_SOURCE: 'local' }, 'data/missing.json', 'slime')).text, /content source is the local copy.*beeduck pull/);
 
@@ -510,6 +510,87 @@ test('editor panel: checks the form, tests the connection, and saves the token o
     assert.ok(!readFileSync(join(project, 'project.godot'), 'utf8').includes(token), 'the token never reaches project.godot');
   } finally {
     other.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('editor panel: Connect opens a page, and the answer given there fills in and saves the project and a token', { skip: !hasGodot }, async () => {
+  await quit();
+  const root = mkdtempSync(join(tmpdir(), 'beeduck-connect-'));
+  const env = { ...process.env, BEEDUCK_DOCK_ROOT: root, DOCK_SERVER: server.base };
+  for (const name of ['BEEDUCK_TOKEN', 'BEEDUCK_SERVER', 'BEEDUCK_PROJECT', 'BEEDUCK_SOURCE']) delete (env as any)[name];
+  const child = spawn('godot', ['--headless', '--path', project, 'res://tests/dock_connect_probe.tscn'], { env, stdio: ['ignore', 'pipe', 'ignore'], timeout: 60_000 });
+  const steps: Record<string, any> = {};
+  const pages: any[] = [];
+  // The person in the browser: the first time they choose this project, the second they refuse, the third they name a new one.
+  const answers = [
+    (code: string) => helpers.call(server.base, 'POST', '/api/link-approve', { cookie, body: { code, project: projectId } }),
+    (code: string) => helpers.call(server.base, 'POST', '/api/link-deny', { cookie, body: { code } }),
+    (code: string) => helpers.call(server.base, 'POST', '/api/link-approve', { cookie, body: { code, name: 'Made from the editor' } }),
+  ];
+  let pending = '';
+  child.stdout!.on('data', (chunk: Buffer) => {
+    pending += chunk;
+    const lines = pending.split('\n');
+    pending = lines.pop()!;
+    for (const line of lines) {
+      if (!line.startsWith('BD|')) continue;
+      const event = JSON.parse(line.slice(3));
+      if (event.step !== 'page') { steps[event.step] = event; continue; }
+      pages.push(event);
+      const code = /#\/link\/([A-Z0-9]{8})$/.exec(event.url)?.[1] ?? '';
+      void (async () => {
+        if (pages.length === 1) seen = (await helpers.call(server.base, 'GET', `/api/link?code=${code}`, { cookie })).data;
+        await answers[pages.length - 1]?.(code);
+      })();
+    }
+  });
+  let seen: any = null;
+  await new Promise((resolve) => child.on('exit', resolve));
+  try {
+    assert.equal(steps['start'].button, 'Connect');
+    assert.equal(steps['start']['by hand'], false, 'the token field is out of the way until asked for');
+    // The page address and the code are shown in the editor, and the page lists the person's projects.
+    assert.match(pages[0].url, new RegExp(`^${server.base}/app#/link/[A-Z0-9]{8}$`));
+    assert.match(pages[0].code, /^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+    assert.equal(pages[0].url.endsWith(pages[0].code.replace('-', '')), true);
+    assert.equal(pages[0].shown, true);
+    assert.match(pages[0].note, /Check that it shows this code, choose your project there/);
+    assert.equal(seen.connect, true);
+    assert.ok(seen.projects.some((entry: any) => entry.id === projectId));
+
+    assert.match(steps['chosen'].message, /^Connected to .+\. The game reads it the next time it starts\.$/);
+    assert.equal(steps['chosen'].project, projectId);
+    assert.equal(steps['chosen'].field, '', 'the token is not left in the form');
+    assert.equal(steps['chosen']['code shown'], false);
+    assert.equal(steps['chosen'].button, 'Connect to another project');
+    assert.match(steps['chosen'].note, new RegExp(`connected to project ${projectId}`));
+    assert.deepEqual(JSON.parse(steps['chosen'].config), { server: server.base, project: projectId, dir: 'content' });
+    const saved = /^(bd_[A-Za-z0-9]+_[A-Za-z0-9]+)\nserver (.+)\n$/.exec(steps['chosen'].token)!;
+    assert.equal(saved[2], server.base);
+    // The token works, and is the person's own.
+    assert.equal((await fetch(`${server.base}/raw/${projectId}/manifest`, { headers: { authorization: `Bearer ${saved[1]}` } })).status, 200);
+    const tokens = (await helpers.call(server.base, 'GET', `/api/projects/${projectId}/tokens`, { cookie })).data.tokens as any[];
+    assert.ok(tokens.some((entry) => /^Game editor/.test(entry.label)));
+
+    // Refused: nothing changes.
+    assert.match(steps['refused'].message, /refused in the browser\. Nothing was changed/);
+    assert.equal(steps['refused'].token, steps['chosen'].token);
+    assert.equal(steps['refused'].config, steps['chosen'].config);
+
+    // A new project named in the browser: the game is moved to it.
+    assert.match(steps['new'].message, /^Connected to Made from the editor\./);
+    const made = JSON.parse(steps['new'].config).project;
+    assert.notEqual(made, projectId);
+    assert.ok(steps['new'].token.startsWith(`bd_${made}_`));
+    assert.equal((await helpers.call(server.base, 'GET', `/api/projects/${made}`, { cookie })).data.project.name, 'Made from the editor');
+
+    assert.match(steps['cancelled'].message, /^Cancelled\. Nothing was changed\./);
+    assert.deepEqual([steps['cancelled'].disabled, steps['cancelled']['code shown']], [false, false]);
+    assert.match(steps['plain http'].message, /Use an https:\/\/ address/);
+    assert.equal(readFileSync(join(root, '.gitignore'), 'utf8'), '.beeduck-token\n');
+    assert.ok(!readFileSync(join(project, 'project.godot'), 'utf8').includes(saved[1]), 'the token never reaches project.godot');
+  } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
@@ -644,7 +725,7 @@ test('check: one headless run checks every file, reports it, and ends with a cod
   assert.match(bad.out, new RegExp(`BeeDuck check: version ${version}, \\d+ of \\d+ checked files good\\.`));
   assert.doesNotMatch(bad.out, /not reported/);
   const said = await report('data/broken.json');
-  assert.deepEqual([said.ok, said.version, said.labels.plugin], [false, version, '0.3.0']);
+  assert.deepEqual([said.ok, said.version, said.labels.plugin], [false, version, '0.4.0']);
   assert.equal((await report('data/enemies.json')).ok, true, 'files that did not change are reported too: the check is of everything');
 
   client.write('data/broken.json', '{"bat":{"health":12}}');

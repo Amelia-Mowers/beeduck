@@ -231,13 +231,51 @@ async function linkView(user: User, code: string): Promise<void> {
   const shell = (...children: (Node | string)[]): void => page(
     h('header', { class: 'topbar' }, h('a', { class: 'brand', href: '#/' }, h('img', { src: '/logo.svg', alt: '', width: '22', height: '22' }), 'BeeDuck'), h('span', { class: 'spacer' }), accountMenu(user)),
     h('main', { class: 'welcome link-page' }, ...children));
-  let link: { project: { id: string; name: string }; create?: { name: string; files: number; bytes: number }; state: string };
+  let link: { project: { id: string; name: string } | null; create?: { name: string; files: number; bytes: number }; connect?: boolean; projects?: { id: string; name: string }[]; state: string };
   try {
     link = await api('GET', `/link?code=${encodeURIComponent(code)}`);
   } catch (e) {
     return shell(h('h1', {}, 'Nothing to approve'), h('p', { class: 'lede' }, (e as Error).message), h('a', { class: 'button', href: '#/' }, 'Back to projects'));
   }
   const pretty = `${code.slice(0, 4)}-${code.slice(4)}`;
+  if (link.connect) {
+    // A game engine's editor asking to be connected: this person chooses which of their projects, or makes one.
+    const projects = link.projects ?? [];
+    if (link.state !== 'pending') {
+      return shell(h('h1', {}, link.state === 'approved' ? 'Connected' : 'Refused'),
+        h('p', { class: 'lede' }, link.state === 'approved' ? `The editor showing ${pretty} is now connected to ${link.project?.name ?? 'the project'} with a read token of yours. Go back to it; you can close this page.` : `The request ${pretty} was refused. No token was made.`),
+        link.state === 'approved' && link.project ? h('a', { class: 'button', href: fileHash(link.project.id) }, 'Open the project') : h('a', { class: 'button', href: '#/' }, 'Go to your projects'));
+    }
+    const error = h('p', { class: 'field-error', role: 'alert', hidden: true });
+    const NEW = '';
+    const choice = h('select', { id: 'link-project', 'aria-label': 'Project' },
+      ...projects.map((project) => h('option', { value: project.id }, project.name)),
+      h('option', { value: NEW }, 'A new project…')) as HTMLSelectElement;
+    const name = h('input', { type: 'text', id: 'link-new-name', maxlength: '80', placeholder: 'Name of the new project', 'aria-label': 'Name of the new project' }) as HTMLInputElement;
+    const naming = h('div', { class: 'field-row' }, name);
+    const show = (): void => { naming.hidden = choice.value !== NEW; };
+    choice.addEventListener('change', () => { show(); if (!naming.hidden) name.focus(); });
+    show();
+    const answer = async (path: string): Promise<void> => {
+      try {
+        if (path === '/link-approve' && choice.value === NEW && name.value.trim() === '') throw new Error('Give the new project a name.');
+        await api('POST', path, path === '/link-deny' ? { code } : choice.value === NEW ? { code, name: name.value.trim() } : { code, project: choice.value });
+        await linkView(user, code);
+      } catch (e) { error.textContent = (e as Error).message; error.hidden = false; }
+    };
+    return shell(h('h1', {}, 'Connect your game to a project?'),
+      h('p', { class: 'lede' }, 'The BeeDuck addon in a game editor asked to be connected. Choose the project the game should read. If you approve, the editor gets a read token of yours for it: it can read every file and version of that project, and cannot change anything.'),
+      h('p', {}, 'Approve only if you just chose ', h('b', {}, 'Connect'), ' in the editor yourself and it shows this code.'),
+      h('p', { class: 'link-code', 'aria-label': `Code ${code.split('').join(' ')}` }, pretty),
+      h('label', { class: 'link-choice', for: 'link-project' }, 'Project'),
+      h('div', { class: 'field-row' }, choice),
+      naming,
+      h('p', { class: 'note' }, 'You can take the token away at any time in the project’s Access panel, where it is listed as “Game editor”.'),
+      error,
+      h('div', { class: 'field-row' },
+        h('button', { type: 'button', class: 'primary', onclick: () => void answer('/link-approve') }, 'Connect'),
+        h('button', { type: 'button', onclick: () => void answer('/link-deny') }, 'Refuse')));
+  }
   if (link.create) {
     // Not a request to read a project that exists: one to make a new project, as this person's, from a folder on the computer the tool runs on.
     const { name, files, bytes } = link.create;
@@ -264,8 +302,8 @@ async function linkView(user: User, code: string): Promise<void> {
   }
   if (link.state !== 'pending') {
     return shell(h('h1', {}, link.state === 'approved' ? 'Approved' : 'Refused'),
-      h('p', { class: 'lede' }, link.state === 'approved' ? `The command-line tool showing ${pretty} now has a read token for ${link.project.name}. You can close this page.` : `The request ${pretty} was refused. No token was made.`),
-      h('a', { class: 'button', href: fileHash(link.project.id) }, 'Open the project'));
+      h('p', { class: 'lede' }, link.state === 'approved' ? `The command-line tool showing ${pretty} now has a read token for ${link.project!.name}. You can close this page.` : `The request ${pretty} was refused. No token was made.`),
+      h('a', { class: 'button', href: fileHash(link.project!.id) }, 'Open the project'));
   }
   const error = h('p', { class: 'field-error', role: 'alert', hidden: true });
   const answer = async (path: string): Promise<void> => {
@@ -273,7 +311,7 @@ async function linkView(user: User, code: string): Promise<void> {
     catch (e) { error.textContent = (e as Error).message; error.hidden = false; }
   };
   shell(h('h1', {}, 'Give a command-line tool a read token?'),
-    h('p', { class: 'lede' }, 'A command-line tool asked to read ', h('b', {}, link.project.name), '. If you approve, it gets a read token of yours: it can read every file and version of this project, and cannot change anything.'),
+    h('p', { class: 'lede' }, 'A command-line tool asked to read ', h('b', {}, link.project!.name), '. If you approve, it gets a read token of yours: it can read every file and version of this project, and cannot change anything.'),
     h('p', {}, 'Approve only if you just ran ', h('code', {}, 'beeduck login'), ' yourself and the terminal shows this code. A teammate should approve their own, signed in as themselves.'),
     h('p', { class: 'link-code', 'aria-label': `Code ${code.split('').join(' ')}` }, pretty),
     h('p', { class: 'note' }, 'You can take the token away at any time in the project’s Access panel, where it is listed as “Command line”.'),

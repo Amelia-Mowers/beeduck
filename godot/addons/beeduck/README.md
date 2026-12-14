@@ -14,12 +14,17 @@ MIT, at https://github.com/Amelia-Mowers/beeduck).
 1. Put this folder at `addons/beeduck` in your project and enable **BeeDuck**
    in Project → Project Settings → Plugins.
 2. Open the **BeeDuck** tab beside 2D, 3D and Script.
-3. In your project on beeduck.app, open the Access panel and create a read
-   token. Paste it into **Read token**, choose **Test connection**, then **Save**.
+3. Choose **Connect**. A page opens in your browser and the tab shows a code;
+   on the page, check the code matches, pick your project (or name a new one)
+   and choose Connect. The tab fills itself in and saves.
 
-The token is saved in `.beeduck-token`, which is added to `.gitignore`. It is
-never written to `project.godot`. Each person on the team pastes their own.
-The token is sent only to the server shown when you chose Save: if the project's
+Without a browser: turn on **Enter a token by hand**, paste a read token made
+in the project's Access panel, choose **Test connection**, then **Save**.
+
+Either way the game gets a read token: it can read the project and change
+nothing. It is saved in `.beeduck-token`, which is added to `.gitignore`, and is
+never written to `project.godot`. Each person on the team connects their own.
+The token is sent only to the server shown when you connected or chose Save: if the project's
 settings come to name another server, the game uses the local copy and says so
 until you choose Save again.
 

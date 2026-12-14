@@ -345,9 +345,13 @@ plugin; it adds a `BeeDuck` autoload. It reads the same `beeduck.json` and
 `.beeduck-token` the command-line tool uses, from the project root.
 
 The plugin also adds a **BeeDuck** page to the editor, beside 2D, 3D and
-Script (also under Project → Tools → Open BeeDuck settings). Paste a read
-token (the project ID is filled in from it), pick the content source, then
-**Test connection** and **Save**. The server is https://beeduck.app unless you
+Script (also under Project → Tools → Open BeeDuck settings). **Connect** opens
+a page in the browser and shows a code; there, signed in, you check the code,
+pick one of your projects (or name a new one) and approve, and the page fills
+itself in and saves with a read token of yours (`POST /api/connect-start`,
+then `connect-claim`, the same shape as `beeduck login`). To do it by hand,
+turn on **Enter a token by hand**, paste a read token (the project ID is
+filled in from it), then **Test connection** and **Save**. The server is https://beeduck.app unless you
 enter your own. The token goes to `.beeduck-token`, which is added to
 `.gitignore`; it is never written to `project.godot` and is not shown again
 after saving.
