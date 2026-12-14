@@ -411,14 +411,14 @@ the `beeduck/source` project setting.
   version and any held files in debug builds.
 
 `godot/` is a demo project with three small scenes, each showing one thing
-(keys 1, 2 and 3 change scene). In *talk*, a character's line follows
-`dialogue/intro.json` as it is typed: what was deleted is taken back and the
-rest is written out from where the two still agree. In *health*, the boss's
-bar is as long as its health in `data/enemies.json`. In *damage*, the knight
-strikes with the weapon in `data/items.csv`. The dialogue is plain data: lines
-keyed by name, each saying who speaks and which line comes next. The game adds
-rules of its own (every "next" names a line that exists; the boss needs health
-above zero).
+(keys 1, 2 and 3 change scene). In *talk*, a conversation written in BeeDuck
+Talk (`dialogue/intro.bdtalk`) plays with choices; the line on screen follows
+the file as it is typed: what was deleted is taken back and the rest is written
+out from where the two still agree. Its lines read the boss's name and health
+from `data/enemies.json`. In *health*, the boss's bar is as long as its health
+in `data/enemies.json`. In *damage*, the knight strikes with the weapon in
+`data/items.csv`. The game adds a rule of its own (the boss needs health above
+zero).
 The art is Kenney's Tiny Dungeon pack (CC0); see `godot/demo/assets/CREDITS.txt`.
 The logo is in `assets/`.
 

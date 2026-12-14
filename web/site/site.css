@@ -30,6 +30,12 @@ h1 em { font-style: normal; color: var(--accent); }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 20px; }
 .plain { font-weight: 700; }
 .film { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: 14px; border: 1px solid var(--line); background: #1d2021; }
+.talk { display: grid; grid-template-columns: repeat(auto-fit, minmax(19rem, 1fr)); gap: 20px 40px; align-items: center; padding: 56px 0 0; }
+.talk p, .talk li { color: var(--muted); }
+.talk p { margin: 0 0 12px; }
+.talk ul { margin: 0 0 14px; padding-left: 1.2em; display: grid; gap: 5px; }
+.talk pre { margin: 0; padding: 18px 20px; overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; font: 500 15px/1.6 "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace; font-variant-ligatures: none; }
+.talk li code { font: 500 .9em "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace; }
 .points { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 14px 40px; padding: 56px 0 24px; }
 h2 { margin: 0 0 6px; font-size: 20px; font-weight: 800; }
 .points p, .state p { margin: 0 0 18px; color: var(--muted); }

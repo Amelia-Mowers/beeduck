@@ -3,15 +3,17 @@ extends Node2D
 ## it shows is read from the project's files at the moment it is used, so an
 ## edit in the web editor shows up while the game runs.
 ##
-##   talk    A traveller talks to one character. The line on screen follows
-##           dialogue/intro.json as it is typed: what was deleted is taken
-##           back, and the rest is written out from where the two still agree.
+##   talk    A traveller talks to one character, in a conversation written in
+##           BeeDuck Talk (dialogue/intro.bdtalk). The line on screen follows
+##           the file as it is typed: what was deleted is taken back, and the
+##           rest is written out from where the two still agree. The
+##           conversation keeps its place through any edit.
 ##   health  The boss stands alone. Its health bar is as long as its health in
 ##           data/enemies.json, and grows or shrinks when that changes.
 ##   damage  The knight strikes the boss with the weapon in data/items.csv.
 ##
 ## Keys 1, 2 and 3 change scene; Space or Enter goes to the next line of
-## dialogue. To start on a scene: godot --path godot -- --scene=damage
+## dialogue or takes a choice, and Up and Down move between choices. To start on a scene: godot --path godot -- --scene=damage
 ##
 ## The world is drawn on one pixel grid: every sprite is the same scale and
 ## sits on whole pixels. Text and bars are drawn sharp on top of it.
@@ -38,7 +40,7 @@ const SCENES: Array = ["talk", "health", "damage"]
 var enemies: BeeDuckData = BeeDuck.open("data/enemies.json")
 var party: BeeDuckData = BeeDuck.open("data/party.json")
 var items: BeeDuckData = BeeDuck.open("data/items.csv")
-var dialogue: BeeDuckData = BeeDuck.open("dialogue/intro.json")
+var dialogue: BeeDuckTalk = BeeDuck.open_dialogue("dialogue/intro.bdtalk")
 
 var scene: String = "talk"
 var world: Node2D
@@ -48,7 +50,11 @@ var _bold := FontVariation.new()
 # talk
 var speaker_label: Label
 var line_label: Label
-var line_id: String = ""
+var choice_labels: Array = []
+var run: BeeDuckTalkRun
+var picked: int = 0
+## What Marlow remembers of this conversation. The dialogue changes it with $>.
+var marlow: Dictionary = { "asked": 0 }
 var shown: String = ""
 var letters_owed: float = 0.0
 
@@ -86,7 +92,6 @@ func _ready() -> void:
 		held.add_child(tag)
 	# Rules only the game can know. Content that breaks one is held back, the
 	# way content that does not parse is, and the editor shows the message.
-	BeeDuck.add_check("dialogue/intro.json", _check_dialogue)
 	BeeDuck.add_check("data/enemies.json", _check_enemies)
 	_build()
 
@@ -98,8 +103,18 @@ func _unhandled_input(event: InputEvent) -> void:
 	if key >= KEY_1 and key <= KEY_3:
 		scene = SCENES[key - KEY_1]
 		_build()
-	elif (key == KEY_SPACE or key == KEY_ENTER) and scene == "talk":
-		_next_line()
+	elif scene == "talk" and run != null and not run.line.is_empty():
+		var choices: Array = run.line["choices"]
+		if key == KEY_SPACE or key == KEY_ENTER:
+			# Only once the line is written out, so nothing is skipped by a held key.
+			if shown != run.line["text"]:
+				shown = run.line["text"]
+			elif choices.is_empty():
+				run.advance()
+			else:
+				run.choose(picked)
+		elif (key == KEY_UP or key == KEY_DOWN) and not choices.is_empty():
+			picked = posmod(picked + (1 if key == KEY_DOWN else -1), choices.size())
 
 
 func _process(delta: float) -> void:
@@ -136,28 +151,36 @@ func _weapon_damage() -> float:
 
 # ---- talk --------------------------------------------------------------------
 
-func _lines() -> Dictionary:
-	return _value(dialogue.data, ["lines"], {})
+## Start the conversation, with the things its expressions can name: the boss
+## as the data file has it now, and what Marlow remembers.
+func _start_talk() -> void:
+	if run != null and not run.finished:
+		run.stop()
+	run = dialogue.start("", { "warlord": _value(enemies.data, ["warlord"], {}), "marlow": marlow })
+	run.line_shown.connect(func(_line: Dictionary) -> void:
+		shown = ""
+		picked = 0)
+	# A conversation that ends starts over, so the scene never sits empty.
+	run.ended.connect(func(_reason: String) -> void:
+		if scene == "talk":
+			_start_talk.call_deferred())
+	run.begin()
+	# Someone pressed "Jump game here" in the editor with nothing running: start there.
+	if not BeeDuck.jump_requested.is_connected(_on_jump):
+		BeeDuck.jump_requested.connect(_on_jump)
 
 
-func _next_line() -> void:
-	var lines: Dictionary = _lines()
-	var line: Variant = lines.get(line_id)
-	var next: String = str(line.get("next", "")) if line is Dictionary else ""
-	line_id = next if lines.has(next) else str(_value(dialogue.data, ["start"], ""))
-	shown = ""
+func _on_jump(path: String, key: String) -> void:
+	if path == dialogue.path and scene != "talk":
+		scene = "talk"
+		_build()
+		run.jump_to(key)
 
 
 func _tick_talk(delta: float) -> void:
-	var lines: Dictionary = _lines()
-	if not lines.has(line_id):
-		line_id = str(_value(dialogue.data, ["start"], ""))
-		if not lines.has(line_id):
-			line_id = "" if lines.is_empty() else str(lines.keys()[0])
-		shown = ""
-	var line: Variant = lines.get(line_id)
-	var text: String = str(line.get("text", "")) if line is Dictionary else ""
-	speaker_label.text = str(line.get("speaker", "")) if line is Dictionary else ""
+	var line: Dictionary = run.line if run != null else {}
+	var text: String = line.get("text", "")
+	speaker_label.text = line.get("speaker", "")
 	# The line may have been rewritten while it is on screen. Take back what no
 	# longer matches, one letter at a time, then write on from there.
 	letters_owed += delta * (LETTERS_PER_SECOND if text.begins_with(shown) else ERASE_PER_SECOND)
@@ -170,26 +193,15 @@ func _tick_talk(delta: float) -> void:
 		else:
 			letters_owed = 0.0
 	line_label.text = shown
-
-
-## Every line must say something, and must go on to a line that exists.
-func _check_dialogue(data: Variant) -> Array:
-	var problems: Array = []
-	if not data is Dictionary or not data.get("lines") is Dictionary:
-		return [{ "message": "The script needs a \"lines\" section" }]
-	var lines: Dictionary = data["lines"]
-	var start: String = str(data.get("start", ""))
-	if not lines.has(start):
-		problems.append({ "message": "The script starts at \"%s\", but there is no line with that name" % start, "find": "\"%s\"" % start })
-	for id: String in lines:
-		var line: Variant = lines[id]
-		if not line is Dictionary or str(line.get("text", "")).strip_edges() == "":
-			problems.append({ "message": "The line \"%s\" has nothing to say" % id, "find": "\"%s\"" % id })
-			continue
-		var next: String = str(line.get("next", ""))
-		if not lines.has(next):
-			problems.append({ "message": "The line \"%s\" goes on to \"%s\", but there is no line with that name" % [id, next], "find": "\"next\"" })
-	return problems
+	# Choices appear once the line is written out, the picked one marked.
+	var choices: Array = line.get("choices", []) if shown == text else []
+	picked = clampi(picked, 0, maxi(0, line.get("choices", []).size() - 1))
+	for i: int in choice_labels.size():
+		var label: Label = choice_labels[i]
+		label.visible = i < choices.size()
+		if label.visible:
+			label.text = ("▶ " if i == picked else "    ") + choices[i]["text"]
+			label.modulate = Color(1, 1, 1, 1.0 if i == picked else 0.6)
 
 
 # ---- health and damage -----------------------------------------------------------
@@ -294,12 +306,12 @@ func _build() -> void:
 	boss_health = -1.0
 	boss_down = 0.0
 	strike_wait = 1.0
-	line_id = ""
 	shown = ""
 	if scene == "talk":
 		_sprite(KNIGHT_TILE, Vector2(48, 44))
 		_sprite(ELDER_TILE, Vector2(88, 44))
 		_build_dialogue_box()
+		_start_talk()
 	else:
 		if scene == "damage":
 			knight_home = Vector2(44, 52)
@@ -377,3 +389,11 @@ func _build_dialogue_box() -> void:
 	line_label.size = Vector2(1096, 100)
 	line_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	ui.add_child(line_label)
+	# Choices sit above the box, to the right, where the traveller's answer would come from.
+	choice_labels = []
+	for i: int in 3:
+		var choice := _label(32, Color(0.95, 0.71, 0.2))
+		choice.position = Vector2(860, 372 + i * 46)
+		choice.visible = false
+		ui.add_child(choice)
+		choice_labels.append(choice)

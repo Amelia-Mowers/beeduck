@@ -25,7 +25,7 @@ export const SCREEN = { width: screenWidth, height: screenHeight };
 export type Stage = Awaited<ReturnType<typeof openStage>>;
 
 /** Files of the demo project, as the team would have them at the start of the afternoon. */
-const CONTENT = ['data/enemies.json', 'data/party.json', 'data/items.csv', 'dialogue/intro.json'];
+const CONTENT = ['data/enemies.json', 'data/party.json', 'data/items.csv', 'dialogue/intro.bdtalk'];
 
 export async function openStage(options: { out: string; editor: { x: number; y: number; width: number; height: number }; game: { x: number; y: number; width: number; height: number }; theme?: string;
   /** Film the editor as a phone: the window is drawn at twice the detail and answers to touch. */

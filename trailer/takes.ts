@@ -21,11 +21,11 @@ const TAKES: Record<string, { phone?: boolean; film: (stage: Stage) => Promise<v
   // Dialogue: the writer rewrites the end of a line, and the character takes back the old words and says the new ones.
   dialogue: { film: async (stage) => {
     stage.startGame('talk');
-    await stage.show('dialogue/intro.json');
+    await stage.show('dialogue/intro.bdtalk');
     await sleep(4000);
     stage.startRecording('dialogue');
     await sleep(2200);
-    await stage.caretAfter('"speaker": "Old Marlow', 'Old Marlow'.length);
+    await stage.caretAfter('The road north is closed.');
     await sleep(600);
     await stage.erase('closed.'.length, 110);
     await sleep(500);
@@ -36,13 +36,13 @@ const TAKES: Record<string, { phone?: boolean; film: (stage: Stage) => Promise<v
   // Together: two people at their own screens, in one file. Each rewrites a different line and sees the other's words arrive.
   together: { film: async (stage) => {
     const dana = await stage.second('dana', PAIR.second);
-    await Promise.all([stage.show('dialogue/intro.json'), dana.show('dialogue/intro.json')]);
+    await Promise.all([stage.show('dialogue/intro.bdtalk'), dana.show('dialogue/intro.bdtalk')]);
     await sleep(3000);
     stage.startRecording('together');
     await sleep(1500);
     // Each writes where the line above is short, so the other's name tag never sits on top of words.
-    await stage.caretAfter('"speaker": "Old Marlow', 'Old Marlow'.length);
-    await dana.caretAfter('The Warlord holds the bridge', 'the bridge'.length);
+    await stage.caretAfter('Old Marlow', 'Old Marlow'.length);
+    await dana.caretAfter('holds the bridge', 'the bridge'.length);
     await sleep(900);
     await Promise.all([
       stage.type('Marlow the Ferryman', 135),
@@ -82,7 +82,7 @@ const TAKES: Record<string, { phone?: boolean; film: (stage: Stage) => Promise<v
 
   // Phone: a typo in a line of dialogue, fixed from a phone.
   phone: { phone: true, film: async (stage) => {
-    stage.seed.write('dialogue/intro.json', content('dialogue/intro.json').replace('traveller', 'travellre'));
+    stage.seed.write('dialogue/intro.bdtalk', content('dialogue/intro.bdtalk').replace('traveller', 'travellre'));
     await sleep(300);
     stage.startGame('talk');
     await stage.show('');
@@ -90,7 +90,7 @@ const TAKES: Record<string, { phone?: boolean; film: (stage: Stage) => Promise<v
     stage.startRecording('phone');
     await sleep(1500);
     await stage.phone.tap('button', 'Show files');
-    await stage.phone.tap('.tree a.row-main', 'intro.json');
+    await stage.phone.tap('.tree a.row-main', 'intro.bdtalk');
     await sleep(1200);
     await stage.phone.tapAfter('travellre');
     await sleep(500);

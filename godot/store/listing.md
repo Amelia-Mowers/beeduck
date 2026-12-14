@@ -27,6 +27,7 @@ BeeDuck is a shared editor for the words and numbers in a game: dialogue, enemy 
 What the addon does:
 
 - Reads JSON and CSV files as properties: `BeeDuck.open("data/enemies.json").slime.health`. The value is current every time it is read.
+- Plays dialogue written in BeeDuck Talk, a small language with choices, conditions and jumps: `BeeDuck.open_dialogue("dialogue/gate.bdtalk").start()`. A conversation keeps its place while the file is edited, the editor shows which line your game is on, and a button there takes the game to any other line. Conditions and changes in the dialogue are GDScript expressions run against objects your game names.
 - Reads any other file as text with `BeeDuck.get_text(path)`.
 - Keeps the game running when someone makes a mistake. Text that does not parse, or that breaks a rule the game adds with `BeeDuck.add_check()`, is not applied; the game keeps the last version that worked, and the editor shows the problem on the line.
 - Loads a named snapshot instead of the current version, for a playtest build.
@@ -35,7 +36,7 @@ What the addon does:
 
 Exported games read a copy of the content shipped with them and never use the network.
 
-The addon needs a BeeDuck project to connect to. Accounts at https://beeduck.app are free, and the server is open source (MIT) if you would rather host it yourself. In development the addon contacts only that server: it fetches the project's files and reports whether each data file parsed. It sends nothing else.
+The addon needs a BeeDuck project to connect to. Accounts at https://beeduck.app are free, and the server is open source (MIT) if you would rather host it yourself. In development the addon contacts only that server: it fetches the project's files, reports whether each file parsed, and says which line of dialogue a conversation is on. It sends nothing else.
 
 Getting started, with pictures: https://beeduck.app/docs/godot
 

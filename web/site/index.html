@@ -31,6 +31,28 @@
       <source src="/trailer.mp4" type="video/mp4">
     </video>
 
+    <section class="talk" id="dialogue">
+      <div>
+        <h2>Dialogue you can rewrite mid-conversation</h2>
+        <p>BeeDuck has its own dialogue language. Write a conversation, play it in the game, and edit it while the character is still talking: the line on screen changes and the conversation stays where it was.</p>
+        <ul>
+          <li>Choices, conditions and jumps, in a form close to Godot Dialogue Manager’s.</li>
+          <li>Conditions and changes are your game’s own code: <code>player.gold</code> is your player’s gold.</li>
+          <li>The editor shows which line your game is on, and one button takes the game to any other.</li>
+          <li>Every line has a stable key, ready for save files and translation.</li>
+        </ul>
+        <p><a class="plain" href="/docs/dialogue">How dialogue works</a></p>
+      </div>
+<pre><code>Guard: Halt. You have {{player.gold}} gold.
+- A friend.
+    Guard: Then pass, friend.
+    $&gt; guard.trust += 1
+- Pay the toll. [if player.gold &gt;= 5]
+    $&gt; player.gold -= 5
+    Guard: Go on in.
+- Leave. =&gt; END</code></pre>
+    </section>
+
     <section class="points">
       <div><h2>Edit together</h2><p>Everyone on the team works in the same files at the same time and sees each other’s changes as they are typed.</p></div>
       <div><h2>See it in the game</h2><p>A game in development loads its content from BeeDuck, so a rewritten line or a new number shows up while the game is running.</p></div>

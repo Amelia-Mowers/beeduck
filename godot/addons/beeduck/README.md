@@ -43,6 +43,21 @@ func _ready() -> void:
 var intro: String = BeeDuck.get_text("notes/intro.txt")
 ```
 
+Dialogue written in BeeDuck Talk (`.bdtalk` files) plays as a conversation that
+keeps its place while the file is edited:
+
+```gdscript
+var gate := BeeDuck.open_dialogue("dialogue/gate.bdtalk")
+
+func talk_to_guard() -> void:
+    var box := preload("res://addons/beeduck/talk_box.gd").new()   # a plain box to start with
+    add_child(box)
+    box.play(gate.start("gate", { "guard": $Guard }))   # names the dialogue's expressions can use
+```
+
+The language, the signals for a box of your own, saving a conversation's place
+and what each edit does to a running one: https://beeduck.app/docs/dialogue
+
 `BeeDuckData` is also a resource: `@export var enemies: BeeDuckData`, then set
 its Path in the Inspector.
 
@@ -77,7 +92,7 @@ Exported games always use the local copy.
 In development the addon contacts only the server set on the BeeDuck tab. It
 fetches the project's files with the read token, and reports back whether each
 data file parsed and passed the game's checks (turn this off with the
-`beeduck/report` project setting). It sends nothing else. Exported games make
+`beeduck/report` project setting). While a conversation is on screen it also says which line of which dialogue file it is on, so the editor can mark it. It sends nothing else. Exported games make
 no requests.
 
 ## Licence

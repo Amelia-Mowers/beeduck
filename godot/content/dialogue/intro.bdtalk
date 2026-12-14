@@ -1,0 +1,10 @@
+~ start
+[k3f9x2] Old Marlow: Welcome, traveller. The road north is closed.
+[b7d2rt] - What closed it?
+    [c2z7pz] Old Marlow: {{warlord.name}} holds the bridge. Nobody has crossed in a month.
+    $> marlow.asked += 1
+[d9k4hn] - Can he be beaten? [show_if marlow.asked > 0]
+    [m7q2wd] Old Marlow: He has {{int(warlord.health)}} health. Bring a better sword than that one.
+[x4t8vb] - I'll find another way.
+    [n8p3vb] Old Marlow: Then mind the slimes.
+=> start
