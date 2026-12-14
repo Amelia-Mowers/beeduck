@@ -27,11 +27,12 @@ const BEATS: Beat[] = [
   { name: '0-open', card: 'open', seconds: 4 },
   { name: '1-together', take: 'together', from: 0.8, pair: true, caption: 'Everyone on the team edits the same files <b>at the same time.</b>' },
   { name: '2-dialogue', take: 'dialogue', from: 1, caption: 'What they change shows up in the game <b>while it is running.</b>' },
-  { name: '3-balance', take: 'balance', from: 0.5, to: 10, caption: 'Balance the game <b>from a table.</b>' },
-  { name: '4-mistake', take: 'mistake', from: 0.8, caption: 'If a change would break the game, the game says why <b>and keeps the last version that worked.</b>' },
-  { name: '5-phone', take: 'phone', from: 1, phone: true, caption: 'Fix a typo <b>from a phone.</b>' },
-  { name: '6-playtest', take: 'playtest', from: 0.8, caption: 'Tag a version for a playtest. <b>The build stays on it while the team keeps editing.</b>' },
-  { name: '7-close', card: 'close', seconds: 5 },
+  { name: '3-jump', take: 'jump', from: 1, caption: 'Send the game to <b>any line of a conversation.</b>' },
+  { name: '4-balance', take: 'balance', from: 0.5, to: 10, caption: 'Balance the game <b>from a table.</b>' },
+  { name: '5-mistake', take: 'mistake', from: 0.8, caption: 'If a change would break the game, the game says why <b>and keeps the last version that worked.</b>' },
+  { name: '6-phone', take: 'phone', from: 1, phone: true, caption: 'Fix a typo <b>from a phone.</b>' },
+  { name: '7-playtest', take: 'playtest', from: 0.8, caption: 'Tag a version for a playtest. <b>The build stays on it while the team keeps editing.</b>' },
+  { name: '8-close', card: 'close', seconds: 5 },
 ];
 const CAPTION_SECONDS = 2.8;
 const MUSIC = join(import.meta.dirname, 'music/happy-clappy-loop.wav');

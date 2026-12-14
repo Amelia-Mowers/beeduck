@@ -33,6 +33,19 @@ const TAKES: Record<string, { phone?: boolean; film: (stage: Stage) => Promise<v
     await sleep(4000);
   } },
 
+  // Jump: the writer puts the caret on a line further on and sends the game there, without playing up to it.
+  jump: { film: async (stage) => {
+    stage.startGame('talk');
+    await stage.show('dialogue/intro.bdtalk');
+    await sleep(4500);
+    stage.startRecording('jump');
+    await sleep(2600);
+    await stage.caretAfter('Nobody has crossed in a month.');
+    await sleep(1300);
+    await stage.click('button', 'Jump game here');
+    await sleep(5200);
+  } },
+
   // Together: two people at their own screens, in one file. Each rewrites a different line and sees the other's words arrive.
   together: { film: async (stage) => {
     const dana = await stage.second('dana', PAIR.second);
