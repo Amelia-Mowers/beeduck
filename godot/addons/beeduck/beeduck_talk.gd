@@ -155,13 +155,13 @@ func _expression(code: String) -> Expression:
 ## The expressions inside each {{ }} of a text.
 static func values_in(text: String) -> Array:
 	var codes: Array = []
-	var at: int = text.find("{{")
+	var at: int = next_value(text, 0)
 	while at >= 0:
 		var end: int = text.find("}}", at + 2)
 		if end < 0:
 			break
 		codes.append(text.substr(at + 2, end - at - 2).strip_edges())
-		at = text.find("{{", end + 2)
+		at = next_value(text, end + 2)
 	return codes
 
 
@@ -174,28 +174,94 @@ static func split_tag(tag: String) -> Array:
 	return [tag.substr(0, equals).strip_edges(), tag.substr(equals + 1).strip_edges()]
 
 
-## Take the tags out of the middle of a line's text: [code][text, marks][/code], each mark
-## [code]{ "at", "name", "value" }[/code] with [code]at[/code] its place in the text that is left.
-## A mark with a space on both sides takes the one after it along, so the words keep one space between them.
-static func take_marks(text: String) -> Array:
+## Tags that stand alone, with nothing to close: a new line, the two square brackets, and BBCode's own.
+const VOID_TAGS: Array = ["br", "lb", "rb", "hr", "char"]
+
+static var _tag: RegEx = RegEx.create_from_string("^(/?)([A-Za-z_][A-Za-z0-9_]*)(?:[= ](.*))?$")
+
+
+## Where the next {{ that starts a value is, from [param from] on: -1 for none. One written \{{ is text.
+static func next_value(text: String, from: int) -> int:
+	var at: int = text.find("{{", from)
+	while at > 0 and text[at - 1] == "\\":
+		at = text.find("{{", at + 2)
+	return at
+
+
+## Read a line's text, its values already filled in, into the four forms a game can use:
+## [codeblock]
+## { "text":  BBCode for a RichTextLabel, the tags as written,
+##   "plain": the words alone,
+##   "parts": [{ "text", "properties" }, ...]  each run of words with what applies to it,
+##   "marks": [{ "at", "name", "value" }, ...] the [#tags], with their place in plain }
+## [/codeblock]
+## [code][wavy]...[/wavy][/code] gives its words the property wavy (true); [code][color=red][/code] gives color
+## the value "red". What a property means is the game's business. A backslash makes the
+## next character plain text: \[ \] \{ \} \\ and \n is a new line.
+static func read_text(source: String) -> Dictionary:
 	var marks: Array = []
-	var out: String = ""
-	var from: int = 0
-	var open: int = text.find("[#")
-	while open >= 0:
-		var close: int = text.find("]", open)
-		if close < 0:
-			break
-		out += text.substr(from, open - from)
-		for tag: String in text.substr(open + 2, close - open - 2).split(","):
-			var named: Array = split_tag(tag.strip_edges().trim_prefix("#"))
-			if named[0] != "":
-				marks.append({ "at": out.length(), "name": named[0], "value": named[1] })
-		from = close + 1
-		if out.ends_with(" ") and from < text.length() and text[from] == " ":
-			from += 1
-		open = text.find("[#", from)
-	return [out + text.substr(from), marks]
+	var parts: Array = []
+	var open: Array = []  # [name, value] of each tag the words are inside, outermost first
+	var bbcode: String = ""
+	var plain: String = ""
+	var run: Array = [""]  # in an Array so the function below can change it
+	var end_run := func() -> void:
+		if run[0] != "":
+			var properties: Dictionary = {}
+			for tag: Array in open:
+				properties[tag[0]] = tag[1]
+			parts.append({ "text": run[0], "properties": properties })
+			run[0] = ""
+	var i: int = 0
+	while i < source.length():
+		var c: String = source[i]
+		var word: String = c
+		if c == "\\" and i + 1 < source.length() and "[]{}\\n".contains(source[i + 1]):
+			word = "\n" if source[i + 1] == "n" else source[i + 1]
+			i += 1
+		elif c == "[":
+			var close: int = source.find("]", i)
+			var inner: String = source.substr(i + 1, close - i - 1) if close > 0 else ""
+			var found: RegExMatch = _tag.search(inner) if close > 0 and not inner.contains("[") else null
+			if inner.begins_with("#"):
+				for tag: String in inner.substr(1).split(","):
+					var named: Array = split_tag(tag.strip_edges().trim_prefix("#"))
+					if named[0] != "":
+						marks.append({ "at": plain.length(), "name": named[0], "value": named[1] })
+				i = close + 1
+				# A mark with a space on both sides takes the one after it along, so the words keep one space between them.
+				if plain.ends_with(" ") and i < source.length() and source[i] == " ":
+					i += 1
+				continue
+			if found:
+				var name: String = found.get_string(2)
+				if found.get_string(1) == "/":
+					for at: int in range(open.size() - 1, -1, -1):
+						if open[at][0] == name:
+							end_run.call()
+							open.remove_at(at)
+							bbcode += "[/%s]" % name
+							break
+					i = close + 1
+					continue
+				if not VOID_TAGS.has(name):
+					end_run.call()
+					open.append([name, found.get_string(3) if found.get_start(3) >= 0 else true])
+					bbcode += "[%s]" % inner
+					i = close + 1
+					continue
+				if name == "hr" or name == "char":
+					bbcode += "[%s]" % inner
+					i = close + 1
+					continue
+				word = { "br": "\n", "lb": "[", "rb": "]" }[name]
+				i = close
+		run[0] += word
+		plain += word
+		bbcode += "[lb]" if word == "[" else ("[rb]" if word == "]" else word)
+		i += 1
+	end_run.call()
+	return { "text": bbcode, "plain": plain, "parts": parts, "marks": marks }
 
 
 ## Split [code]a.b += c[/code] into what is set, how, and the value. Empty if

@@ -41,6 +41,13 @@ func _ready() -> void:
 	await get_tree().process_frame
 	_say("whole", { "text": box._text.get_parsed_text(), "shown": box._text.visible_characters, "reached": reached, "writing": box._writing, "buttons": box._choices.visible, "on": box.run.line["text"] })
 
+	# A property of the game's own drawn with a style, and one left as written; where the conversation is, to save.
+	box.letters_per_second = 0
+	box.styles["whisper"] = "[i][color=gray]"
+	box.play(BeeDuckTalk.from_text("[whisper]psst[/whisper] [b]x[/b] [nope]y[/nope] \\[z]\n- Go.\n").start())
+	await get_tree().process_frame
+	_say("styled", { "text": box._text.get_parsed_text(), "place": box.save_place().keys(), "resumed": box.resume({}), "button": (box._choices.get_child(0) as Button).text })
+
 	# A name for an object that has since been freed says so.
 	var main := Node.new()
 	BeeDuck.register_name("main", main)

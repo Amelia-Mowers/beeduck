@@ -141,7 +141,8 @@ static func read_line(raw: String, number: int, problems: Array) -> Dictionary:
 	# A backslash first lets a line begin with what would otherwise be read as something else:
 	# \if only... And nothing after it is a speaker: \Remember: the gate closes at dusk.
 	var plain: bool = body.begins_with("\\")
-	var said: String = body.substr(1) if plain else body
+	# Unless what follows the backslash is one of the things a backslash makes plain anywhere: \[b] is those three characters.
+	var said: String = body.substr(1) if plain and not (body.length() > 1 and "[]{}\\".contains(body[1])) else body
 	line["speaker"] = ""
 	found = null if plain else _speaker.search(said)
 	if found:
@@ -174,14 +175,48 @@ static func _read_jump(line: Dictionary, target: String, returns: bool, problem:
 		problem.call("=>< comes back afterwards, so it cannot go to END")
 
 
+static var _text_tag: RegEx = RegEx.create_from_string("^(/?)([A-Za-z_][A-Za-z0-9_]*)(?:[= ].*)?$")
+const VOID_TAGS: Array = ["br", "lb", "rb", "hr", "char"]
+
+
+## What is wrong with a line's or a choice's words: a value never closed, and a
+## property opened and not closed, closed and not opened, or closed out of turn.
 static func _check_values(text: String, problem: Callable) -> void:
-	var at: int = text.find("{{")
-	while at >= 0:
-		var end: int = text.find("}}", at + 2)
-		if end < 0:
-			problem.call("This {{ is never closed with }}")
-			return
-		at = text.find("{{", end + 2)
+	var open: Array = []
+	var i: int = 0
+	while i < text.length():
+		var c: String = text[i]
+		if c == "\\":
+			i += 2
+			continue
+		if c == "{" and text.substr(i, 2) == "{{":
+			var end: int = text.find("}}", i + 2)
+			if end < 0:
+				problem.call("This {{ is never closed with }}")
+				return
+			i = end + 2
+			continue
+		if c == "[":
+			var close: int = text.find("]", i)
+			var inner: String = text.substr(i + 1, close - i - 1) if close > 0 else ""
+			var found: RegExMatch = _text_tag.search(inner) if close > 0 and not inner.contains("[") else null
+			if found and not VOID_TAGS.has(found.get_string(2)):
+				var name: String = found.get_string(2)
+				if found.get_string(1) != "/":
+					open.append(name)
+				elif not open.has(name):
+					problem.call("[/%s] closes nothing: there is no [%s] before it" % [name, name])
+				elif open.back() != name:
+					problem.call("[/%s] comes before [/%s]: close [%s] first" % [name, open.back(), open.back()])
+					open.erase(name)
+				else:
+					open.pop_back()
+			if found or inner.begins_with("#"):
+				i = close + 1
+				continue
+		i += 1
+	for name: String in open:
+		problem.call("[%s] is never closed with [/%s]. For a real square bracket, write \\[%s]" % [name, name, name])
 
 
 ## Read a whole file. Returns [code]{ "sections": [...], "problems": [...] }[/code]:

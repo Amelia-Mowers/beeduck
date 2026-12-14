@@ -10,10 +10,13 @@ extends CanvasLayer
 ## [/codeblock]
 ## Space, Enter or a click goes on to the next line; choices are buttons.
 ##
-## The text is BBCode and appears letter by letter. Two tags in the middle of
-## a line are the box's own: [code][#wait=0.5][/code] pauses there for that many seconds, and
-## [code][#speed=0.5][/code] writes what follows at half speed ([code][#speed][/code] is back to normal).
-## Every other mid-line tag is handed to the game with [signal mark_reached].
+## The text appears letter by letter. Two tags in the middle of a line are the
+## box's own: [code][#wait=0.5][/code] pauses there for that many seconds, and [code][#speed=0.5][/code]
+## writes what follows at half speed ([code][#speed][/code] is back to normal). Every other
+## mid-line tag is handed to the game with [signal mark_reached].
+##
+## Properties written around words are drawn as BBCode: [code][b][/code], [code][color=red][/code], [code][wave][/code].
+## Give a property of your own a look with [member styles].
 
 ## Emitted when the conversation is over and the box has hidden itself.
 signal finished
@@ -23,13 +26,17 @@ signal mark_reached(mark: Dictionary)
 var run: BeeDuckTalkRun
 ## How fast a line is written. 0 shows each line all at once.
 var letters_per_second: float = 40.0
+## How to draw a property of your own: its name, and the BBCode to open around the words.
+## [code]box.styles["whisper"] = "[i][color=gray]"[/code] draws [code][whisper]psst[/whisper][/code] grey and slanted.
+## A property that is neither here nor BBCode shows in the box as written, brackets and all.
+var styles: Dictionary = {}
 
 var _panel: PanelContainer
 var _speaker: Label
 var _text: RichTextLabel
 var _choices: VBoxContainer
 var _hint: Label
-var _has_choices: bool = false
+var _can_choose: bool = false
 var _writing: bool = false
 var _written: float = 0.0
 var _speed: float = 1.0
@@ -87,32 +94,60 @@ func play(conversation: BeeDuckTalkRun) -> void:
 	run.begin()
 
 
+static var _opened: RegEx = RegEx.create_from_string("\\[([A-Za-z_][A-Za-z0-9_]*)")
+
+
+## The BBCode for a line's parts: each run of words inside its properties.
+func _bbcode(parts: Array) -> String:
+	var out: String = ""
+	for part: Dictionary in parts:
+		var open: String = ""
+		for name: String in part["properties"]:
+			var value: Variant = part["properties"][name]
+			open += styles[name] if styles.has(name) else ("[%s=%s]" % [name, value] if value is String else "[%s]" % name)
+		var close: String = ""
+		for found: RegExMatch in _opened.search_all(open):
+			close = "[/%s]" % found.get_string(1) + close
+		out += open + part["text"].replace("[", "[lb]") + close
+	return out
+
+
+## Where the conversation is, to keep in a save file: the file and the place in it. Empty when nothing is playing.
+func save_place() -> Dictionary:
+	if run == null or run.finished or run.line.is_empty():
+		return {}
+	return { "path": run.talk.path, "position": run.position }
+
+
+## Pick a conversation up from what [method save_place] gave. [param names] as for [method BeeDuckTalk.start].
+## False if nothing was saved, or it was a dialogue made from text and not a file.
+func resume(saved: Dictionary, names: Dictionary = {}) -> bool:
+	if str(saved.get("path", "")) == "" or not saved.get("position") is Array or saved["position"].is_empty():
+		return false
+	play(BeeDuck.open_dialogue(saved["path"]).start_at(saved["position"], names))
+	return true
+
+
 ## Show a line. A new line is written letter by letter; one edited while on screen is shown whole.
 func _show(line: Dictionary, write: bool) -> void:
 	_speaker.text = line["speaker"]
 	_speaker.visible = line["speaker"] != ""
-	# The text goes in piece by piece, so the label itself says how many letters come before each mark.
 	_text.clear()
-	_stops = []
-	var from: int = 0
-	for mark: Dictionary in line["marks"]:
-		_text.append_text(line["text"].substr(from, mark["at"] - from))
-		from = mark["at"]
-		_stops.append([_text.get_parsed_text().length(), mark])
-	_text.append_text(line["text"].substr(from))
-	_text.visible = line["text"] != ""
-	_has_choices = not line["choices"].is_empty()
+	_text.append_text(_bbcode(line["parts"]))
+	_stops = line["marks"].map(func(mark: Dictionary) -> Array: return [mark["at"], mark])
+	_text.visible = line["plain"] != ""
+	_can_choose = line["choices"].any(func(choice: Dictionary) -> bool: return choice["allowed"])
 	_speed = float(line["properties"]["speed"]) if line["properties"].get("speed") is String else 1.0
 	_pause = 0.0
 	_written = 0.0
-	_writing = write and letters_per_second > 0.0 and line["text"] != ""
+	_writing = write and letters_per_second > 0.0 and line["plain"] != ""
 	_text.visible_characters = 0 if _writing else -1
 	for old: Node in _choices.get_children():
 		_choices.remove_child(old)
 		old.queue_free()
 	for choice: Dictionary in line["choices"]:
 		var button := Button.new()
-		button.text = choice["text"]
+		button.text = choice["plain"]
 		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		button.disabled = not choice["allowed"]
 		button.pressed.connect(func() -> void: run.choose(choice["key"]))
@@ -144,7 +179,7 @@ func _process(delta: float) -> void:
 		if _pause > 0.0:
 			break
 	_text.visible_characters = int(_written)
-	if _stops.is_empty() and int(_written) >= _text.get_parsed_text().length():
+	if _stops.is_empty() and int(_written) >= _text.get_total_character_count():
 		_finish()
 
 
@@ -166,7 +201,7 @@ func _finish() -> void:
 	_pause = 0.0
 	_text.visible_characters = -1
 	_choices.visible = true
-	_hint.text = "" if _has_choices else "▼"
+	_hint.text = "" if _can_choose else "▼"
 
 
 ## The player pressed on: a line still being written is shown whole first.

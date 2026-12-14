@@ -39,6 +39,8 @@ test('talk in Godot: the same cases, and conversations that keep their place thr
     { kind: 'box', what: 'held', shown: 8, reached: ['wait'], writing: true, buttons: false },
     // ...then pressing on shows the rest, reaching the marks left, and stays on the line.
     { kind: 'box', what: 'whole', text: 'One two. Three four.', shown: -1, reached: ['wait', 'ping', 'late'], writing: false, buttons: true, on: 'One [wave]two[/wave]. Three four.' },
+    // A styled property draws as its BBCode; an unknown one shows as written; a save holds the file and the place.
+    { kind: 'box', what: 'styled', text: 'psst x [nope]y[/nope] [z]', place: ['path', 'position'], resumed: false, button: 'Go.' },
     { kind: 'box', what: 'freed', problem: ['this dialogue line 1: "main" was given to this conversation, but the object has since been freed. Register it again when it is made, or call BeeDuck.unregister_name("main").'] },
   ], boxed.stdout + boxed.stderr);
 

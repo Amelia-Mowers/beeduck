@@ -11,9 +11,10 @@
 //         => inside
 //     [x4t8vb] - Leave. => END
 //
-// A line's text is BBCode, passed to the game as written. A tag after the
-// speaker belongs to the line; a tag further in belongs to that point in it,
-// and the game takes it out of the text. Either can have a value: [#mood=angry].
+// Words can have properties written around them, [wavy]so[/wavy], which the
+// game is given with the words; the ones that are BBCode it can simply draw.
+// A tag after the speaker belongs to the line; a tag further in belongs to
+// that point in it. Either can have a value: [#mood=angry].
 //
 // Keys are written by the server and hidden by the editor; nobody types one.
 // What is inside `{{ }}`, after `if` and after `$>` is the game's business:
@@ -31,6 +32,8 @@ export const KEY_LENGTH = 6;
 const KEY_ANYWHERE = /\[([bcdfghjkmnpqrstvwxz2-9]{6})\]/g;
 const KEY_AT_START = /^\[([bcdfghjkmnpqrstvwxz2-9]{6})\] ?/;
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+/** Tags in a line's words that stand alone, with nothing to close. */
+const VOID_TAGS = ['br', 'lb', 'rb', 'hr', 'char'];
 
 /** A key has a letter and a digit, which ordinary bracketed text ("[shhhhh]") does not. */
 export function validKey(key: string): boolean {
@@ -113,23 +116,52 @@ export function readLine(raw: string, number: number, from: number, problems: Pr
   }
   const span = (start: number, length: number, kind: SpanKind): void => { if (length > 0) line.spans.push({ from: bodyFrom + start, to: bodyFrom + start + length, kind }); };
   const problem = (message: string, start = 0, length = body.length): void => { problems.push({ from: bodyFrom + start, to: bodyFrom + start + Math.max(length, 1), message }); };
-  /** Colour every `{{ }}` in a stretch of text, and say so if one is never closed. */
-  const values = (text: string, start: number): void => {
-    for (let at = text.indexOf('{{'); at >= 0;) {
-      const end = text.indexOf('}}', at + 2);
-      if (end < 0) { problem('This {{ is never closed with }}', start + at, 2); return; }
-      span(start + at, end + 2 - at, 'code');
-      at = text.indexOf('{{', end + 2);
-    }
-  };
   /**
-   * Colour what is in square brackets in a line's text: a tag in the middle of it ([#wait=0.5],
-   * which the game is told of at that point), and BBCode ([b], [/b], [color=red]), which is the game's to draw.
+   * Read the words of a line or a choice: colour each value, property and tag, and say what is
+   * wrong. A value is {{ }}. A property is written around words, [wavy]so[/wavy] or [color=red]...[/color],
+   * and is handed to the game with them; the game draws the ones that are BBCode and decides what
+   * the rest mean. A tag, [#wait=0.5], belongs to its point in the line. A backslash makes the next
+   * character plain text.
    */
-  const brackets = (text: string, start: number): void => {
-    for (const found of text.matchAll(/\[#[^\]{}]*\]|\[\/?[A-Za-z_][A-Za-z0-9_]*(?:[= ][^\][{}]*)?\]/g)) {
-      span(start + found.index, found[0].length, found[0].startsWith('[#') ? 'tag' : 'markup');
+  const words = (text: string, start: number): void => {
+    const open: string[] = [];
+    const openedAt: number[] = [];
+    for (let i = 0; i < text.length;) {
+      const c = text[i];
+      if (c === '\\') { span(start + i, 2, 'markup'); i += 2; continue; }
+      if (c === '{' && text[i + 1] === '{') {
+        const end = text.indexOf('}}', i + 2);
+        if (end < 0) { problem('This {{ is never closed with }}', start + i, 2); return; }
+        span(start + i, end + 2 - i, 'code');
+        i = end + 2;
+        continue;
+      }
+      if (c === '[') {
+        const close = text.indexOf(']', i);
+        const inner = close > 0 ? text.slice(i + 1, close) : '';
+        const found = close > 0 && !inner.includes('[') ? /^(\/?)([A-Za-z_][A-Za-z0-9_]*)(?:[= ].*)?$/.exec(inner) : null;
+        const length = close + 1 - i;
+        if (found && !VOID_TAGS.includes(found[2])) {
+          const name = found[2];
+          if (found[1] !== '/') { open.push(name); openedAt.push(i); }
+          else if (!open.includes(name)) problem(`[/${name}] closes nothing: there is no [${name}] before it`, start + i, length);
+          else if (open[open.length - 1] !== name) {
+            problem(`[/${name}] comes before [/${open[open.length - 1]}]: close [${open[open.length - 1]}] first`, start + i, length);
+            openedAt.splice(open.indexOf(name), 1);
+            open.splice(open.indexOf(name), 1);
+          } else { open.pop(); openedAt.pop(); }
+        }
+        if (found || inner.startsWith('#')) {
+          // A value inside the brackets keeps its own colour.
+          const value = inner.indexOf('{{');
+          if (value < 0) span(start + i, length, found ? 'markup' : 'tag');
+          i = close + 1;
+          continue;
+        }
+      }
+      i++;
     }
+    for (const [at, name] of open.entries()) problem(`[${name}] is never closed with [/${name}]. For a real square bracket, write \\[${name}]`, start + openedAt[at], name.length + 2);
   };
 
   if (body === '') {
@@ -183,8 +215,7 @@ export function readLine(raw: string, number: number, from: number, problems: Pr
       } else break;
       text = text.slice(0, found.index);
     }
-    values(text, 1);
-    brackets(text, 1);
+    words(text, 1);
     // Tags before the text are the choice's own: [#evil] Kill him.
     line.tags = [];
     text = text.trimStart();
@@ -199,7 +230,8 @@ export function readLine(raw: string, number: number, from: number, problems: Pr
     // A backslash first lets a line begin with what would otherwise be read as something else:
     // \if only... And nothing after it is a speaker: \Remember: the gate closes at dusk.
     const plain = body.startsWith('\\');
-    let text = plain ? body.slice(1) : body;
+    // Unless what follows the backslash is one of the things a backslash makes plain anywhere: \[b] is those three characters.
+    let text = plain && !'[]{}\\'.includes(body[1] ?? ' ') ? body.slice(1) : body;
     let at = body.length - text.length;
     line.speaker = '';
     // A speaker can be a value, or have one in it: {{player.name}}: Hello.
@@ -217,8 +249,7 @@ export function readLine(raw: string, number: number, from: number, problems: Pr
       text = text.slice(found[0].length);
     }
     line.text = text;
-    values(text, at);
-    brackets(text, at);
+    words(text, at);
   }
   return line;
 

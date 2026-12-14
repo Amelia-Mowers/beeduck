@@ -85,15 +85,19 @@ Guard: [#stern] I said halt.</code></pre>
       <li>A line that has to start with something that means something else can start with a backslash: <code>\- a dash, spoken</code>, <code>\if only…</code>, <code>\# not a comment</code>. After a backslash nothing is read as a speaker either: <code>\Remember: the gate closes at dusk.</code></li>
     </ul>
 
-    <h3 id="text">Formatting, and tags in the middle of a line</h3>
-<pre><code class="lang-talk">Guard: [#stern] [b]Halt.[/b] [#wait=0.5] Who goes [wave]there[/wave]?
-Guard: [#speed=0.4] I… [#speed] I did not see you. [#sfx=gasp]</code></pre>
+    <h3 id="text">Properties on words, and tags in the middle of a line</h3>
+<pre><code class="lang-talk">Guard: [#stern] [b]Halt.[/b] [#wait=0.5] Who goes [wavy]there[/wavy]?
+Guard: [whisper]Not [volume=2]so[/volume] loud.[/whisper] [#sfx=gasp]
+Guard: The sign says \[closed]. \{{this is not a value}}\nSecond row.</code></pre>
     <ul>
-      <li><b>The text is BBCode</b>, the formatting Godot’s RichTextLabel draws: <code>[b]</code>, <code>[i]</code>, <code>[color=red]</code>, <code>[wave]</code>, and effects of your own. BeeDuck passes it to the game as written. To show a real square bracket, write <code>[lb]</code>.</li>
-      <li><b>A tag in the middle of the text belongs to that point in the line.</b> The game gets the text without it, and a list of marks saying where each one stood. What a mark means is up to the game: a pause, a sound, a camera shake.</li>
-      <li>The <a href="#box">box that comes with the addon</a> knows two: <code>[#wait=0.5]</code> pauses the writing for half a second, and <code>[#speed=0.4]</code> writes what follows at 0.4 of the usual speed until <code>[#speed]</code>.</li>
-      <li>A tag’s value is text up to the next comma or bracket: <code>[#sfx=gasp, #shake=2]</code>. A value can come from the game: <code>[#wait={{pace.beat}}]</code>.</li>
-      <li>A value put in with <code>{{ }}</code> is put in as it is, so it can carry BBCode. A player’s own text that might hold a <code>[</code> needs it replaced first: <code>{{player.name.replace("[", "[lb]")}}</code>.</li>
+      <li><b>Square brackets around words give those words a property.</b> <code>[wavy]there[/wavy]</code> makes “there” wavy; <code>[volume=2]so[/volume]</code> gives “so” a volume of 2. Any name works: what a property means is your game’s business.</li>
+      <li><b>BBCode is the same thing.</b> <code>[b]</code>, <code>[i]</code>, <code>[color=red]</code> and <code>[wave]</code> are properties a RichTextLabel already knows how to draw, so they work with nothing more to do.</li>
+      <li>The game gets a line’s words three ways: as BBCode, as the words alone, and as <a href="#line">parts</a>, each run of words with the properties around it. Properties nest: “so” above has both <code>whisper</code> and <code>volume</code>.</li>
+      <li><b>Every property is closed</b>, in the order opened. The editor marks one that is not. <code>[br]</code> is a new line and needs no closing.</li>
+      <li><b>A tag in the middle of the words belongs to that point in the line</b>: <code>[#wait=0.5]</code>, <code>[#sfx=gasp]</code>. The game gets the words without it, and a list of marks saying how many letters come before each. The <a href="#box">box that comes with the addon</a> knows two: <code>wait</code> pauses the writing for that many seconds, and <code>[#speed=0.4]</code> writes what follows at 0.4 of the usual speed until <code>[#speed]</code>.</li>
+      <li>A value is text up to the next comma or bracket, and can come from the game: <code>[#sfx=gasp, #shake=2]</code>, <code>[color={{mood.colour}}]</code>.</li>
+      <li><b>A backslash makes the next character plain text</b>: <code>\[</code>, <code>\]</code>, <code>\{</code>, <code>\}</code> and <code>\\</code>. <code>\n</code> is a new line.</li>
+      <li>What <code>{{ }}</code> puts in is read like the rest of the line, so a value can carry properties of its own. A player’s own text needs its brackets and backslashes made plain first.</li>
     </ul>
 
     <h3>Choices</h3>
@@ -111,7 +115,7 @@ Guard: Move along.</code></pre>
       <li>When those lines are done, the conversation carries on below the whole list of choices: here, at “Move along.”</li>
       <li><code>[if …]</code> at the end of a choice says when it may be taken. When the condition is false the game still gets the choice, marked not allowed, to show greyed out.</li>
       <li><code>[show_if …]</code> says when a choice is there at all. When false, the game is not given it. A choice can have both: <code>- Pay the toll. [show_if toll.asked] [if player.gold &gt;= 5]</code></li>
-      <li>If every choice of a line is not allowed, the player has nothing to pick and the conversation cannot go on. Leave one that always can be taken.</li>
+      <li><b>If none of a line’s choices can be taken</b>, because all are hidden or not allowed, the game reports an error naming the line, and the conversation is not left stuck: <code>advance()</code> goes on to what follows the choices. Leave one choice that is always there.</li>
       <li>A jump can end a choice’s line, before or after its conditions. It happens after the lines indented under it.</li>
       <li>Tags before a choice’s text are that choice’s own: <code>- [#evil, #cost=5] Kill him.</code></li>
       <li>Choices can sit under choices, as deep as you like.</li>
@@ -202,7 +206,7 @@ $&gt; gate.open()</code></pre>
       <li>A condition that fails counts as false.</li>
       <li>A value that fails is left in the text as written, braces and all.</li>
       <li>A change that fails is skipped.</li>
-      <li>The run’s <code>problem</code> signal gives the file, the line and the reason, and Godot prints it as a warning. A name nobody gave reads: <i>"guard" is not a name this conversation knows.</i></li>
+      <li>The run’s <code>problem</code> signal gives the file, the line and the reason, and Godot shows it as an error in the Debugger. A name nobody gave reads: <i>"guard" is not a name this conversation knows.</i></li>
     </ul>
 
     <h2 id="game">In the game</h2>
@@ -218,9 +222,9 @@ func talk_to_guard() -&gt; void:
 
 func show_line(line: Dictionary) -&gt; void:
     name_label.text = line.speaker
-    # A RichTextLabel with BBCode turned on.
+    # A RichTextLabel with BBCode turned on. For a plain Label: line.plain.
     text_label.text = line.text
-    # A choice has .text, .key, .allowed, .tags and .properties.
+    # A choice has what a line has, and .allowed.
     show_buttons(line.choices)
     if line.properties.has("mood"):
         portrait.texture = portraits[line.properties.mood]
@@ -255,7 +259,7 @@ func _on_choice_pressed(choice: Dictionary) -&gt; void:
     <table>
       <tr><th>Call or signal</th><th>What it does</th></tr>
       <tr><td><code>begin()</code></td><td>Shows the first line. Call it after connecting to the signals.</td></tr>
-      <tr><td><code>advance()</code></td><td>Goes on to what follows. Does nothing, and returns false, if the line has choices, the run is waiting, or it is over.</td></tr>
+      <tr><td><code>advance()</code></td><td>Goes on to what follows. Does nothing, and returns false, if the line has a choice that can be taken, the run is waiting, or it is over.</td></tr>
       <tr><td><code>choose(choice)</code></td><td>Takes a choice: its place in <code>line.choices</code>, its key, or the choice itself.</td></tr>
       <tr><td><code>stop(reason)</code></td><td>Ends the conversation now. The reason, if you give one, is what <code>ended</code> carries.</td></tr>
       <tr><td><code>jump_to(key)</code></td><td>Goes straight to a line and shows it.</td></tr>
@@ -267,15 +271,17 @@ func _on_choice_pressed(choice: Dictionary) -&gt; void:
       <tr><td><code>line</code>, <code>waiting</code>, <code>finished</code>, <code>position</code></td><td>The same things, to read at any time.</td></tr>
       <tr><td><code>talk</code></td><td>The <code>BeeDuckTalk</code> the conversation is from.</td></tr>
     </table>
-    <p>A line is a Dictionary:</p>
+    <p id="line">A line is a Dictionary:</p>
     <table>
       <tr><th>Entry</th><th>Holds</th></tr>
       <tr><td><code>speaker</code></td><td>The name, or "" for narration.</td></tr>
-      <tr><td><code>text</code></td><td>What is said, as BBCode, with every <code>{{ }}</code> filled in and the tags in the middle of it taken out.</td></tr>
-      <tr><td><code>tags</code></td><td>An Array of the line’s tags as written, without the <code>#</code>: <code>["stern", "mood=angry"]</code>.</td></tr>
-      <tr><td><code>properties</code></td><td>The same tags by name: <code>{ "stern": true, "mood": "angry" }</code>. A value is text; a tag with none is <code>true</code>.</td></tr>
-      <tr><td><code>marks</code></td><td>The tags from the middle of the text, in order: an Array of <code>{ "at", "name", "value" }</code>. <code>at</code> is where the tag stood, counted in characters of <code>text</code>.</td></tr>
-      <tr><td><code>choices</code></td><td>An Array of <code>{ "key", "text", "tags", "properties", "allowed" }</code>. Empty for a plain line. <code>allowed</code> is false for a choice whose <code>[if]</code> is false: show it greyed out. <code>choose()</code> refuses it.</td></tr>
+      <tr><td><code>text</code></td><td>What is said, as BBCode for a RichTextLabel: every <code>{{ }}</code> filled in, the tags in the middle taken out, the properties as written.</td></tr>
+      <tr><td><code>plain</code></td><td>The words alone.</td></tr>
+      <tr><td><code>parts</code></td><td>Each run of words with its properties: <code>[{ "text": "Not ", "properties": { "whisper": true } }, { "text": "so", "properties": { "whisper": true, "volume": "2" } }, …]</code>. A value is text; a property with none is <code>true</code>.</td></tr>
+      <tr><td><code>marks</code></td><td>The tags from the middle of the words, in order: <code>{ "at", "name", "value" }</code>. <code>at</code> counts the letters of <code>plain</code> before the tag.</td></tr>
+      <tr><td><code>tags</code></td><td>The line’s own tags as written, without the <code>#</code>: <code>["stern", "mood=angry"]</code>.</td></tr>
+      <tr><td><code>properties</code></td><td>The same tags by name: <code>{ "stern": true, "mood": "angry" }</code>.</td></tr>
+      <tr><td><code>choices</code></td><td>An Array of choices. Each has <code>key</code>, <code>text</code>, <code>plain</code>, <code>parts</code>, <code>marks</code>, <code>tags</code>, <code>properties</code> and <code>allowed</code>. Empty for a plain line. <code>allowed</code> is false for a choice whose <code>[if]</code> is false: show it greyed out. <code>choose()</code> refuses it.</td></tr>
       <tr><td><code>key</code></td><td>The line’s key.</td></tr>
       <tr><td><code>section</code></td><td>The section it is written in.</td></tr>
     </table>
@@ -291,6 +297,9 @@ await box.finished</code></pre>
       <tr><td><code>play(run)</code></td><td>Shows a conversation from its first line to its end.</td></tr>
       <tr><td><code>letters_per_second</code></td><td>How fast a line is written: 40 to begin with. 0 shows each line whole. Pressing on while a line is being written shows the rest of it.</td></tr>
       <tr><td><code>mark_reached(mark)</code></td><td>A signal: the writing reached a tag in the middle of the line. <code>wait</code> and <code>speed</code> the box acts on itself; the rest are yours.</td></tr>
+      <tr><td><code>styles</code></td><td>How to draw a property of your own: its name, and the BBCode to open around the words. <code>box.styles["whisper"] = "[i][color=gray]"</code>. A property that is neither here nor BBCode shows as written, brackets and all.</td></tr>
+      <tr><td><code>save_place()</code></td><td>Where the conversation is, for a save file: <code>{ "path", "position" }</code>.</td></tr>
+      <tr><td><code>resume(saved, names)</code></td><td>Picks the conversation up from what <code>save_place()</code> gave.</td></tr>
       <tr><td><code>finished</code></td><td>A signal: the conversation is over and the box has hidden.</td></tr>
     </table>
 <pre><code class="lang-gdscript">box.mark_reached.connect(func(mark: Dictionary) -&gt; void:
@@ -303,16 +312,13 @@ await box.finished</code></pre>
       <li>Step aside on <code>waiting_changed(true)</code> and come back on <code>false</code>.</li>
       <li>Close on <code>ended</code>.</li>
     </ul>
-    <p>A box that writes letter by letter needs to know how many letters come before each mark, and BBCode makes <code>at</code> a place in the markup, not a count of letters. Let the label count: add the text in pieces, cut at each mark.</p>
-<pre><code class="lang-gdscript">label.clear()
-var stops: Array = []
-var from := 0
-for mark: Dictionary in line.marks:
-    label.append_text(line.text.substr(from, mark.at - from))
-    from = mark.at
-    # Letters on screen before this mark.
-    stops.append([label.get_parsed_text().length(), mark])
-label.append_text(line.text.substr(from))</code></pre>
+    <p>A box that writes letter by letter shows a mark’s effect when <code>mark.at</code> letters are on screen. A box that draws words its own way walks <code>line.parts</code>:</p>
+<pre><code class="lang-gdscript">for part: Dictionary in line.parts:
+    var label := Label.new()
+    label.text = part.text
+    if part.properties.has("whisper"):
+        label.modulate.a = 0.6
+    row.add_child(label)</code></pre>
 
     <h2 id="saving">Saving and loading</h2>
 <pre><code class="lang-gdscript"># Saving: the position is an Array of keys.
@@ -325,7 +331,7 @@ run.begin()</code></pre>
       <li>The position is the key of the line on screen, after the keys of any <code>=&gt;&lt;</code> the conversation is inside.</li>
       <li>It survives edits to the file, because keys do.</li>
       <li>If the line has since been deleted, the run ends at once with a reason.</li>
-      <li>The position does not say which file it is in, and the names are your game’s own objects: save both yourself.</li>
+      <li>The position does not say which file it is in, and the names are your game’s own objects: save both yourself. The box that comes with the addon shows one way: <code>save_place()</code> keeps the file’s path beside the position, and <code>resume()</code> opens it again.</li>
       <li>A dialogue made with <code>from_text()</code> from text without keys has no lasting positions: its lines are known by their line numbers.</li>
     </ul>
 
@@ -412,7 +418,7 @@ run.begin()</code></pre>
       <tr><td>Line IDs</td><td>Written for you on every line, and hidden. No <code>[ID:…]</code> to type.</td></tr>
       <tr><td>A choice’s condition</td><td><code>[if cond]</code>, with no <code>/</code>. As there, a choice that is not allowed is handed over marked so. <code>[show_if cond]</code> leaves one out.</td></tr>
       <tr><td>State</td><td>Autoloads work the same. Other objects are named with <code>register_name()</code> or in <code>start()</code>; there is no <code>using</code> and no reach into the current scene.</td></tr>
-      <tr><td>Pauses and speed</td><td><code>[#wait=0.5]</code> and <code>[#speed=0.4]</code>, with the <code>#</code>: every tag for the game is written the same way, and anything in brackets without one is BBCode.</td></tr>
+      <tr><td>Pauses and speed</td><td><code>[#wait=0.5]</code> and <code>[#speed=0.4]</code>, with the <code>#</code>: a bracket with <code>#</code> is a tag at that point; a bracket without one is a property around words, BBCode included, and has to be closed.</td></tr>
       <tr><td>Running it</td><td>A run with signals, not <code>await get_next_dialogue_line()</code>.</td></tr>
       <tr><td>The file</td><td>Lives in BeeDuck and ends in <code>.bdtalk</code>, not <code>.dialogue</code>.</td></tr>
     </table>

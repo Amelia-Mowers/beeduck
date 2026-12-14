@@ -9,12 +9,15 @@ class_name BeeDuckTalkRun extends RefCounted
 ## screen is edited, [signal line_changed] says so. If it is deleted, the run
 ## goes back to the line before it and shows that again.
 
-## A line to show: [code]{ "key", "speaker", "text", "tags", "properties", "marks", "choices", "section" }[/code].
-## The text is BBCode, for a RichTextLabel. A tag with a value, [code][#mood=happy][/code], is also in
-## [code]properties[/code]: [code]{ "mood": "happy" }[/code]; one with no value is there as true.
-## A tag written in the middle of the text is taken out of it and listed in [code]marks[/code] as
-## [code]{ "at", "name", "value" }[/code], [code]at[/code] being where in the text it stood.
-## Each choice is [code]{ "key", "text", "tags", "properties", "allowed" }[/code]. A choice whose [code][if][/code] is false
+## A line to show: [code]{ "key", "speaker", "text", "plain", "parts", "marks", "tags", "properties", "choices", "section" }[/code].
+## The words come in three forms (see [method BeeDuckTalk.read_text]): [code]text[/code] is BBCode for a
+## RichTextLabel, [code]plain[/code] the words alone, and [code]parts[/code] each run of words with the
+## properties written around it: [code][wavy]so[/code] gives [code]{ "text": "so", "properties": { "wavy": true } }[/code].
+## A [code][#tag][/code] in the middle of the words is taken out and listed in [code]marks[/code] as
+## [code]{ "at", "name", "value" }[/code], [code]at[/code] counting the letters of [code]plain[/code] before it.
+## The line's own tags, written after the speaker, are in [code]tags[/code] as written and in
+## [code]properties[/code] by name: [code][#mood=happy][/code] is [code]{ "mood": "happy" }[/code].
+## Each choice is [code]{ "key", "text", "plain", "parts", "marks", "tags", "properties", "allowed" }[/code]. A choice whose [code][if][/code] is false
 ## is there with allowed false, to show greyed out; one whose [code][show_if][/code] is false is left out.
 signal line_shown(line: Dictionary)
 ## The line on screen was edited, or its choices were: show it again.
@@ -114,9 +117,11 @@ func begin() -> void:
 
 
 ## Go on to what follows the line on screen. Returns false, and does nothing,
-## if the line has choices, if the run is waiting, or if it is over.
+## if the line has a choice that can be taken, if the run is waiting, or if it
+## is over. A line whose choices are all not allowed can be gone on from: the
+## run has said so with [signal problem].
 func advance() -> bool:
-	if finished or waiting or _busy or line.is_empty() or not line["choices"].is_empty():
+	if finished or waiting or _busy or line.is_empty() or line["choices"].any(func(choice: Dictionary) -> bool: return choice["allowed"]):
 		return false
 	_go(_program["nodes"][_id]["next"])
 	return true
@@ -171,7 +176,7 @@ func _set_waiting(value: bool) -> void:
 
 func _fail(message: String, at: int) -> void:
 	var said: String = "%s line %d: %s" % [_where(), at + 1, message]
-	push_warning("BeeDuck Talk: " + said)
+	push_error("BeeDuck Talk: " + said)
 	problem.emit(said)
 
 
@@ -249,6 +254,10 @@ func _return() -> int:
 func _show(id: int, again: bool) -> bool:
 	var node: Dictionary = _program["nodes"][id]
 	var shown: Dictionary = _render(node)
+	# Choices were written here and the player can take none of them: say so. The conversation is not
+	# left stuck: with nothing else to show it goes on by itself, and otherwise advance() goes on.
+	if not node["choices"].is_empty() and not shown["choices"].any(func(choice: Dictionary) -> bool: return choice["allowed"]):
+		_fail("None of the choices here can be taken, so the conversation goes on to the line after them. Leave one choice that is always there, or write what should happen when none is.", node["choices"][0]["line"])
 	if node["kind"] == "choices" and shown["choices"].is_empty():
 		return false
 	_id = id
@@ -271,17 +280,20 @@ func _render(node: Dictionary) -> Dictionary:
 	for choice: Dictionary in node["choices"]:
 		if choice["show"] != null and not _true(choice["show"], choice["line"]):
 			continue
-		choices.append({
-			"key": choice["key"], "text": _fill(choice["text"], choice["line"]), "tags": choice["tags"].duplicate(), "properties": _properties(choice["tags"]),
+		var offered: Dictionary = BeeDuckTalk.read_text(_fill(choice["text"], choice["line"]))
+		offered.merge({
+			"key": choice["key"], "tags": choice["tags"].duplicate(), "properties": _properties(choice["tags"]),
 			"allowed": choice["code"] == null or _true(choice["code"], choice["line"]),
 		})
+		choices.append(offered)
 		firsts.append(choice["first"])
-	var marked: Array = BeeDuckTalk.take_marks(_fill(node["text"], node["line"]))
-	return {
-		"key": node["key"], "speaker": _fill(node["speaker"], node["line"]), "text": marked[0],
-		"tags": node["tags"].duplicate(), "properties": _properties(node["tags"]), "marks": marked[1],
+	var shown: Dictionary = BeeDuckTalk.read_text(_fill(node["text"], node["line"]))
+	shown.merge({
+		"key": node["key"], "speaker": BeeDuckTalk.read_text(_fill(node["speaker"], node["line"]))["plain"],
+		"tags": node["tags"].duplicate(), "properties": _properties(node["tags"]),
 		"choices": choices, "section": node["section"], "_firsts": firsts,
-	}
+	})
+	return shown
 
 
 ## Tags by name: the value of each, or true for one with none.
@@ -297,7 +309,7 @@ func _properties(tags: Array) -> Dictionary:
 func _fill(text: String, at: int) -> String:
 	var out: String = ""
 	var from: int = 0
-	var open: int = text.find("{{")
+	var open: int = BeeDuckTalk.next_value(text, 0)
 	while open >= 0:
 		var close: int = text.find("}}", open + 2)
 		if close < 0:
@@ -305,7 +317,7 @@ func _fill(text: String, at: int) -> String:
 		var result: Array = _eval(text.substr(open + 2, close - open - 2).strip_edges(), at)
 		out += text.substr(from, open - from) + (str(result[1]) if result[0] else text.substr(open, close + 2 - open))
 		from = close + 2
-		open = text.find("{{", from)
+		open = BeeDuckTalk.next_value(text, from)
 	return out + text.substr(from)
 
 

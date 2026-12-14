@@ -68,6 +68,8 @@ func _play(play: Dictionary) -> void:
 		# Values of tags and tags in the middle of the text, when a line has any.
 		if not line["marks"].is_empty() or line["properties"].values().any(func(v: Variant) -> bool: return v is String):
 			shown.append({ "properties": line["properties"], "marks": line["marks"] })
+		if line["plain"] != line["text"]:
+			shown.append({ "plain": line["plain"], "parts": line["parts"] })
 		said.append(shown)
 		if not line["choices"].is_empty():
 			choice_tags = [line["choices"][0]["tags"], line["choices"][0]["properties"]]

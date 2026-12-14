@@ -485,11 +485,15 @@ Guard: [#stern] Halt. You have {{player.gold}} gold.
   those registered with `BeeDuck.register_name()`, then autoloads. Nothing else
   can be named. A `$>` that calls a function still running holds the
   conversation until it finishes.
-- A line's text is BBCode, passed through as written. A tag after the speaker
-  belongs to the line (`[#mood=angry]` reads as `line.properties.mood`); a tag
-  further in is taken out of the text by the run and handed over in
-  `line.marks` with its place, for a box to act on as the writing reaches it.
-  The example box draws BBCode letter by letter and knows `wait` and `speed`.
+- Square brackets around words give them a property, `[wavy]so[/wavy]`, with
+  BBCode as the properties a RichTextLabel can already draw. The run reads the
+  words into `line.text` (BBCode), `line.plain` and `line.parts` (each run of
+  words with its properties). A `[#tag]` in the middle is taken out and handed
+  over in `line.marks`, placed by letters of `plain`. A tag after the speaker
+  belongs to the line (`[#mood=angry]` reads as `line.properties.mood`). Both
+  parsers refuse a property that is not closed; a backslash makes a character
+  plain. The example box draws parts as BBCode letter by letter, knows `wait`
+  and `speed`, and has `styles` for properties of the game's own.
 - `BeeDuck.open_dialogue(path)` gives a `BeeDuckTalk`; `start(section, names)`
   gives a `BeeDuckTalkRun` with `line_shown`, `line_changed`, `waiting_changed`
   and `ended`. `test/talk-plays.json` is the record of what each edit does to
