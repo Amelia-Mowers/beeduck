@@ -30,7 +30,7 @@ const freePort = (): Promise<number> => new Promise((resolve) => {
 async function startWorker(dir: string, port: number, settings: Record<string, string>): Promise<App> {
   port ||= await freePort();
   const child = spawn(join(root, 'node_modules/.bin/wrangler'), ['dev', '--ip', '127.0.0.1', '--port', String(port), '--inspector-port', String(await freePort()), '--persist-to', join(dir, 'state'), '--show-interactive-dev-session=false',
-    ...Object.entries({ BEEDUCK_INSECURE_COOKIES: '1', BEEDUCK_URL: '', BEEDUCK_PLANS: '', ...settings }).flatMap(([name, value]) => ['--var', `${name}:${value}`])], {
+    ...Object.entries({ BEEDUCK_INSECURE_COOKIES: '1', BEEDUCK_URL: '', BEEDUCK_PLANS: '', BEEDUCK_BUILD: 'test-build', ...settings }).flatMap(([name, value]) => ['--var', `${name}:${value}`])], {
     cwd: root, stdio: ['ignore', 'ignore', process.env.WORKER_STDERR ? 'inherit' : 'ignore'], detached: true,
     // Real sign-in secrets in .env stay out of test runs.
     env: { ...process.env, CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: 'false', WRANGLER_SEND_METRICS: 'false', CI: '1' },

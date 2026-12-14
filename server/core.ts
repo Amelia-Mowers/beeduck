@@ -38,6 +38,8 @@ export type Options = {
   plans?: boolean;
   /** How long a reader waiting for the next version is held before being told nothing changed. */
   waitMs?: number;
+  /** Which build of the code this is, such as a commit. Told by /api/health, so a deploy can be seen to have arrived. */
+  build?: string;
   /** Paid accounts through Stripe. Without it nobody can pay, and plans are set by admins only. */
   stripe?: StripeConfig;
 };
@@ -416,7 +418,7 @@ export function createCore(db: Db, options: Options) {
       // For uptime checks: answers only if the database does, and has every column this version reads.
       case 'GET health':
         db.prepare('SELECT role FROM members LIMIT 1').get();
-        return json(200, { ok: true });
+        return json(200, { ok: true, ...(options.build ? { build: options.build } : {}) });
 
       // A deliberate failure, so tests and a first set-up can see an alert arrive. Development sign-in only.
       // The admin page: every account, for the people who run the server. To anyone else these routes do not exist.

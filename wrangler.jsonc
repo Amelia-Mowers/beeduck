@@ -13,7 +13,13 @@
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api/*", "/raw/*", "/auth/*", "/sync/*", "/*.mp4"]
   },
-  "durable_objects": { "bindings": [{ "name": "APP", "class_name": "BeeDuckApp" }] },
+  // A deploy replaces the running server at once. Cloudflare's default (since October 2026) lets a busy
+  // object keep its old code for up to five minutes, and ours is always busy while anyone has a project
+  // open: for that time the new pages would talk to the old server. Open editors reconnect by themselves.
+  "durable_objects": {
+    "bindings": [{ "name": "APP", "class_name": "BeeDuckApp" }],
+    "code_update_strategy": { "mode": "immediate" }
+  },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BeeDuckApp"] }],
   "vars": { "BEEDUCK_URL": "https://beeduck.app", "BEEDUCK_PLANS": "1" },
   "observability": { "enabled": true }

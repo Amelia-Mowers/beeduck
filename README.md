@@ -56,6 +56,12 @@ The same server code (`server/core.ts`) runs in two places:
   holds the database and the live documents (`worker/index.ts`,
   `wrangler.jsonc`). The web app's files are served by Cloudflare itself.
   Secrets are set once with `npx wrangler secret bulk .env`.
+  `npm run deploy` deploys the checked-out commit of `main` (it refuses
+  anything else), then asks `/api/health` which build is live until it names
+  that commit. The Durable Object is set to take new code at once
+  (`code_update_strategy` in `wrangler.jsonc`): Cloudflare's default lets a
+  busy object keep its old code for up to five minutes, during which the new
+  pages would talk to the old server. Open editors reconnect by themselves.
 
 **Recovery.** On Node, back up the database file with
 `sqlite3 beeduck.db ".backup 'copy.db'"` (see `/docs/self-hosting`). On

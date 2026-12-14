@@ -52,6 +52,7 @@ export class BeeDuckApp extends DurableObject {
       plans: env.BEEDUCK_PLANS === '1',
       alertWebhook: typeof env.BEEDUCK_ALERT_WEBHOOK === 'string' && env.BEEDUCK_ALERT_WEBHOOK !== '' ? env.BEEDUCK_ALERT_WEBHOOK : undefined,
       publicUrl: typeof env.BEEDUCK_URL === 'string' && env.BEEDUCK_URL !== '' ? env.BEEDUCK_URL : undefined,
+      build: typeof env.BEEDUCK_BUILD === 'string' && env.BEEDUCK_BUILD !== '' ? env.BEEDUCK_BUILD : undefined,
       oauth: oauthFrom(env),
       stripe: stripeFrom(env),
     });

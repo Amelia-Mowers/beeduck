@@ -51,7 +51,7 @@ test('the same failure is reported once, and a flood is cut off', () => {
 });
 
 test('the health check answers', async () => {
-  assert.deepEqual((await call('GET', '/api/health')).data, { ok: true });
+  assert.deepEqual((await call('GET', '/api/health')).data, helpers.TARGET === 'node' ? { ok: true } : { ok: true, build: 'test-build' });
 });
 
 test('an unexpected failure is hidden from the visitor and reported to the operator', async () => {
