@@ -42,8 +42,10 @@ if (import.meta.main) {
   for (const file of ['index.html', 'privacy.html', 'terms.html', 'site.css', 'site.js', 'poster.jpg', 'trailer.mp4', 'docs']) await cp(join(web, 'site', file), join(dist, file), { recursive: true });
   // Code samples are coloured here, once, so the pages show them without running anything.
   const { highlightPage } = await import('./highlight.mjs');
+  const { layoutPage } = await import('./docs-layout.mjs');
   for (const page of ['index.html', ...(await readdir(join(web, 'site/docs'))).filter((name) => name.endsWith('.html')).map((name) => `docs/${name}`)]) {
-    await writeFile(join(dist, page), highlightPage(await readFile(join(dist, page), 'utf8')));
+    const shown = highlightPage(await readFile(join(dist, page), 'utf8'));
+    await writeFile(join(dist, page), page.startsWith('docs/') ? layoutPage(shown, page.slice(5, -5)) : shown);
   }
   // The Godot addon as a download: a zip holding addons/beeduck, ready to drop into a game's folder.
   const { zip } = await import('../server/zip.ts');
