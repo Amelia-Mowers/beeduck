@@ -36,7 +36,7 @@ type ProjectInfo = {
   sells?: boolean;
 };
 type HistoryEntry = { version: number; authors: string[]; created_at: number; deleted: number };
-type Token = { id: number; label: string; created_at: number; last_used_at: number | null };
+type Token = { id: number; label: string; created_at: number; last_used_at: number | null; holder: string | null; mine: number };
 type Tab = 'history' | 'snapshots' | 'types' | 'access';
 type GrammarInfo = { id: string; name: string };
 /** What a game engine said about a file, from the server's compile reports. */
@@ -855,11 +855,12 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       let tokens: Token[] = [];
       try {
         await refreshInfo();
-        if (info.isOwner) ({ tokens } = await api('GET', `/projects/${projectId}/tokens`));
+        ({ tokens } = await api('GET', `/projects/${projectId}/tokens`));
       } catch { /* show what we have */ }
       if (tab !== showing) return;
-      if (!info.isOwner) revealedToken = null;
       const owner = info.members.find((m) => m.owner)?.login;
+      // Only the owner can make a token that belongs to nobody, for a machine that builds or checks the game.
+      const tokenKind = info.isOwner ? h('select', { 'aria-label': 'Whose token' }, h('option', { value: 'mine' }, 'Mine'), h('option', { value: 'shared' }, 'Build machine')) : null;
       const newRole = h('select', { 'aria-label': 'What they can do' }, h('option', { value: 'editor' }, 'Can edit'), h('option', { value: 'viewer' }, 'Can view'));
       const example = revealedToken && `curl -H "Authorization: Bearer ${revealedToken}" \\\n  ${location.origin}/raw/${projectId}/manifest`;
       panelFrame('Access',
@@ -893,9 +894,10 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
               toast(role === 'viewer' ? `${login} can now view this project.` : `${login} can now edit this project.`);
               await renderPanel();
             } })
-          : h('p', { class: 'note' }, `Only the owner${owner ? ` (${owner})` : ''} can add people and create tokens.`),
-        info.isOwner && h('h3', {}, 'Read tokens'),
-        info.isOwner && h('p', { class: 'note' }, 'A token lets a machine read this project: the engine plugin, a build script. It cannot edit.'),
+          : h('p', { class: 'note' }, `Only the owner${owner ? ` (${owner})` : ''} can add people.`),
+        h('h3', {}, 'Read tokens'),
+        h('p', { class: 'note' }, 'A token lets your game read this project on your computer. It cannot edit. Each person makes their own, and it stops working if they leave the project.',
+          info.isOwner ? ' As the owner you see everyone’s tokens and can revoke any of them.' : ''),
         revealedToken && h('div', { class: 'reveal' },
           h('strong', {}, 'Copy this token now. It is not shown again.'),
           h('code', { class: 'secret' }, revealedToken),
@@ -906,15 +908,18 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
             } }, 'Copy token'),
             h('button', { type: 'button', onclick: () => { revealedToken = null; void renderPanel(); } }, 'Done')),
           h('small', {}, 'Use it like this:'), h('pre', {}, example)),
-        info.isOwner && inlineForm({ label: 'New token', placeholder: 'What is it for? e.g. godot-laptop', action: 'Create', submit: async (label) => {
+        inlineForm({ label: 'New token', placeholder: 'Which computer? e.g. godot-laptop', action: 'Create', extra: tokenKind ?? undefined, submit: async (label) => {
           const ask = ++tokenAsk;
-          const { token } = await api('POST', `/projects/${projectId}/tokens`, { label });
+          const { token } = await api('POST', `/projects/${projectId}/tokens`, { label, shared: tokenKind?.value === 'shared' });
           if (ask !== tokenAsk || tab !== 'access') return;
           revealedToken = token;
           await renderPanel();
         } }),
-        info.isOwner && h('ul', { class: 'list' }, ...tokens.map((token) => h('li', { class: 'item static' },
-          h('span', {}, h('strong', {}, token.label), h('small', {}, token.last_used_at ? `Last used ${timeAgo(token.last_used_at)}` : `Created ${timeAgo(token.created_at)}, never used`)),
+        h('ul', { class: 'list' }, ...tokens.map((token) => h('li', { class: 'item static' },
+          h('span', {}, h('strong', {}, token.label), ' ',
+            // Whose it is matters to the owner, who sees them all.
+            info.isOwner ? h('span', { class: 'pill' }, token.holder === null ? 'build machine' : token.mine ? 'yours' : token.holder) : '',
+            h('small', {}, token.last_used_at ? `Last used ${timeAgo(token.last_used_at)}` : `Created ${timeAgo(token.created_at)}, never used`)),
           confirmButton('Revoke', 'Revoke token', async () => {
             try {
               revealedToken = null;

@@ -273,7 +273,7 @@ async function saveToken(cwd: string, token: string, server: string): Promise<vo
 
 /**
  * Get a read token without copying one by hand: this tool shows a code, the
- * project's owner approves that code in the browser, and the token is saved
+ * person running it approves that code in the browser, signed in as a member of the project, and the token is saved
  * here. The token is made for this computer and is never shown.
  */
 async function login(cwd: string, flags: Flags, out: (line: string) => void): Promise<number> {
@@ -294,7 +294,7 @@ async function login(cwd: string, flags: Flags, out: (line: string) => void): Pr
   const { code, secret, expiresIn } = await started.json() as { code: string; secret: string; expiresIn: number };
   if (typeof code !== 'string' || !/^[A-Z0-9]{8}$/.test(code) || typeof secret !== 'string') throw new CliError('The server sent a sign-in this tool does not understand.');
   const page = `${server}/app#/link/${code}`;
-  out(`To let this computer read the project, its owner opens this page while signed in:\n\n  ${page}\n\nand checks that it shows this code before approving:\n\n  ${code.slice(0, 4)}-${code.slice(4)}\n`);
+  out(`To let this computer read the project, open this page signed in as yourself (you must be in the project):\n\n  ${page}\n\nand checks that it shows this code before approving:\n\n  ${code.slice(0, 4)}-${code.slice(4)}\n`);
   if (process.stdout.isTTY && !flags['no-browser']) {
     // Best effort: the address above is all that is needed if no browser opens.
     const opener = process.platform === 'darwin' ? ['open', page] : process.platform === 'win32' ? ['cmd', '/c', 'start', '', page] : ['xdg-open', page];
@@ -317,7 +317,7 @@ async function login(cwd: string, flags: Flags, out: (line: string) => void): Pr
     out(`Approved. A read token is saved in ${TOKEN_FILE}, for ${server} only. Run "beeduck pull" next.`);
     return 0;
   }
-  throw new CliError('Nobody answered in time. Run "beeduck login" again when the owner is ready.');
+  throw new CliError('Nobody answered in time. Run "beeduck login" again when you are ready to approve it.');
 }
 
 /**
@@ -436,7 +436,7 @@ Usage:
 The token comes from --token, the BEEDUCK_TOKEN environment variable, or a
 ${TOKEN_FILE} file. It is sent only to the server it was approved for:
 "login" gets a read token without copying one: it shows a code, and the
-project's owner approves that code in the browser. "trust" approves the server in ${CONFIG_FILE} for the saved token, and a token
+person running it approves that code in the browser, signed in as a member of the project. "trust" approves the server in ${CONFIG_FILE} for the saved token, and a token
 given by --token or BEEDUCK_TOKEN is for --server or BEEDUCK_SERVER (the
 public server when neither is given). Servers must be HTTPS unless they are
 on this computer. "pull" exits with 2 and changes nothing when it would

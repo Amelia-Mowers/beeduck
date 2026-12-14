@@ -57,7 +57,9 @@ CREATE TABLE IF NOT EXISTS tokens (
   token_hash TEXT NOT NULL UNIQUE,
   label TEXT NOT NULL,
   created_at INTEGER NOT NULL,
-  last_used_at INTEGER
+  last_used_at INTEGER,
+  -- Whose token it is. NULL is a token of the project itself, for a build machine, made by the owner.
+  user_id INTEGER
 );
 
 -- Yjs updates for the project's shared document, compacted now and then.
@@ -145,6 +147,9 @@ export function setUp(db: { exec(sql: string): void }): void {
   try { db.exec('ALTER TABLE users ADD COLUMN admin INTEGER NOT NULL DEFAULT 0'); } catch { /* already there */ }
   // The day the account was last used while signed in, for the people who run the server. A day, not a time.
   try { db.exec('ALTER TABLE users ADD COLUMN seen_at INTEGER'); } catch { /* already there */ }
+  try { db.exec('ALTER TABLE tokens ADD COLUMN user_id INTEGER'); } catch { /* already there */ }
+  // Who said yes to a command-line sign-in: the token made from it is theirs.
+  try { db.exec('ALTER TABLE cli_links ADD COLUMN user_id INTEGER'); } catch { /* already there */ }
   // When an admin suspended the account, if one did. See the suspension notes in core.ts.
   try { db.exec('ALTER TABLE users ADD COLUMN suspended_at INTEGER'); } catch { /* already there */ }
   // What the payment service last said about the account's subscription. See billing.ts.

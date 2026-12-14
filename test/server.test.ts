@@ -109,7 +109,7 @@ test('raw files need a project token and are plain text', async () => {
   const path = `/raw/${projectId}/files/dialogue/intro.txt`;
   assert.equal((await call('GET', path)).status, 401);
   assert.equal((await call('GET', path, { cookie: mia })).status, 401, 'a session is not a token');
-  assert.equal((await call('POST', `/api/projects/${projectId}/tokens`, { cookie: sam, body: { label: 'x' } })).status, 403);
+  assert.equal((await call('POST', `/api/projects/${projectId}/tokens`, { cookie: sam, body: { label: 'x', shared: true } })).status, 403, 'only the owner makes a token that belongs to nobody');
   token = (await call('POST', `/api/projects/${projectId}/tokens`, { cookie: mia, body: { label: 'godot' } })).data.token;
   const auth = { authorization: `Bearer ${token}` };
   const res = await call('GET', path, { headers: auth });

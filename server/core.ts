@@ -65,6 +65,8 @@ export const MAX_LINKS = 5;
 /** Readers that may wait on one project at once for its next version. */
 export const MAX_WAITING = 32;
 export const MAX_TOKENS = 50;
+/** How many read tokens one person can hold on one project: a few computers, not a hoard. */
+export const MAX_OWN_TOKENS = 10;
 export const MAX_SNAPSHOTS = 1000;
 
 const PROVIDERS: Record<ProviderName, { authorizeUrl: string; tokenUrl: string; userUrl: string; scope: string }> = {
@@ -189,6 +191,12 @@ export function createCore(db: Db, options: Options) {
     return signedIn.user;
   }
 
+  /** Refuse a new token where the project, or this person in it, already has as many as allowed. */
+  function tokenRoom(projectId: string, userId: number | null): void {
+    if (count('SELECT COUNT(*) AS n FROM tokens WHERE project_id = ?', projectId) >= MAX_TOKENS) throw new HttpError(403, `A project can have ${MAX_TOKENS} tokens. Ask the owner to revoke some in the Access panel.`);
+    if (userId !== null && count('SELECT COUNT(*) AS n FROM tokens WHERE project_id = ? AND user_id = ?', projectId, userId) >= MAX_OWN_TOKENS) throw new HttpError(403, `You have ${MAX_OWN_TOKENS} tokens for this project already. Revoke one in the Access panel to make another.`);
+  }
+
   /** Whether the account that owns a project is suspended. Its projects are then closed to everyone, and nothing in them is deleted. */
   const ownerSuspended = (ownerId: number): boolean => count('SELECT COUNT(*) AS n FROM users WHERE id = ? AND suspended_at IS NOT NULL', ownerId) > 0;
 
@@ -217,9 +225,15 @@ export function createCore(db: Db, options: Options) {
   function tokenProject(request: Request, projectId: string): Project & { tokenId: number } {
     const match = /^Bearer (bd_[A-Za-z0-9_]+)$/.exec(request.headers.get('authorization') ?? '');
     if (!match) throw new HttpError(401, 'Send a project token as "Authorization: Bearer ..."');
-    const token = db.prepare('SELECT id FROM tokens WHERE token_hash = ? AND project_id = ?')
-      .get(sha256(match[1]), projectId) as { id: number } | undefined;
-    if (!token) throw new HttpError(401, 'Unknown token');
+    // A person's token works only while they are in the project and their account is in use.
+    // A token of the project itself (no person) depends on neither.
+    const token = db.prepare(`
+      SELECT t.id, t.user_id IS NOT NULL AND m.user_id IS NULL AS gone, u.suspended_at IS NOT NULL AS suspended FROM tokens t
+      LEFT JOIN members m ON m.project_id = t.project_id AND m.user_id = t.user_id
+      LEFT JOIN users u ON u.id = t.user_id
+      WHERE t.token_hash = ? AND t.project_id = ?`).get(sha256(match[1]), projectId) as { id: number; gone: number; suspended: number } | undefined;
+    if (!token || token.gone) throw new HttpError(401, 'Unknown token');
+    if (token.suspended) throw new HttpError(403, SUSPENDED);
     const found = db.prepare('SELECT id, name, owner_id, version FROM projects WHERE id = ?').get(projectId) as Project;
     // A game keeps the last version it had; it gets nothing newer while the owner is suspended.
     if (ownerSuspended(found.owner_id)) throw new HttpError(403, OWNER_SUSPENDED);
@@ -453,8 +467,8 @@ export function createCore(db: Db, options: Options) {
       }
 
       // ---- signing in a command-line tool ---------------------------------
-      // The tool asks for a read token and shows a code. The project's owner, signed in in a browser, sees the
-      // same code and says yes. The tool, which alone holds the secret, then collects the token. The token is
+      // The tool asks for a read token and shows a code. A member of the project, signed in in a browser, sees the
+      // same code and says yes; the token is then theirs. The tool, which alone holds the secret, then collects the token. The token is
       // made at that moment and is never stored in a form that can be read back.
       case 'POST link-start': {
         const { project: wanted } = await readBody(request);
@@ -480,9 +494,9 @@ export function createCore(db: Db, options: Options) {
         if (!link) throw new HttpError(404, 'This code is not waiting for an answer. It may have run out; start again from the command line.');
         const isOwner = link.owner_id === user.id;
         if (method === 'POST') {
-          if (!isOwner) throw new HttpError(403, 'Only the owner of the project can give out a token');
           if (link.state !== 'pending') throw new HttpError(409, 'This request was already answered');
-          db.prepare('UPDATE cli_links SET state = ? WHERE code = ?').run(route === 'POST link-approve' ? 'approved' : 'denied', link.code);
+          if (route === 'POST link-approve') tokenRoom(link.id, user.id);
+          db.prepare('UPDATE cli_links SET state = ?, user_id = ? WHERE code = ?').run(route === 'POST link-approve' ? 'approved' : 'denied', user.id, link.code);
           return json(200, {});
         }
         return json(200, { project: { id: link.id, name: link.name }, isOwner, state: link.state });
@@ -491,16 +505,15 @@ export function createCore(db: Db, options: Options) {
       case 'POST link-claim': {
         const { code, secret } = await readBody(request);
         const link = typeof code === 'string' && typeof secret === 'string'
-          ? db.prepare('SELECT code, state, project_id, created_at FROM cli_links WHERE code = ? AND secret_hash = ?').get(code, sha256(secret)) as { code: string; state: string; project_id: string; created_at: number } | undefined
+          ? db.prepare('SELECT code, state, project_id, created_at, user_id FROM cli_links WHERE code = ? AND secret_hash = ?').get(code, sha256(secret)) as { code: string; state: string; project_id: string; created_at: number; user_id: number | null } | undefined
           : undefined;
         if (!link || link.created_at < Date.now() - LINK_MS) throw new HttpError(410, 'This sign-in ran out or was never started. Run "beeduck login" again.');
         if (link.state === 'pending') return json(202, { pending: true });
         db.prepare('DELETE FROM cli_links WHERE code = ?').run(link.code);
-        if (link.state !== 'approved') throw new HttpError(403, 'The owner said no.');
-        if (count('SELECT COUNT(*) AS n FROM tokens WHERE project_id = ?', link.project_id) >= MAX_TOKENS) throw new HttpError(403, `The project already has ${MAX_TOKENS} tokens. Delete one in the Access panel and try again.`);
+        if (link.state !== 'approved') throw new HttpError(403, 'The request was refused in the browser.');
         const token = `bd_${link.project_id}_${randomId(24)}`;
-        db.prepare('INSERT INTO tokens (project_id, token_hash, label, created_at) VALUES (?, ?, ?, ?)')
-          .run(link.project_id, sha256(token), `Command line, ${new Date().toISOString().slice(0, 10)}`, Date.now());
+        db.prepare('INSERT INTO tokens (project_id, token_hash, label, created_at, user_id) VALUES (?, ?, ?, ?, ?)')
+          .run(link.project_id, sha256(token), `Command line, ${new Date().toISOString().slice(0, 10)}`, Date.now(), link.user_id);
         return json(200, { token });
       }
 
@@ -528,6 +541,7 @@ export function createCore(db: Db, options: Options) {
         transaction(db, () => {
           for (const project of owned) wipeProject(project.id);
           db.prepare('DELETE FROM members WHERE user_id = ?').run(user.id);
+          db.prepare('DELETE FROM tokens WHERE user_id = ?').run(user.id);
           db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id);
           db.prepare('DELETE FROM users WHERE id = ?').run(user.id);
         });
@@ -646,29 +660,39 @@ export function createCore(db: Db, options: Options) {
         if (!other || (!isOwner && other.id !== user.id)) throw new HttpError(403, 'Only the owner can remove members');
         if (other.id === project.owner_id) throw new HttpError(400, 'The owner cannot be removed');
         db.prepare('DELETE FROM members WHERE project_id = ? AND user_id = ?').run(project.id, other.id);
+        // Their read tokens for this project go with them.
+        db.prepare('DELETE FROM tokens WHERE project_id = ? AND user_id = ?').run(project.id, other.id);
         rooms.get(project.id)?.kick(other.login);
         return json(200, {});
       }
 
+      // A read token belongs to the person who made it, for their own computers. Everyone in the
+      // project can have some. The owner sees and can take away all of them, and alone makes tokens
+      // of the project itself, which belong to nobody: for a build machine.
       case 'GET projects/:id/tokens': {
-        if (!isOwner) throw new HttpError(403, 'Only the owner can manage tokens');
-        const tokens = db.prepare('SELECT id, label, created_at, last_used_at FROM tokens WHERE project_id = ? ORDER BY id').all(project.id);
+        const tokens = db.prepare(`
+          SELECT t.id, t.label, t.created_at, t.last_used_at, u.login AS holder, COALESCE(t.user_id = ?, 0) AS mine FROM tokens t
+          LEFT JOIN users u ON u.id = t.user_id
+          WHERE t.project_id = ? AND (? OR t.user_id = ?) ORDER BY t.id`).all(user.id, project.id, isOwner ? 1 : 0, user.id);
         return json(200, { tokens });
       }
 
       case 'POST projects/:id/tokens': {
-        if (!isOwner) throw new HttpError(403, 'Only the owner can manage tokens');
-        const { label } = await readBody(request);
+        const { label, shared } = await readBody(request);
         if (typeof label !== 'string' || label.trim().length === 0 || label.length > 80) throw new HttpError(400, 'Label must be 1-80 characters');
-        if (count('SELECT COUNT(*) AS n FROM tokens WHERE project_id = ?', project.id) >= MAX_TOKENS) throw new HttpError(403, `A project can have ${MAX_TOKENS} tokens. Delete one to make another.`);
+        if (shared !== undefined && typeof shared !== 'boolean') throw new HttpError(400, 'shared is true or false');
+        if (shared && !isOwner) throw new HttpError(403, 'Only the owner can make a token for a build machine. Make one of your own instead.');
+        tokenRoom(project.id, shared ? null : user.id);
         const token = `bd_${project.id}_${randomId(24)}`;
-        db.prepare('INSERT INTO tokens (project_id, token_hash, label, created_at) VALUES (?, ?, ?, ?)')
-          .run(project.id, sha256(token), label.trim(), Date.now());
+        db.prepare('INSERT INTO tokens (project_id, token_hash, label, created_at, user_id) VALUES (?, ?, ?, ?, ?)')
+          .run(project.id, sha256(token), label.trim(), Date.now(), shared ? null : user.id);
         return json(201, { token });
       }
 
       case 'DELETE projects/:id/tokens/:sub': {
-        if (!isOwner) throw new HttpError(403, 'Only the owner can manage tokens');
+        const found = db.prepare('SELECT user_id FROM tokens WHERE project_id = ? AND id = ?').get(project.id, Number(parts[3])) as { user_id: number | null } | undefined;
+        // The same answer for a token that is not there and one that is somebody else's.
+        if (!found || (!isOwner && found.user_id !== user.id)) throw new HttpError(404, 'No such token');
         db.prepare('DELETE FROM tokens WHERE project_id = ? AND id = ?').run(project.id, Number(parts[3]));
         return json(200, {});
       }
