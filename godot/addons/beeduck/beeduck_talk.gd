@@ -5,7 +5,7 @@ class_name BeeDuckTalk extends RefCounted
 ## var gate: BeeDuckTalk = BeeDuck.open_dialogue("dialogue/gate.bdtalk")
 ##
 ## func talk_to_guard() -> void:
-##     var run := gate.start("gate", { "guard": $Guard })
+##     run = gate.start("gate", { "guard": $Guard })  # a member variable: the run lasts as long as something holds it
 ##     run.line_shown.connect(show_line)      # a Dictionary: speaker, text, tags, choices
 ##     run.line_changed.connect(show_line)    # the line on screen was edited
 ##     run.ended.connect(hide_box)
@@ -108,6 +108,7 @@ func expression_problems() -> Array:
 		var codes: Array = []
 		match node["kind"]:
 			"line", "choices":
+				codes.append_array(values_in(node.get("speaker", "")))
 				codes.append_array(values_in(node.get("text", "")))
 				for choice: Dictionary in node["choices"]:
 					codes.append_array(values_in(choice["text"]))
@@ -293,7 +294,7 @@ func _compile_body(program: Dictionary, body: Array, after: int, section: String
 				var choices: Array = []
 				for choice: Dictionary in from["choices"]:
 					var key: String = _key_of(choice)
-					choices.append({ "key": key, "text": choice["text"], "code": choice["code"], "show": choice["show"], "line": choice["line"], "first": _compile_body(program, choice["body"], next, section) })
+					choices.append({ "key": key, "text": choice["text"], "tags": choice.get("tags", []), "code": choice["code"], "show": choice["show"], "line": choice["line"], "first": _compile_body(program, choice["body"], next, section) })
 					program["keys"][key] = id
 				node["choices"] = choices
 				node["key"] = _key_of(from) if from["kind"] == "line" else choices[0]["key"]

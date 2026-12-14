@@ -82,7 +82,7 @@ export type TalkLine = {
 
 export type Jump = { target: string; returns: boolean; all: boolean; key: string | null; line: number };
 /** `code` is the condition for the choice to be allowed; `show` the condition for it to be offered at all. */
-export type Choice = { key: string | null; text: string; code: string | null; show: string | null; body: Node[]; line: number };
+export type Choice = { key: string | null; text: string; tags: string[]; code: string | null; show: string | null; body: Node[]; line: number };
 export type Node =
   | { kind: 'line'; key: string | null; speaker: string; text: string; tags: string[]; choices: Choice[]; line: number }
   | { kind: 'choices'; choices: Choice[]; line: number }
@@ -149,7 +149,7 @@ export function readLine(raw: string, number: number, from: number, problems: Pr
     else if (line.name === 'END') problem('END is how a conversation ends, so a section cannot have that name');
   } else if ((found = /^=>(<?)\s*(.*)$/.exec(body))) {
     line.kind = 'jump';
-    jump(found[2], found[1] === '<', 0, body.length - found[2].length);
+    jump(found[2], found[1] === '<', 0, body.length - found[2].length, body.length - found[2].length);
   } else if ((found = /^(if|elif)(?:\s+(.*))?$/.exec(body))) {
     line.kind = found[1] as 'if' | 'elif';
     line.code = (found[2] ?? '').trim();
@@ -169,30 +169,41 @@ export function readLine(raw: string, number: number, from: number, problems: Pr
     line.kind = 'choice';
     span(0, 1, 'keyword');
     let text = body.slice(1);
-    // A jump ends the line; a condition comes before it.
-    if ((found = /\s=>(<?)\s*(\S*)\s*$/.exec(text))) {
-      jump(found[2], found[1] === '<', 1 + found.index + 1, found[0].trimEnd().length - 1 - found[2].length);
+    // The line ends with a jump, conditions, or both, in either order.
+    // [if ...] says when a choice may be taken; [show_if ...] says when it is there at all.
+    for (;;) {
+      if ((found = /\s*\[(if|show_if)(?:\s+([^\]]*))?\]\s*$/.exec(text))) {
+        const code = (found[2] ?? '').trim();
+        if (found[1] === 'if') line.code = code; else line.show = code;
+        span(1 + found.index + found[0].indexOf('['), found[0].trimEnd().length - found[0].indexOf('['), 'code');
+        if (code === '') problem(`This [${found[1]}] has no condition in it`, 1 + found.index);
+      } else if (line.target === undefined && (found = /\s=>(<?)\s*(\S*)\s*$/.exec(text))) {
+        const written = found[0].trimEnd().length;
+        jump(found[2], found[1] === '<', 1 + found.index + 1, written - 1 - found[2].length, 1 + found.index + written - found[2].length);
+      } else break;
       text = text.slice(0, found.index);
     }
-    // [if ...] says when a choice may be taken; [show_if ...] says when it is there at all. Either or both.
-    while ((found = /\s*\[(if|show_if)(?:\s+([^\]]*))?\]\s*$/.exec(text))) {
-      const code = (found[2] ?? '').trim();
-      if (found[1] === 'if') line.code = code; else line.show = code;
-      span(1 + found.index + found[0].indexOf('['), found[0].trimEnd().length - found[0].indexOf('['), 'code');
-      text = text.slice(0, found.index);
-      if (code === '') problem(`This [${found[1]}] has no condition in it`, 1 + found.index);
-    }
-    line.text = text.trim();
     values(text, 1);
     brackets(text, 1);
+    // Tags before the text are the choice's own: [#evil] Kill him.
+    line.tags = [];
+    text = text.trimStart();
+    while ((found = /^\[#([^\]]*)\]\s*/.exec(text))) {
+      for (const tag of found[1].split(',')) { const name = tag.trim().replace(/^#/, ''); if (name) line.tags.push(name); }
+      text = text.slice(found[0].length);
+    }
+    line.text = text.trim();
     if (line.text === '') problem('A choice needs some text for the player to pick');
   } else {
     line.kind = 'line';
-    // A backslash first lets a line begin with what would otherwise be read as something else: \if only...
-    let text = body.startsWith('\\') ? body.slice(1) : body;
+    // A backslash first lets a line begin with what would otherwise be read as something else:
+    // \if only... And nothing after it is a speaker: \Remember: the gate closes at dusk.
+    const plain = body.startsWith('\\');
+    let text = plain ? body.slice(1) : body;
     let at = body.length - text.length;
     line.speaker = '';
-    if ((found = /^([^:[\]{}]{1,60}):(?:\s+|$)/.exec(text))) {
+    // A speaker can be a value, or have one in it: {{player.name}}: Hello.
+    if (!plain && (found = /^((?:[^:[\]{}]|\{\{[^}]*\}\}){1,60}):(?:\s+|$)/.exec(text))) {
       line.speaker = found[1].trim();
       span(at, found[1].length + 1, 'speaker');
       at += found[0].length;
@@ -211,14 +222,14 @@ export function readLine(raw: string, number: number, from: number, problems: Pr
   }
   return line;
 
-  function jump(target: string, returns: boolean, arrowAt: number, arrowLength: number): void {
+  function jump(target: string, returns: boolean, arrowAt: number, arrowLength: number, targetAt: number): void {
     span(arrowAt, arrowLength > 0 ? Math.min(arrowLength, returns ? 3 : 2) : 0, 'keyword');
-    span(body.length - target.length, target.length, 'target');
+    span(targetAt, target.length, 'target');
     line.returns = returns;
     line.all = target === 'END!';
     line.target = line.all ? 'END' : target;
     if (target === '') problem('This jump does not say where to', arrowAt, 3);
-    else if (line.target !== 'END' && !NAME.test(target)) problem('A jump goes to a section by its name: letters, digits and _', body.length - target.length, target.length);
+    else if (line.target !== 'END' && !NAME.test(target)) problem('A jump goes to a section by its name: letters, digits and _', targetAt, target.length);
     else if (returns && line.target === 'END') problem('=>< comes back afterwards, so it cannot go to END', arrowAt, 3);
   }
 }
@@ -275,7 +286,7 @@ export function parse(text: string): Talk {
         body.push({ kind: 'line', key: line.key, speaker: line.speaker ?? '', text: line.text ?? '', tags: line.tags ?? [], choices: [], line: line.number });
         break;
       case 'choice': {
-        const choice: Choice = { key: line.key, text: line.text ?? '', code: line.code ?? null, show: line.show ?? null, body: [], line: line.number };
+        const choice: Choice = { key: line.key, text: line.text ?? '', tags: line.tags ?? [], code: line.code ?? null, show: line.show ?? null, body: [], line: line.number };
         // Choices belong to the line before them. With no line there, they stand on their own.
         if (last?.kind === 'line' || last?.kind === 'choices') last.choices.push(choice);
         else body.push({ kind: 'choices', choices: [choice], line: line.number });

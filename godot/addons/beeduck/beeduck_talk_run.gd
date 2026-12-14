@@ -14,7 +14,7 @@ class_name BeeDuckTalkRun extends RefCounted
 ## [code]properties[/code]: [code]{ "mood": "happy" }[/code]; one with no value is there as true.
 ## A tag written in the middle of the text is taken out of it and listed in [code]marks[/code] as
 ## [code]{ "at", "name", "value" }[/code], [code]at[/code] being where in the text it stood.
-## Each choice is [code]{ "key", "text", "allowed" }[/code]. A choice whose [code][if][/code] is false
+## Each choice is [code]{ "key", "text", "tags", "properties", "allowed" }[/code]. A choice whose [code][if][/code] is false
 ## is there with allowed false, to show greyed out; one whose [code][show_if][/code] is false is left out.
 signal line_shown(line: Dictionary)
 ## The line on screen was edited, or its choices were: show it again.
@@ -202,8 +202,11 @@ func _go(id: int) -> void:
 		var node: Dictionary = _program["nodes"][id]
 		match node["kind"]:
 			"line", "choices":
+				# Not busy while the line is shown, so whoever hears of it can go straight on: advance() or choose().
+				_busy = false
 				if _show(id, false):
 					break
+				_busy = true
 				id = node["next"]  # choices that are all hidden: nothing to stop for
 			"mutation":
 				await _mutate(node["code"], node["line"])
@@ -268,18 +271,26 @@ func _render(node: Dictionary) -> Dictionary:
 	for choice: Dictionary in node["choices"]:
 		if choice["show"] != null and not _true(choice["show"], choice["line"]):
 			continue
-		choices.append({ "key": choice["key"], "text": _fill(choice["text"], choice["line"]), "allowed": choice["code"] == null or _true(choice["code"], choice["line"]) })
+		choices.append({
+			"key": choice["key"], "text": _fill(choice["text"], choice["line"]), "tags": choice["tags"].duplicate(), "properties": _properties(choice["tags"]),
+			"allowed": choice["code"] == null or _true(choice["code"], choice["line"]),
+		})
 		firsts.append(choice["first"])
-	var properties: Dictionary = {}
-	for tag: String in node["tags"]:
-		var named: Array = BeeDuckTalk.split_tag(tag)
-		properties[named[0]] = named[1]
 	var marked: Array = BeeDuckTalk.take_marks(_fill(node["text"], node["line"]))
 	return {
-		"key": node["key"], "speaker": node["speaker"], "text": marked[0],
-		"tags": node["tags"].duplicate(), "properties": properties, "marks": marked[1],
+		"key": node["key"], "speaker": _fill(node["speaker"], node["line"]), "text": marked[0],
+		"tags": node["tags"].duplicate(), "properties": _properties(node["tags"]), "marks": marked[1],
 		"choices": choices, "section": node["section"], "_firsts": firsts,
 	}
+
+
+## Tags by name: the value of each, or true for one with none.
+func _properties(tags: Array) -> Dictionary:
+	var properties: Dictionary = {}
+	for tag: String in tags:
+		var named: Array = BeeDuckTalk.split_tag(tag)
+		properties[named[0]] = named[1]
+	return properties
 
 
 ## A text with each {{ }} replaced by its value.

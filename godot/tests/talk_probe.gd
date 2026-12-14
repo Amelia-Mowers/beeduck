@@ -25,6 +25,9 @@ class Guard extends RefCounted:
 		return 5
 
 
+var choice_tags: Array = []
+
+
 func _strip(value: Variant) -> Variant:
 	if value is Array:
 		return value.map(_strip)
@@ -54,6 +57,7 @@ func _ready() -> void:
 ## One scripted conversation: a text, then steps that advance, choose, edit the text or wait.
 func _play(play: Dictionary) -> void:
 	said = []
+	choice_tags = []
 	var guard := Guard.new()
 	var talk := BeeDuckTalk.from_text(play["text"])
 	BeeDuckTalk.registered = { "world": guard } if play.get("register", false) else {}
@@ -64,7 +68,12 @@ func _play(play: Dictionary) -> void:
 		# Values of tags and tags in the middle of the text, when a line has any.
 		if not line["marks"].is_empty() or line["properties"].values().any(func(v: Variant) -> bool: return v is String):
 			shown.append({ "properties": line["properties"], "marks": line["marks"] })
-		said.append(shown))
+		said.append(shown)
+		if not line["choices"].is_empty():
+			choice_tags = [line["choices"][0]["tags"], line["choices"][0]["properties"]]
+		# A game that goes straight on from a line, inside the handler that was told of it.
+		if play.get("auto", false) and line["text"] == "(skip)":
+			said.append(["auto", run.advance()]))
 	run.line_changed.connect(func(line: Dictionary) -> void: said.append(["changed", line["speaker"], line["text"], line["choices"].map(func(c: Dictionary) -> String: return c["text"])]))
 	run.waiting_changed.connect(func(waiting: bool) -> void: said.append(["waiting", waiting]))
 	run.ended.connect(func(reason: String) -> void: said.append(["ended", reason]))
@@ -84,4 +93,4 @@ func _play(play: Dictionary) -> void:
 			said.append(["edit", talk.set_text(step["edit"])])
 		elif step is Dictionary and step.has("wait"):
 			await get_tree().create_timer(step["wait"]).timeout
-	print("BD|", JSON.stringify({ "kind": "play", "name": play["name"], "said": said, "trust": guard.trust, "gold": guard.gold, "flags": guard.flags, "log": guard.log, "seen": names.get("seen"), "expression_problems": talk.expression_problems() }))
+	print("BD|", JSON.stringify({ "kind": "play", "name": play["name"], "said": said, "trust": guard.trust, "gold": guard.gold, "flags": guard.flags, "log": guard.log, "seen": names.get("seen"), "choice_tags": choice_tags, "expression_problems": talk.expression_problems() }))

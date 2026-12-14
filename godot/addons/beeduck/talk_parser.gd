@@ -25,7 +25,7 @@ static var _condition: RegEx = RegEx.create_from_string("^(if|elif)(?:\\s+(.*))?
 static var _mutation: RegEx = RegEx.create_from_string("^\\$>\\s*(.*)$")
 static var _inline_jump: RegEx = RegEx.create_from_string("\\s=>(<?)\\s*(\\S*)\\s*$")
 static var _inline_if: RegEx = RegEx.create_from_string("\\s*\\[(if|show_if)(?:\\s+([^\\]]*))?\\]\\s*$")
-static var _speaker: RegEx = RegEx.create_from_string("^([^:\\[\\]{}]{1,60}):(?:\\s+|$)")
+static var _speaker: RegEx = RegEx.create_from_string("^((?:[^:\\[\\]{}]|\\{\\{[^}]*\\}\\}){1,60}):(?:\\s+|$)")
 static var _tags: RegEx = RegEx.create_from_string("^\\[#([^\\]]*)\\]\\s*")
 
 
@@ -105,30 +105,45 @@ static func read_line(raw: String, number: int, problems: Array) -> Dictionary:
 	if body == "-" or body.begins_with("- "):
 		line["kind"] = "choice"
 		var text: String = body.substr(1)
-		# A jump ends the line; a condition comes before it.
-		found = _inline_jump.search(text)
-		if found:
-			_read_jump(line, found.get_string(2), found.get_string(1) == "<", problem)
-			text = text.substr(0, found.get_start())
-		# [if ...] says when a choice may be taken; [show_if ...] says when it is there at all. Either or both.
-		found = _inline_if.search(text)
-		while found:
-			var code: String = found.get_string(2).strip_edges()
-			line["code" if found.get_string(1) == "if" else "show"] = code
-			text = text.substr(0, found.get_start())
-			if code == "":
-				problem.call("This [%s] has no condition in it" % found.get_string(1))
+		# The line ends with a jump, conditions, or both, in either order.
+		# [if ...] says when a choice may be taken; [show_if ...] says when it is there at all.
+		while true:
 			found = _inline_if.search(text)
-		line["text"] = text.strip_edges()
+			if found:
+				var code: String = found.get_string(2).strip_edges()
+				line["code" if found.get_string(1) == "if" else "show"] = code
+				if code == "":
+					problem.call("This [%s] has no condition in it" % found.get_string(1))
+			else:
+				found = _inline_jump.search(text) if not line.has("target") else null
+				if not found:
+					break
+				_read_jump(line, found.get_string(2), found.get_string(1) == "<", problem)
+			text = text.substr(0, found.get_start())
 		_check_values(text, problem)
+		# Tags before the text are the choice's own: [#evil] Kill him.
+		var own: Array = []
+		text = text.strip_edges(true, false)
+		found = _tags.search(text)
+		while found:
+			for tag: String in found.get_string(1).split(","):
+				var name: String = tag.strip_edges().trim_prefix("#")
+				if name != "":
+					own.append(name)
+			text = text.substr(found.get_end())
+			found = _tags.search(text)
+		line["tags"] = own
+		line["text"] = text.strip_edges()
 		if line["text"] == "":
 			problem.call("A choice needs some text for the player to pick")
 		return line
 	line["kind"] = "line"
-	# A backslash first lets a line begin with what would otherwise be read as something else: \if only...
-	var said: String = body.substr(1) if body.begins_with("\\") else body
+	# A backslash first lets a line begin with what would otherwise be read as something else:
+	# \if only... And nothing after it is a speaker: \Remember: the gate closes at dusk.
+	var plain: bool = body.begins_with("\\")
+	var said: String = body.substr(1) if plain else body
 	line["speaker"] = ""
-	found = _speaker.search(said)
+	found = null if plain else _speaker.search(said)
 	if found:
 		line["speaker"] = found.get_string(1).strip_edges()
 		said = said.substr(found.get_end())
@@ -225,7 +240,7 @@ static func parse(text: String) -> Dictionary:
 			"line":
 				body.append({ "kind": "line", "key": line["key"], "speaker": line["speaker"], "text": line["text"], "tags": line["tags"], "choices": [], "line": line["number"] })
 			"choice":
-				var choice: Dictionary = { "key": line["key"], "text": line["text"], "code": line.get("code"), "show": line.get("show"), "body": [], "line": line["number"] }
+				var choice: Dictionary = { "key": line["key"], "text": line["text"], "tags": line["tags"], "code": line.get("code"), "show": line.get("show"), "body": [], "line": line["number"] }
 				# Choices belong to the line before them. With no line there, they stand on their own.
 				if last != null and (last["kind"] == "line" or last["kind"] == "choices"):
 					last["choices"].append(choice)
