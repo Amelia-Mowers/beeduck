@@ -192,7 +192,7 @@ export function createCore(db: Db, options: Options) {
 
   /** Remove a project and everything kept for it. Call inside a transaction. */
   function wipeProject(id: string): void {
-    for (const table of ['members', 'tokens', 'doc_updates', 'versions', 'file_versions', 'settings_versions', 'reports', 'report_runs', 'snapshots', 'cli_links']) {
+    for (const table of ['members', 'tokens', 'doc_updates', 'versions', 'file_versions', 'settings_versions', 'reports', 'report_runs', 'snapshots', 'cli_links', 'cli_connects']) {
       db.prepare(`DELETE FROM ${table} WHERE project_id = ?`).run(id);
     }
     db.prepare('DELETE FROM projects WHERE id = ?').run(id);
@@ -512,7 +512,8 @@ export function createCore(db: Db, options: Options) {
 
       case 'GET link': case 'POST link-approve': case 'POST link-deny': {
         const user = requireUser(request);
-        const code = String(method === 'GET' ? url.searchParams.get('code') : (await readBody(request)).code).replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+        const answer = method === 'GET' ? {} : await readBody(request);
+        const code = String(method === 'GET' ? url.searchParams.get('code') : answer.code).replace(/[^A-Za-z0-9]/g, '').toUpperCase();
         const link = db.prepare(`
           SELECT l.code, l.state, p.id, p.name, p.owner_id FROM cli_links l JOIN projects p ON p.id = l.project_id
           JOIN members m ON m.project_id = p.id AND m.user_id = ?
@@ -521,6 +522,38 @@ export function createCore(db: Db, options: Options) {
           // Not a request to read a project: it may be one to make a project from a folder, which anyone signed in can answer.
           const create = db.prepare('SELECT code, state, name, files, bytes FROM cli_creates WHERE code = ? AND created_at >= ?')
             .get(code, Date.now() - LINK_MS) as { code: string; state: string; name: string; files: number; bytes: number } | undefined;
+          if (!create) {
+            // Or one from a game engine's editor, to be connected to a project this person chooses here.
+            const connect = db.prepare('SELECT code, state, project_id FROM cli_connects WHERE code = ? AND created_at >= ?')
+              .get(code, Date.now() - LINK_MS) as { code: string; state: string; project_id: string | null } | undefined;
+            if (connect) {
+              const projects = db.prepare('SELECT p.id, p.name FROM projects p JOIN members m ON m.project_id = p.id AND m.user_id = ? ORDER BY p.name COLLATE NOCASE, p.id').all(user.id) as { id: string; name: string }[];
+              if (method === 'GET') {
+                return json(200, { connect: true, state: connect.state, projects, ...(connect.state === 'approved' ? { project: projects.find((project) => project.id === connect.project_id) ?? null } : {}) });
+              }
+              if (connect.state !== 'pending') throw new HttpError(409, 'This request was already answered');
+              if (route === 'POST link-deny') {
+                db.prepare("UPDATE cli_connects SET state = 'denied', user_id = ? WHERE code = ?").run(user.id, connect.code);
+                return json(200, {});
+              }
+              let chosen = projects.find((project) => project.id === answer.project)?.id;
+              if (!chosen && answer.project === undefined && answer.name !== undefined) {
+                // A new project, made here and now as this person's, for someone who has none to choose yet.
+                const name = answer.name;
+                if (typeof name !== 'string' || name.trim().length === 0 || name.length > 80) throw new HttpError(400, 'Name must be 1-80 characters');
+                projectRoom(user.id);
+                chosen = randomId(6);
+                transaction(db, () => {
+                  db.prepare('INSERT INTO projects (id, name, owner_id, created_at) VALUES (?, ?, ?, ?)').run(chosen!, name.trim(), user.id, Date.now());
+                  db.prepare('INSERT INTO members (project_id, user_id) VALUES (?, ?)').run(chosen!, user.id);
+                });
+              }
+              if (!chosen) throw new HttpError(400, 'Choose one of your projects');
+              tokenRoom(chosen, user.id);
+              db.prepare("UPDATE cli_connects SET state = 'approved', project_id = ?, user_id = ? WHERE code = ?").run(chosen, user.id, connect.code);
+              return json(200, {});
+            }
+          }
           // The same answer for a wrong code, an old one, and a project this person is not in.
           if (!create) throw new HttpError(404, 'This code is not waiting for an answer. It may have run out; start again from the command line.');
           if (method === 'POST') {
@@ -554,6 +587,39 @@ export function createCore(db: Db, options: Options) {
         db.prepare('INSERT INTO tokens (project_id, token_hash, label, created_at, user_id) VALUES (?, ?, ?, ?, ?)')
           .run(link.project_id, sha256(token), `Command line, ${new Date().toISOString().slice(0, 10)}`, Date.now(), link.user_id);
         return json(200, { token });
+      }
+
+      // ---- connecting a game engine's editor --------------------------------
+      // The editor asks to be connected and shows a code. Someone signed in sees the same code, chooses one of
+      // their projects and says yes. The editor, which alone holds the secret, then collects the project and a
+      // read token of that person's, made at that moment.
+      case 'POST connect-start': {
+        db.prepare('DELETE FROM cli_connects WHERE created_at < ?').run(Date.now() - LINK_MS);
+        if (count('SELECT COUNT(*) AS n FROM cli_connects') >= MAX_CREATES) throw new HttpError(429, 'Too many connections are waiting for an answer. Try again in a few minutes.');
+        const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        const code = [...randomBytes(8)].map((byte) => letters[byte % 32]).join('');
+        const secret = randomId(24);
+        db.prepare('INSERT INTO cli_connects (code, secret_hash, created_at) VALUES (?, ?, ?)').run(code, sha256(secret), Date.now());
+        return json(201, { code, secret, expiresIn: LINK_MS / 1000 });
+      }
+
+      case 'POST connect-claim': {
+        const { code, secret } = await readBody(request);
+        const connect = typeof code === 'string' && typeof secret === 'string'
+          ? db.prepare('SELECT code, state, project_id, user_id, created_at FROM cli_connects WHERE code = ? AND secret_hash = ?').get(code, sha256(secret)) as { code: string; state: string; project_id: string | null; user_id: number | null; created_at: number } | undefined
+          : undefined;
+        if (!connect || connect.created_at < Date.now() - LINK_MS) throw new HttpError(410, 'This request ran out or was never started. Choose Connect again.');
+        if (connect.state === 'pending') return json(202, { pending: true });
+        db.prepare('DELETE FROM cli_connects WHERE code = ?').run(connect.code);
+        // Still a member, of a project that is still there: the answer may be minutes old.
+        const project = connect.state === 'approved' && connect.user_id !== null
+          ? db.prepare('SELECT p.id, p.name FROM projects p JOIN members m ON m.project_id = p.id AND m.user_id = ? WHERE p.id = ?').get(connect.user_id, connect.project_id) as { id: string; name: string } | undefined
+          : undefined;
+        if (!project) throw new HttpError(403, 'The request was refused in the browser.');
+        const token = `bd_${project.id}_${randomId(24)}`;
+        db.prepare('INSERT INTO tokens (project_id, token_hash, label, created_at, user_id) VALUES (?, ?, ?, ?, ?)')
+          .run(project.id, sha256(token), `Game editor, ${new Date().toISOString().slice(0, 10)}`, Date.now(), connect.user_id);
+        return json(200, { token, project });
       }
 
       // ---- making a project from a folder ---------------------------------

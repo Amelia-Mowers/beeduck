@@ -76,6 +76,12 @@ set they do not exist.
 - `POST /api/admin/check` with `{ "text": … }` keeps a note in the database, to
   see a restore work; `{ "text": null }` clears the notes.
 
+Some tests need tools on the PATH and are skipped without them: Godot 4 for
+the addon's, Chromium for the browser tests (`test/browser.test.ts`, which
+work the app in a real headless browser and fail if any page reports an error).
+`nix shell github:NixOS/nixpkgs/nixos-unstable#godot_4 nixpkgs#chromium -c npm
+run test:all` brings both.
+
 `npm test` runs every test against the Node server. `npm run test:worker`
 runs the server, command-line and Godot tests against the Cloudflare build on
 a local copy of Cloudflare's runtime. `npm run test:all` does both.
@@ -345,9 +351,13 @@ plugin; it adds a `BeeDuck` autoload. It reads the same `beeduck.json` and
 `.beeduck-token` the command-line tool uses, from the project root.
 
 The plugin also adds a **BeeDuck** page to the editor, beside 2D, 3D and
-Script (also under Project → Tools → Open BeeDuck settings). Paste a read
-token (the project ID is filled in from it), pick the content source, then
-**Test connection** and **Save**. The server is https://beeduck.app unless you
+Script (also under Project → Tools → Open BeeDuck settings). **Connect** opens
+a page in the browser and shows a code; there, signed in, you check the code,
+pick one of your projects (or name a new one) and approve, and the page fills
+itself in and saves with a read token of yours (`POST /api/connect-start`,
+then `connect-claim`, the same shape as `beeduck login`). To do it by hand,
+turn on **Enter a token by hand**, paste a read token (the project ID is
+filled in from it), then **Test connection** and **Save**. The server is https://beeduck.app unless you
 enter your own. The token goes to `.beeduck-token`, which is added to
 `.gitignore`; it is never written to `project.godot` and is not shown again
 after saving.

@@ -6,6 +6,11 @@ extends VBoxContainer
 ##   beeduck.json     server and project (committed)
 ##   .beeduck-token   the read token (never committed; added to .gitignore)
 ## The saved token is never shown again; paste a new one to replace it.
+##
+## Connect is the usual way in: it opens a page in the browser where the person,
+## signed in, chooses a project and approves; the form then fills itself in and
+## saves. Pasting a token by hand is still there, for a build machine or a
+## computer with no browser.
 
 const CONFIG_FILE := "beeduck.json"
 const TOKEN_FILE := ".beeduck-token"
@@ -39,22 +44,57 @@ var _forget_armed: bool = false
 var _http := HTTPRequest.new()
 var _testing: bool = false
 
+## Seconds between asking the server whether the browser has answered. Tests shorten it.
+var connect_poll_seconds: float = 2.0
+## Opens the page where the person answers. Tests replace it; the address is always shown as well.
+var open_page: Callable = func(url: String) -> void: OS.shell_open(url)
+var connect_button := Button.new()
+var _connect_note := Label.new()
+var _connect_code := Label.new()
+var _connect_cancel := Button.new()
+var _by_hand := CheckButton.new()
+var _hand_rows: Array[Control] = []
+var _link_http := HTTPRequest.new()
+var _connecting: bool = false
+var _connect_run: int = 0
+
 
 func _init() -> void:
 	name = "BeeDuck"
 	add_theme_constant_override("separation", 6)
 
+	_connect_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	add_child(_connect_note)
+	var connect_row := HBoxContainer.new()
+	connect_button.pressed.connect(connect_in_browser)
+	connect_row.add_child(connect_button)
+	_connect_cancel.text = "Cancel"
+	_connect_cancel.visible = false
+	_connect_cancel.pressed.connect(cancel_connect)
+	connect_row.add_child(_connect_cancel)
+	add_child(connect_row)
+	_connect_code.add_theme_font_size_override("font_size", 28)
+	_connect_code.visible = false
+	add_child(_connect_code)
+
+	_by_hand.text = "Enter a token by hand"
+	_by_hand.tooltip_text = "For a build machine, or a computer with no browser: paste a read token made in the project's Access panel."
+	_by_hand.toggled.connect(func(_on: bool) -> void: _show_hand_rows())
+	add_child(_by_hand)
+
 	token_edit.secret = true
 	token_edit.text_changed.connect(_token_typed)
-	_row("Read token", token_edit)
+	_hand_rows.append(_row("Read token", token_edit))
 	_token_note.add_theme_font_size_override("font_size", 12)
 	_token_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_token_note.modulate.a = 0.7
 	add_child(_token_note)
+	_hand_rows.append(_token_note)
 
 
 	project_edit.placeholder_text = "paste a token above"
-	_row("Project ID (filled in from the token)", project_edit)
+	_hand_rows.append(_row("Project ID (filled in from the token)", project_edit))
+	_show_hand_rows()
 
 
 	for entry: Array in SOURCES:
@@ -105,6 +145,9 @@ func _init() -> void:
 	_http.timeout = 8.0
 	_http.max_redirects = 0
 	add_child(_http)
+	_link_http.timeout = 8.0
+	_link_http.max_redirects = 0
+	add_child(_link_http)
 
 
 func _ready() -> void:
@@ -204,8 +247,18 @@ func _show_snapshot_row() -> void:
 	_snapshot_row.visible = source_option.selected == 3
 
 
+func _show_hand_rows() -> void:
+	for row: Control in _hand_rows:
+		row.visible = _by_hand.button_pressed
+
+
 func _show_token_state() -> void:
 	var saved: bool = _saved_token() != ""
+	var project: String = str(_config().get("project", ""))
+	if not _connecting:
+		connect_button.text = "Connect to another project" if saved else "Connect"
+		_connect_note.text = ("This game is connected to project %s." % project) if saved and project != "" \
+			else "Connect this game to a BeeDuck project. A page opens in your browser, where you choose the project."
 	token_edit.placeholder_text = "saved; paste a new one to replace it" if saved else "paste a read token from the Access panel"
 	_forget.visible = saved
 	_forget.text = "Forget token"
@@ -376,6 +429,104 @@ func forget_token() -> void:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(_path(TOKEN_FILE)))
 	_show_token_state()
 	_say("Token removed from this machine. Revoke it in the Access panel if it should stop working.")
+
+
+# ---- connecting through the browser -----------------------------------------
+
+func _post(url: String, body: Dictionary) -> Array:
+	if _link_http.request(url, ["Content-Type: application/json"], HTTPClient.METHOD_POST, JSON.stringify(body)) != OK:
+		return [HTTPRequest.RESULT_CANT_CONNECT, 0, null]
+	var result: Array = await _link_http.request_completed
+	return [result[0], result[1], JSON.parse_string((result[3] as PackedByteArray).get_string_from_utf8())]
+
+
+func _connect_done(message: String, problem: bool) -> String:
+	_connecting = false
+	_connect_code.visible = false
+	_connect_cancel.visible = false
+	connect_button.disabled = false
+	_show_token_state()
+	_say(message, problem)
+	return message
+
+
+## Stop waiting for the browser. Nothing was saved, and the code can no longer be used from here.
+func cancel_connect() -> void:
+	if not _connecting:
+		return
+	_connect_run += 1
+	_link_http.cancel_request()
+	_connect_done("Cancelled. Nothing was changed.", false)
+
+
+## Connect without copying anything: show a code, open the page where the person,
+## signed in, sees the same code, chooses a project and approves, then collect
+## the project and a read token of theirs and save both. Returns the message shown.
+func connect_in_browser() -> String:
+	if _connecting:
+		return ""
+	if server_edit.text.strip_edges() == "":
+		server_edit.text = DEFAULT_SERVER
+	var server: String = server_edit.text.strip_edges().trim_suffix("/")
+	if Credentials.origin(server) == "":
+		return _connect_done("The server address should look like https://beeduck.app: https://, a name, and nothing after it.", true)
+	if not Credentials.is_private(server):
+		return _connect_done("Use an https:// address. Plain http is only for a server on this computer (127.0.0.1 or localhost), because the token would be sent unencrypted.", true)
+	_connecting = true
+	_connect_run += 1
+	var run: int = _connect_run
+	connect_button.disabled = true
+	_connect_cancel.visible = true
+	_say("Connecting…")
+
+	var started: Array = await _post(server + "/api/connect-start", {})
+	if run != _connect_run:
+		return ""
+	if started[0] != HTTPRequest.RESULT_SUCCESS:
+		return _connect_done("Could not reach %s." % server, true)
+	var start: Variant = started[2]
+	if started[1] == 404:
+		return _connect_done("%s is too old to connect this way. Turn on \"Enter a token by hand\" and paste a read token from the project's Access panel." % server, true)
+	if started[1] != 201 or not (start is Dictionary) or not (start.get("code") is String) or not (start.get("secret") is String) or (start["code"] as String).length() != 8:
+		return _connect_done(str(start["error"]) if start is Dictionary and start.has("error") else "The server answered %d. Check the address." % started[1], true)
+	var code: String = start["code"]
+	var page: String = "%s/app#/link/%s" % [server, code]
+	_connect_code.text = "%s-%s" % [code.substr(0, 4), code.substr(4)]
+	_connect_code.visible = true
+	_connect_note.text = "A page has opened in your browser. Check that it shows this code, choose your project there, and approve. If no page opened, go to %s" % page
+	_say("Waiting for your answer in the browser…")
+	open_page.call(page)
+
+	var deadline: int = Time.get_ticks_msec() + int(float(start.get("expiresIn", 600)) * 1000.0)
+	while Time.get_ticks_msec() < deadline:
+		await get_tree().create_timer(connect_poll_seconds).timeout
+		if run != _connect_run or not is_inside_tree():
+			return ""
+		var claimed: Array = await _post(server + "/api/connect-claim", { "code": code, "secret": start["secret"] })
+		if run != _connect_run:
+			return ""
+		var answer: Variant = claimed[2]
+		if claimed[0] != HTTPRequest.RESULT_SUCCESS or claimed[1] == 202 or claimed[1] == 429:
+			continue
+		if claimed[1] == 403:
+			return _connect_done("The request was refused in the browser. Nothing was changed.", true)
+		if claimed[1] == 410:
+			break
+		if claimed[1] != 200 or not (answer is Dictionary) or not (answer.get("token") is String) or not (answer.get("project") is Dictionary):
+			return _connect_done("The server answered %d while waiting." % claimed[1], true)
+		var token: String = answer["token"]
+		var project: String = str(answer["project"].get("id", ""))
+		if token_project(token) == "" or token_project(token) != project:
+			return _connect_done("The server sent a token this addon does not understand. Nothing was saved.", true)
+		# Choosing Connect and approving in the browser is this computer's owner approving the server for the token.
+		project_edit.text = project
+		token_edit.text = token
+		var problem: String = save()
+		if problem != "":
+			token_edit.text = ""
+			return _connect_done(problem, true)
+		return _connect_done("Connected to %s. The game reads it the next time it starts." % str(answer["project"].get("name", project)), false)
+	return _connect_done("Nobody answered in time. Choose Connect again when you are ready.", true)
 
 
 ## Ask the server for the project's file list with the values in the form,

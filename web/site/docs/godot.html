@@ -34,22 +34,14 @@
       </li>
     </ol>
 
-    <h2>2. Make a read token</h2>
-    <p>A read token lets your game read the project. It cannot change anything.</p>
-    <ol>
-      <li>In the app, open the <b>Access</b> panel (the people icon at the top right).</li>
-      <li>Under <b>Read tokens</b>, type what the token is for, such as <code>godot-laptop</code>, and choose <b>Create</b>.</li>
-      <li>Choose <b>Copy token</b>. It is shown only once.</li>
-    </ol>
-
-    <h2>3. Install the addon</h2>
+    <h2>2. Install the addon</h2>
     <ol>
       <li>Download <a href="/beeduck-godot-addon.zip">beeduck-godot-addon.zip</a> and unzip it.</li>
       <li>Copy the <code>addons</code> folder from it into your Godot project folder, next to <code>project.godot</code>. You should end up with <code>addons/beeduck/plugin.cfg</code>.</li>
       <li>In Godot, open <b>Project → Project Settings → Plugins</b> and tick <b>Enabled</b> beside BeeDuck.</li>
     </ol>
     <p>A <b>BeeDuck</b> tab appears at the top of the editor, beside 2D, 3D and Script. Choose it to see the settings.</p>
-    <img class="shot" src="/docs/godot-panel.jpg" alt="The Godot editor with the BeeDuck tab chosen at the top, showing the settings: read token, project ID, content source and server." width="1320" height="620" loading="lazy">
+    <img class="shot" src="/docs/godot-panel.jpg" alt="The Godot editor with the BeeDuck tab chosen at the top, showing the Connect button and the settings below it." width="1320" height="620" loading="lazy">
     <div class="aside">
       <h3>If you cannot see the tab</h3>
       <ul>
@@ -59,15 +51,23 @@
       </ul>
     </div>
 
-    <h2>4. Connect the addon to your project</h2>
+    <h2>3. Connect the addon to your project</h2>
     <ol>
-      <li>On the BeeDuck tab, paste the token into <b>Read token</b>. The project ID below it fills in by itself.</li>
-      <li>Leave <b>Server</b> as <code>https://beeduck.app</code>, unless you run your own BeeDuck server.</li>
-      <li>Choose <b>Test connection</b>, then <b>Save</b>. The game uses the settings only once they are saved; the page shows “Not saved” until then.</li>
+      <li>On the BeeDuck tab, choose <b>Connect</b>. A page opens in your browser, and the tab shows a short code.</li>
+      <li>On the page, check that it shows the same code, pick your project under <b>Project</b>, and choose <b>Connect</b>.</li>
+      <li>Go back to Godot. The tab says “Connected to” and the name of your project. Nothing needs saving.</li>
     </ol>
-    <p>The token is saved in a file called <code>.beeduck-token</code>, which is added to <code>.gitignore</code> so it is not committed. It is only ever sent to the server shown on this tab when you chose Save.</p>
+    <p>What happened: the addon was given a read token of yours, which lets the game read the project and change nothing. It is saved in a file called <code>.beeduck-token</code>, which is added to <code>.gitignore</code> so it is not committed. It is only ever sent to the server shown on the tab. Each person on a team connects their own copy of the game.</p>
+    <div class="aside">
+      <h3>Without a browser, or on your own server</h3>
+      <ul>
+        <li><b>Your own server.</b> Put its address in <b>Server</b> before choosing Connect.</li>
+        <li><b>By hand.</b> In the app, open the <b>Access</b> panel (the people icon at the top right) and create a read token. On the BeeDuck tab, turn on <b>Enter a token by hand</b>, paste it into <b>Read token</b>, and choose <b>Test connection</b>, then <b>Save</b>.</li>
+        <li><b>A build machine</b> needs no tab: give it a token in the <code>BEEDUCK_TOKEN</code> environment variable.</li>
+      </ul>
+    </div>
 
-    <h2>5. Read the file from a script</h2>
+    <h2>4. Read the file from a script</h2>
     <p>Attach this script to any node in a scene and run the scene:</p>
 <pre><code class="lang-gdscript">extends Node
 

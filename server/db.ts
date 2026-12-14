@@ -150,6 +150,18 @@ CREATE TABLE IF NOT EXISTS cli_creates (
   user_id INTEGER,
   created_at INTEGER NOT NULL
 );
+
+-- A game engine's editor asking to be connected, waiting for someone to choose
+-- one of their projects in the browser and say yes. The read token is theirs,
+-- and is made only when the editor collects it. Short-lived.
+CREATE TABLE IF NOT EXISTS cli_connects (
+  code TEXT PRIMARY KEY,
+  secret_hash TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'pending',
+  project_id TEXT,
+  user_id INTEGER,
+  created_at INTEGER NOT NULL
+);
 `;
 
 /** Create the tables, and bring a database made by an older version up to date. */

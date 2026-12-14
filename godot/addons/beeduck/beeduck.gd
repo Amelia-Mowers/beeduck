@@ -45,7 +45,7 @@ const Schema := preload("res://addons/beeduck/schema.gd")
 ## How long the game may wait at startup for the project before carrying on without it.
 const FIRST_LOAD_MSEC := 4000
 const LOCK_PATH := "res://beeduck.lock"
-const PLUGIN_VERSION := "0.3.0"  # the same as plugin.cfg; a test holds them together
+const PLUGIN_VERSION := "0.4.0"  # the same as plugin.cfg; a test holds them together
 ## What a file is comes from the project's file types: the server says, for
 ## each file, how its contents are stored ("json", "csv" or "") and whether it
 ## may update live. These lists are only the fallback for a file nothing has
@@ -468,7 +468,7 @@ func _why_not_reached() -> String:
 	if last_error.begins_with("could not"):
 		return "BeeDuck could not reach %s, and nothing was fetched earlier to fall back on. Check the internet connection, and the Server on %s." % [_server, tab]
 	if last_error.contains("refused the token"):
-		return "%s refused the read token for project %s. The token may have been revoked or belong to another project. Make a new one in the app's Access panel and paste it on %s." % [_server, _project, tab]
+		return "%s refused the read token for project %s. The token may have been revoked or belong to another project. Choose Connect on %s to get a new one." % [_server, _project, tab]
 	if last_error.contains("no snapshot named"):
 		return "%s: check the snapshot's name on %s, or tag one in the app's Snapshots panel." % [last_error.substr(0, 1).to_upper() + last_error.substr(1), tab]
 	return "Fetching project %s from %s failed: %s." % [_project, _server, last_error]
@@ -581,15 +581,15 @@ func _choose_source() -> void:
 		if source != "local":
 			source = "local"
 		return
-	var tab: String = "In the Godot editor, open the BeeDuck tab (beside 2D, 3D and Script), paste a read token and choose Save."
+	var tab: String = "In the Godot editor, open the BeeDuck tab (beside 2D, 3D and Script) and choose Connect."
 	if _token_refusal != "":
 		_setup_problem = "%s If you trust that server, open the BeeDuck tab in the Godot editor (beside 2D, 3D and Script) and choose Save." % _token_refusal
 	elif _token == "" and _project == "":
 		_setup_problem = "This game is not connected to a BeeDuck project yet. %s" % tab
 	elif _token == "":
-		_setup_problem = "This game is set to BeeDuck project %s, but no read token is saved on this computer. Tokens are not committed, so everyone pastes their own. %s" % [_project, tab]
+		_setup_problem = "This game is set to BeeDuck project %s, but no read token is saved on this computer. Tokens are not committed, so everyone connects their own copy. %s" % [_project, tab]
 	elif _project == "":
-		_setup_problem = "The saved read token does not look like a BeeDuck token (bd_<project>_<secret>), and no project ID is saved. In the Godot editor, open the BeeDuck tab, paste the token again and choose Save."
+		_setup_problem = "The saved read token does not look like a BeeDuck token (bd_<project>_<secret>), and no project ID is saved. In the Godot editor, open the BeeDuck tab and choose Connect."
 	if source == "local":
 		if asked == "local":
 			_setup_problem = ""  # the local copy was asked for by name
