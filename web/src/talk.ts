@@ -2,7 +2,7 @@
 // with it, and keep the keys out of sight. A key is in the text (the game finds
 // its place by it) but it is the server's to write, so here it is hidden,
 // stepped over by the cursor, and left out of anything copied or pasted.
-import { EditorState, type Extension, Prec, type Range } from '@codemirror/state';
+import { EditorState, type Extension, Prec, type Range, StateEffect, StateField } from '@codemirror/state';
 import { Decoration, type DecorationSet, EditorView, keymap, ViewPlugin, type ViewUpdate } from '@codemirror/view';
 import { parse, readLine, type SpanKind, withoutKeys } from '../../shared/talk.ts';
 import type { Problem } from './checks.ts';
@@ -14,13 +14,24 @@ const CLASSES: Record<Exclude<SpanKind, 'key'>, string> = {
 const marks = new Map<string, Decoration>(Object.entries(CLASSES).map(([kind, cls]) => [kind, Decoration.mark({ class: cls })]));
 const hidden = Decoration.replace({});
 
+/** Where people's running games are in this file: the key of the line, and whose game. */
+export type GameAt = { key: string; login: string };
+export const gamesAt = StateEffect.define<GameAt[]>();
+const games = StateField.define<GameAt[]>({
+  create: () => [],
+  update: (value, tr) => tr.effects.find((effect) => effect.is(gamesAt))?.value ?? value,
+});
+
 function decorate(view: EditorView): { all: DecorationSet; keys: DecorationSet } {
   const all: Range<Decoration>[] = [];
   const keys: Range<Decoration>[] = [];
   for (const { from, to } of view.visibleRanges) {
     for (let at = from; at <= to;) {
       const line = view.state.doc.lineAt(at);
-      for (const span of readLine(line.text, line.number - 1, line.from).spans) {
+      const read = readLine(line.text, line.number - 1, line.from);
+      const here = read.key ? view.state.field(games, false)?.filter((game) => game.key === read.key).map((game) => game.login) ?? [] : [];
+      if (here.length > 0) all.push(Decoration.line({ class: 'talk-here', attributes: { 'data-game': `▶ ${here.join(', ')}`, title: `${here.join(', ')}: the running game is on this line` } }).range(line.from));
+      for (const span of read.spans) {
         if (span.kind === 'key') { all.push(hidden.range(span.from, span.to)); keys.push(hidden.range(span.from, span.to)); }
         else all.push(marks.get(span.kind)!.range(span.from, span.to));
       }
@@ -40,7 +51,7 @@ const plugin = ViewPlugin.fromClass(class {
   sets: { all: DecorationSet; keys: DecorationSet };
   constructor(view: EditorView) { this.sets = decorate(view); }
   update(update: ViewUpdate): void {
-    if (update.docChanged || update.viewportChanged) this.sets = decorate(update.view);
+    if (update.docChanged || update.viewportChanged || update.transactions.some((tr) => tr.effects.some((effect) => effect.is(gamesAt)))) this.sets = decorate(update.view);
     if (update.selectionSet || update.docChanged) this.left(update);
   }
   /**
@@ -120,7 +131,7 @@ const aroundKeys = Prec.high(keymap.of([
 
 /** Colours, hidden keys, and a clipboard that carries no keys either way. */
 export function talk(): Extension {
-  return [plugin, aroundKeys, EditorView.clipboardOutputFilter.of(withoutKeys), EditorView.clipboardInputFilter.of(withoutKeys), EditorState.languageData.of(() => [{ commentTokens: { line: '#' } }])];
+  return [games, plugin, aroundKeys, EditorView.clipboardOutputFilter.of(withoutKeys), EditorView.clipboardInputFilter.of(withoutKeys), EditorState.languageData.of(() => [{ commentTokens: { line: '#' } }])];
 }
 
 /** What is wrong with a dialogue file, as the editor's other checks report it. */

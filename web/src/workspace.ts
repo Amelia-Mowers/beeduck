@@ -11,7 +11,7 @@ import { indentWithTab } from '@codemirror/commands';
 import { forceLinting, linter, lintGutter, type Diagnostic } from '@codemirror/lint';
 import { cleanType, cleanTypes, DEFAULT_TYPES, typeFor, validPattern, validSchemaPath, type FileType, type Settings } from '../../shared/filetypes.ts';
 import { dataProblems } from './checks.ts';
-import { talk, talkProblems } from './talk.ts';
+import { gamesAt, talk, talkProblems } from './talk.ts';
 import { readLine } from '../../shared/talk.ts';
 import { mountGrid, type Grid } from './grid.ts';
 import { fitsTable, MAX_TABLE_CELLS, readCsv } from '../../shared/csv.ts';
@@ -310,6 +310,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     grid = null;
     put(stage);
     view = new EditorView({ parent: stage, state: EditorState.create({ doc: text, extensions: [keymap.of([{ key: 'Mod-Enter', run: () => { if (jumpButton.hidden) return false; void jumpGame(); return true; } }]), basicSetup, keymap.of([indentWithTab]), editorTheme, EditorView.lineWrapping, ...extensions] }) });
+    showGames();
   }
 
   async function open(path: string): Promise<void> {
@@ -1016,7 +1017,18 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     wasConnected ||= live;
   });
   provider.on('sync', (synced: boolean) => { if (synced && !openPath) navigate(wantedPath); });
+  /** Tell the open editor where people's running games are in its file. The server says, as its own presence. */
+  function showGames(): void {
+    const here: { key: string; login: string }[] = [];
+    for (const state of provider.awareness.getStates().values()) {
+      for (const [login, game] of Object.entries((state.games ?? {}) as Record<string, { path?: unknown; key?: unknown }>)) {
+        if (game.path === openPath && typeof game.key === 'string') here.push({ key: game.key, login });
+      }
+    }
+    view?.dispatch({ effects: gamesAt.of(here) });
+  }
   provider.awareness.on('change', () => {
+    showGames();
     const names = new Set<string>();
     for (const [clientId, state] of provider.awareness.getStates()) {
       if (clientId !== doc.clientID && state.user?.name) names.add(state.user.name);

@@ -89,6 +89,10 @@ var _data: Dictionary = {}       # path -> last good parsed value, updated in pl
 var _relays: Dictionary = {}     # path -> BeeDuckData
 var _talks: Dictionary = {}      # path -> BeeDuckTalk
 var _jump_seen: int = 0          # the last jump request taken, so it is taken once
+var _place: Array = []           # [path, key] of the conversation line last told to the editor
+var _place_told: Array = []      # what the server was last sent
+var _place_busy: bool = false
+var _place_timer: Timer          # says it again now and then, so the editor knows the game is still there
 var _checks: Dictionary = {}     # path -> Array of Callable: the game's own rules
 var _http: HTTPRequest
 var _timer: Timer
@@ -304,6 +308,7 @@ func open_dialogue(path: String) -> BeeDuckTalk:
 		var talk := BeeDuckTalk.new()
 		talk.path = path
 		_talks[path] = talk
+		talk.run_moved.connect(_tell_position.bind(path))
 		_refresh_talk(path)
 	return _talks[path]
 
@@ -317,6 +322,50 @@ func register_name(name: String, object: Variant) -> void:
 
 func unregister_name(name: String) -> void:
 	BeeDuckTalk.registered.erase(name)
+
+
+## A conversation showed a line or ended: tell the editor, so it can mark the
+## line. Goes with the reports switch (BEEDUCK_REPORT / beeduck/report), and
+## only from a game reading the newest version with a person's own token.
+func _tell_position(key: String, path: String) -> void:
+	if source != "cloud" or good != "" or not _on("BEEDUCK_REPORT", "beeduck/report"):
+		return
+	if key == "":
+		# One conversation ended; another from the same file may still be on a line.
+		var others: Array = (_talks[path] as BeeDuckTalk).runs().filter(func(run: BeeDuckTalkRun) -> bool: return not run.line.is_empty())
+		if not others.is_empty():
+			key = others[-1].line["key"]
+	if key.begins_with("@"):
+		return  # a line with no key of its own: nothing the editor could find
+	_place = [path, key]
+	if _place_timer == null:
+		_place_timer = Timer.new()
+		_place_timer.wait_time = 20.0
+		_place_timer.timeout.connect(func() -> void:
+			if not _place.is_empty() and _place[1] != "":
+				_place_told = []
+				_send_position())
+		add_child(_place_timer)
+		_place_timer.start()
+	_send_position()
+
+
+func _send_position() -> void:
+	if _place_busy or _place == _place_told:
+		return
+	_place_busy = true
+	while _place != _place_told:
+		var sending: Array = _place.duplicate()
+		var request := HTTPRequest.new()
+		request.max_redirects = 0
+		request.timeout = 10.0
+		add_child(request)
+		var body: String = JSON.stringify({ "path": sending[0], "key": sending[1] if sending[1] != "" else null })
+		if request.request("%s/raw/%s/position" % [_server, _project.uri_encode()], ["Authorization: Bearer " + _token, "Content-Type: application/json"], HTTPClient.METHOD_POST, body) == OK:
+			await request.request_completed
+		request.queue_free()
+		_place_told = sending
+	_place_busy = false
 
 
 ## Take every conversation in progress from a dialogue file to one of its lines.

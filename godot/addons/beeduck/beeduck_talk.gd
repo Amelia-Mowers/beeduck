@@ -20,6 +20,8 @@ class_name BeeDuckTalk extends RefCounted
 
 ## Emitted when a new version of the file is in use.
 signal changed
+## A conversation from this file showed a line (its key), or ended ("").
+signal run_moved(key: String)
 
 const Parser := preload("res://addons/beeduck/talk_parser.gd")
 

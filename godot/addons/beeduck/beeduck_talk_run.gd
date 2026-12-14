@@ -176,6 +176,8 @@ func _end(reason: String) -> void:
 	_set_waiting(false)
 	if talk.changed.is_connected(_on_changed):
 		talk.changed.disconnect(_on_changed)
+	if _begun:
+		talk.run_moved.emit("")
 	ended.emit(reason)
 
 
@@ -248,6 +250,7 @@ func _show(id: int, again: bool) -> bool:
 			line_changed.emit(line)
 	else:
 		line_shown.emit(line)
+		talk.run_moved.emit(line["key"])
 	return true
 
 

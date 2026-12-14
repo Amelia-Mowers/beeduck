@@ -17,6 +17,8 @@ const MESSAGE_AWARENESS = 1;
 const COMPACT_AFTER = 500;
 /** People connected to one project at once. */
 export const MAX_CONNECTIONS = 64;
+/** How long a game's place in a dialogue is shown without the game saying it again. */
+export const GAME_SEEN_MS = 45_000;
 /** Bytes of shared document a project may store, history of edits included. Past this, edits are refused. */
 export const MAX_DOC_BYTES = 24 * 1024 * 1024;
 
@@ -49,6 +51,8 @@ export class Room {
   /** The keys in each BeeDuck Talk file, as last written. A key is used once in a project. */
   private talkKeys = new Map<string, string[]>();
   private keying = false;
+  /** Where each person's running game is in a dialogue, by login. Forgotten if the game goes quiet. */
+  private games = new Map<string, { path: string; key: string; timer: NodeJS.Timeout }>();
   /** Told each time a new version is recorded, so readers waiting for one can be answered. */
   recorded: (version: number) => void = () => {};
 
@@ -352,7 +356,22 @@ export class Room {
     }
   }
 
+  /**
+   * A person's running game is on this line of a dialogue file, or (null) in no conversation.
+   * Everyone with the project open is shown it, as the server's own presence.
+   */
+  game(login: string, at: { path: string; key: string } | null): void {
+    const old = this.games.get(login);
+    if (old) clearTimeout(old.timer);
+    if (at) this.games.set(login, { ...at, timer: setTimeout(() => this.game(login, null), GAME_SEEN_MS) });
+    else if (!old) return;
+    else this.games.delete(login);
+    const games = Object.fromEntries([...this.games].map(([name, game]) => [name, { path: game.path, key: game.key }]));
+    this.awareness.setLocalState(this.games.size > 0 ? { games } : null);
+  }
+
   close(): void {
+    for (const game of this.games.values()) clearTimeout(game.timer);
     this.flush();
     this.compact();
     for (const ws of this.conns.keys()) ws.close(1001, 'server closing');
@@ -408,6 +427,7 @@ export class Rooms {
     if (!room) return;
     this.rooms.delete(projectId);
     for (const ws of [...room.conns.keys()]) { room.disconnect(ws); ws.close(1001, reason); }
+    room.game('', null);
     room.awareness.destroy();
     room.doc.destroy();
   }

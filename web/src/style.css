@@ -196,6 +196,9 @@ button.item { display: grid; gap: 0; justify-content: stretch; }
 .ts-property, .ts-parameter { color: var(--variable); }
 .ts-operator, .ts-punctuation { color: var(--muted); }
 .talk-section, .talk-speaker { font-weight: 600; }
+/* The line a running game is on. */
+.cm-line.talk-here { background: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
+.cm-line.talk-here::after { content: attr(data-game); float: right; margin-left: 1em; padding: 0 6px; font-size: 11px; color: var(--muted); }
 .talk-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .type-pick { max-width: 11rem; min-width: 4rem; flex: 0 1 auto; font-size: 12px; padding: 2px 6px; }
 .type-card { border: 1px solid var(--accent); border-radius: 8px; }

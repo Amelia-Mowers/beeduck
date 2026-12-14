@@ -465,6 +465,10 @@ Guard: [#stern] Halt. You have {{player.gold}} gold.
   sends the asker's own running game to the line under the cursor. The request
   rides on the answer to the game's wait for changes, and goes only to games
   reading with a read token of that person's own.
+- The editor marks the line a running game is on: the game posts it
+  (`POST /raw/:project/position`), and the server shows it to everyone with
+  the project open as its own presence (`Room.game` in `server/sync.ts`). Kept
+  in memory only, for 45 seconds unless said again.
 
 The full description is on the site: `web/site/docs/dialogue.html`.
 

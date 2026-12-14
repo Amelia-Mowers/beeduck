@@ -795,6 +795,17 @@ export function createCore(db: Db, options: Options) {
         throw error;
       }
     }
+    if (request.method === 'POST' && kind === 'position' && rest.length === 0) {
+      // A game says which line of a dialogue it is on, so the editor can mark it. Only a person's
+      // own game: one reading with a token that belongs to nobody has nobody to be shown as.
+      const project = tokenProject(request, decodeURIComponent(projectId ?? ''));
+      const { path, key } = await readBody(request);
+      if (typeof path !== 'string' || !validPath(path) || (key !== null && (typeof key !== 'string' || !validKey(key)))) throw new HttpError(400, 'A position is the path of a dialogue file and the key of a line in it, or null');
+      const holder = project.tokenUser === null ? undefined : db.prepare('SELECT login FROM users WHERE id = ?').get(project.tokenUser) as { login: string } | undefined;
+      const room = rooms.get(project.id);
+      if (holder && room) room.game(holder.login, key === null ? null : { path, key });
+      return json(200, { shown: Boolean(holder && room) });
+    }
     if (request.method !== 'GET') throw new HttpError(405, 'Read only');
     const project = tokenProject(request, decodeURIComponent(projectId ?? ''));
     // Answers as soon as the project is past version `after`, or after a while with the version it is still at.

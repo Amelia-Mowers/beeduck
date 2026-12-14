@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import WebSocket from 'ws';
 import * as Y from 'yjs';
 import * as syncProtocol from 'y-protocols/sync';
+import * as awarenessProtocol from 'y-protocols/awareness';
 import * as encoding from 'lib0/encoding';
 import * as decoding from 'lib0/decoding';
 import { startApp } from '../server/app.ts';
@@ -85,13 +86,22 @@ export async function signIn(base: string, login: string): Promise<string> {
 /** A minimal y-websocket client: one Y.Doc kept in sync over a socket. */
 export async function connect(base: string, projectId: string, cookie: string | null, headers: Record<string, string> = {}) {
   const doc = new Y.Doc();
+  /** What the server and other people say of themselves: carets, and where running games are. */
+  const awareness = new awarenessProtocol.Awareness(doc);
+  awareness.setLocalState(null);
+  // Its housekeeping timer would keep a test process alive after a test that never closes its connection.
+  clearInterval((awareness as unknown as { _checkInterval: NodeJS.Timeout })._checkInterval);
+  /** Where the server says people's running games are: login -> { path, key }. */
+  const games = (): Record<string, { path: string; key: string }> => Object.assign({}, ...[...awareness.getStates().values()].map((state) => state.games ?? {}));
   const ws = new WebSocket(`${base.replace('http', 'ws')}/sync/${projectId}`, { headers: { ...(cookie ? { cookie } : {}), ...headers } });
   ws.binaryType = 'arraybuffer';
   let synced!: () => void;
   const ready = new Promise<void>((resolve) => { synced = resolve; });
   ws.on('message', (data: ArrayBuffer) => {
     const decoder = decoding.createDecoder(new Uint8Array(data));
-    if (decoding.readVarUint(decoder) !== 0) return;
+    const kind = decoding.readVarUint(decoder);
+    if (kind === 1) awarenessProtocol.applyAwarenessUpdate(awareness, decoding.readVarUint8Array(decoder), ws);
+    if (kind !== 0) return;
     const encoder = encoding.createEncoder();
     encoding.writeVarUint(encoder, 0);
     const type = syncProtocol.readSyncMessage(decoder, encoder, doc, ws);
@@ -132,8 +142,8 @@ export async function connect(base: string, projectId: string, cookie: string | 
   const setFileType = (path: string, id: string | null): void => {
     if (id === null) doc.getMap('fileTypes').delete(path); else doc.getMap('fileTypes').set(path, id);
   };
-  const close = (): Promise<void> => new Promise((resolve) => { ws.on('close', () => resolve()); ws.close(); });
-  return { doc, ws, files, write, setTypes, setFileType, close };
+  const close = (): Promise<void> => new Promise((resolve) => { awareness.destroy(); ws.on('close', () => resolve()); ws.close(); });
+  return { doc, ws, files, write, setTypes, setFileType, close, games };
 }
 
 

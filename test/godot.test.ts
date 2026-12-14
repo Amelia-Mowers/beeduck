@@ -566,6 +566,9 @@ test('talk: a conversation in the game keeps its place while the dialogue file i
   const first = await seen('the first line, with the key the server wrote', talked('shown'));
   assert.deepEqual([first.key, first.speaker, first.text, first.choices, first.position], [halt, 'Guard', 'Halt. You have 12 gold.', ['A friend.', 'Leave.'], [halt]]);
 
+  // The editor is told which line the game is on, and whose game it is.
+  await helpers.eventually(() => { assert.deepEqual(client.games(), { mia: { path, key: halt } }); });
+
   // A line added above and the line itself reworded: the same place, shown again.
   let from = events.length;
   const file = client.files.get(path)!;

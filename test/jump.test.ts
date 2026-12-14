@@ -53,3 +53,24 @@ test('jump: a viewer can ask for their own game; nobody listening is said so; ba
     assert.equal((await call('POST', `/api/projects/${id}/jump`, { cookie: owner, body })).status, 400);
   }
 });
+
+test('position: a game says which line it is on, and everyone with the project open is told whose game is where', async () => {
+  const say = (token: string, body: unknown) => fetch(`${server.base}/raw/${id}/position`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  // With nobody in the editor there is nobody to show it to.
+  assert.deepEqual(await (await say(tokens.olive, { path: 'a.bdtalk', key: 'b2b2b2' })).json(), { shown: false });
+  const watcher = await helpers.connect(server.base, id, editor);
+  assert.deepEqual(await (await say(tokens.olive, { path: 'a.bdtalk', key: 'b2b2b2' })).json(), { shown: true });
+  await say(tokens.ed, { path: 'b.bdtalk', key: 'c3c3c3' });
+  assert.deepEqual(await (await say(tokens.build, { path: 'a.bdtalk', key: 'd4d4d4' })).json(), { shown: false }, 'a build machine is nobody\'s game');
+  await helpers.eventually(() => { assert.deepEqual(watcher.games(), { olive: { path: 'a.bdtalk', key: 'b2b2b2' }, ed: { path: 'b.bdtalk', key: 'c3c3c3' } }); });
+  // Someone who opens the project later is told too.
+  const late = await helpers.connect(server.base, id, owner);
+  await helpers.eventually(() => { assert.equal(late.games().olive?.key, 'b2b2b2'); });
+  // The conversation ends: the mark goes.
+  await say(tokens.olive, { path: 'a.bdtalk', key: null });
+  await helpers.eventually(() => { assert.deepEqual(Object.keys(watcher.games()), ['ed']); });
+  for (const body of [{ path: 'a.bdtalk', key: 'nope' }, { path: '../x', key: 'b2b2b2' }, { path: 'a.bdtalk' }]) assert.equal((await say(tokens.olive, body)).status, 400);
+  assert.equal((await say('bd_x_y', { path: 'a.bdtalk', key: 'b2b2b2' })).status, 401);
+  // Nobody can say it for the server: a person's own presence carries no games.
+  await watcher.close(); await late.close();
+});

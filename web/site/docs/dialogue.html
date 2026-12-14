@@ -270,6 +270,15 @@ run.begin()                                    # shows the line it was on</code>
       <tr><td>Delete a <code>=&gt;&lt;</code> the conversation is inside</td><td>When the section ends, the conversation goes back one level further up, or ends.</td></tr>
       <tr><td>Anything, while a slow <code>$&gt;</code> is running</td><td>Taken when the next line is shown.</td></tr>
     </table>
+    <h3>See where the game is</h3>
+    <p>While a game is in a conversation, the editor marks the line it is on, with the name of whose game it is. Everyone with the project open sees it.</p>
+    <ul>
+      <li>It shows for a game reading with a read token marked as someone’s own. A build machine’s game is nobody’s and is not shown.</li>
+      <li>The mark goes when the conversation ends, and within a minute if the game is closed.</li>
+      <li>Nothing is stored: the server keeps a game’s place in memory only while it is being shown.</li>
+      <li>It goes with compile reports. To turn both off on a computer, set <code>BEEDUCK_REPORT=off</code>, or the project setting <code>beeduck/report</code>.</li>
+    </ul>
+
     <h3>Jump the game to a line</h3>
     <p>With a dialogue file open in the editor, put the cursor on a line and press <b>Jump game here</b>, or Ctrl+Enter. Your running game goes straight to that line.</p>
     <ul>
@@ -342,7 +351,6 @@ run.begin()                                    # shows the line it was on</code>
       <li>Random lines, loops and <code>match</code>.</li>
       <li>Jumps to another file.</li>
       <li>Translation export. Every line already has the key it will use.</li>
-      <li>The editor showing which line a running game is on.</li>
       <li>Engines other than Godot.</li>
     </ul>
   </main>
