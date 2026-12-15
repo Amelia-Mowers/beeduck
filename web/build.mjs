@@ -46,7 +46,7 @@ if (import.meta.main) {
   });
   // The site is the root page; the app is the page at /app.
   await cp(join(web, 'app.html'), join(dist, 'app.html'));
-  for (const file of ['index.html', 'privacy.html', 'terms.html', 'site.css', 'home.css', 'docs.css', 'clips', 'poster.jpg', 'preview.png', 'documents.png', 'documents-page.png', 'board-page.png', 'translation-page.png', 'trailer.mp4', 'docs']) await cp(join(web, 'site', file), join(dist, file), { recursive: true });
+  for (const file of ['index.html', 'privacy.html', 'terms.html', 'site.css', 'home.css', 'docs.css', 'clips', 'poster.jpg', 'preview.png', 'documents.png', 'documents-page.png', 'trailer.mp4', 'docs']) await cp(join(web, 'site', file), join(dist, file), { recursive: true });
   // Code samples are coloured here, once, so the pages show them without running anything.
   const { highlightPage } = await import('./highlight.mjs');
   const { layoutPage } = await import('./docs-layout.mjs');

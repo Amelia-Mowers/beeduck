@@ -791,7 +791,7 @@ test('browser: homepage demo edits and switches files locally and shares its the
   await visitor.goto('/');
   await visitor.click('#mode');
   const theme = await visitor.js('document.documentElement.dataset.theme');
-  if (process.env.BEEDUCK_SHOT_HOME) for (const id of ['boards', 'translations']) { await visitor.js(`document.getElementById('${id}').scrollIntoView({ block: 'center' })`); await new Promise((resolve) => setTimeout(resolve, 700)); writeFileSync(`${process.env.BEEDUCK_SHOT_HOME}-${id}.png`, Buffer.from((await visitor.send('Page.captureScreenshot')).data, 'base64')); }
+  if (process.env.BEEDUCK_SHOT_HOME) for (const id of ['boards', 'translations']) { await visitor.js(`document.getElementById('${id}').scrollIntoView({ block: 'center' })`); await visitor.until(`document.querySelector('#${id} video').currentTime > 2.5`, 'the clip playing'); writeFileSync(`${process.env.BEEDUCK_SHOT_HOME}-${id}.png`, Buffer.from((await visitor.send('Page.captureScreenshot')).data, 'base64')); }
   await visitor.click('#try');
   await visitor.until("document.querySelector('.talk-play-text') && document.activeElement.matches('.cm-content')", 'the editable first line');
   // The sample's two dialogue files import each other, and nothing in them is marked as wrong.
@@ -1280,8 +1280,8 @@ test('browser: a translation table brings in the dialogue\'s lines, is translate
   await clean();
 });
 
-// The pictures of a board and of the translation table on the homepage: BEEDUCK_STILLS=web/site makes them again.
-test('site: the homepage\'s pictures of a board and of translating', { skip: skip || !process.env.BEEDUCK_STILLS }, async () => {
+// The clips of a board and of the translation table on the homepage are made here: see web/site/clips/make.sh.
+test('site: the homepage\'s pictures of a board and of translating', { skip: skip || !process.env.BEEDUCK_CLIPS }, async () => {
   const BOARD = JSON.stringify({ version: 1, columns: [{ id: 'todo', name: 'To do' }, { id: 'doing', name: 'Doing' }, { id: 'done', name: 'Done' }], fields: { priority: ['high', 'medium', 'low'] }, cards: [
     { id: 'c1', title: 'Write the gate scene', column: 'todo', order: 'G', priority: 'high', owner: 'mia', tags: ['act1'], notes: 'The guard should recognise you after [[gate]].' },
     { id: 'c2', title: 'Price the pears', column: 'todo', order: 'V', priority: 'low', owner: 'dana', tags: ['economy'] },
@@ -1293,22 +1293,105 @@ test('site: the homepage\'s pictures of a board and of translating', { skip: ski
   ] }, null, 2);
   const GATE = '[b2b2b2] Guard: Halt! The bridge is closed.\n[c3c3c3] - Ask why.\n    [d4d4d4] Guard: Slimes. Hundreds of them.\n[f5f5f5] - Offer {{toll}} coins.\n    [g6g6g6] Guard: Keep your money. Nobody crosses tonight.\n[h7h7h7] Marlow: Then we go under it.\n[j8j8j8] Guard: Your funeral, friend.\n';
   const TABLE = 'keys,_file,_speaker,en,fr,_stale\nspeaker/Guard,,,Guard,Garde,\nspeaker/Marlow,,,Marlow,Marlow,\nb2b2b2,gate.bdtalk,Guard,Halt! The bridge is closed.,Halte ! Le pont est fermé.,\nc3c3c3,gate.bdtalk,,Ask why.,Demander pourquoi.,\nd4d4d4,gate.bdtalk,Guard,Slimes. Hundreds of them.,Des slimes. Par centaines.,\nf5f5f5,gate.bdtalk,,Offer {{toll}} coins.,Offrir {{toll}} pièces.,\ng6g6g6,gate.bdtalk,Guard,Keep your money. Nobody crosses tonight.,Garde ton argent. Personne ne passe.,fr\nh7h7h7,gate.bdtalk,Marlow,Then we go under it.,,\nj8j8j8,gate.bdtalk,Guard,"Your funeral, friend.",,\n';
-  const made = await project('Lantern Coast', { 'tasks.board': BOARD, 'gate.bdtalk': GATE, 'market.bdtalk': 'Merchant: Pears!\n', 'lines.translation.csv': TABLE }, { dana: 'editor', sam: 'editor' });
-  const mia = await person('mia');
-  // The part of the window the file is shown in, at the size the homepage shows its pictures.
-  const still = async (name: string): Promise<void> => {
-    const at = await mia.js(`(() => { const b = document.querySelector('.main').getBoundingClientRect(); return { x: b.left, y: b.top, width: b.width }; })()`);
-    writeFileSync(join(process.env.BEEDUCK_STILLS!, name), Buffer.from((await mia.send('Page.captureScreenshot', { clip: { x: at.x, y: at.y, width: at.width, height: Math.round(at.width * 0.68), scale: 1520 / at.width } })).data, 'base64'));
-  };
-  await mia.send('Emulation.setDeviceMetricsOverride', { width: 1130, height: 700, deviceScaleFactor: 1, mobile: false });
-  await mia.goto(`/app#/p/${made.id}/tasks.board`);
-  await mia.until(`document.querySelectorAll('.board-card').length === 7`, 'the board');
-  await new Promise((resolve) => setTimeout(resolve, 400));
-  await still('board-page.png');
-  await mia.goto(`/app#/p/${made.id}/lines.translation.csv`);
-  await mia.until(`document.querySelectorAll('.translation-table tbody tr').length === 9`, 'the table');
-  await new Promise((resolve) => setTimeout(resolve, 400));
-  await still('translation-page.png');
+  // BEEDUCK_CLIPS names a folder, which gets the frames of each take and a list of them for ffmpeg.
+  {
+    const out = process.env.BEEDUCK_CLIPS!;
+    const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+    for (const mode of ['dark', 'light']) {
+      const page = await person('mia');
+      await page.send('Emulation.setDeviceMetricsOverride', { width: 1150, height: 676, deviceScaleFactor: 1, mobile: false });
+      await page.goto('/app');
+      await page.js(`localStorage.setItem('beeduck.theme', JSON.stringify({ family: 'arcade', mode: '${mode}' }))`);
+      await page.reload();
+      // A pointer to be seen, since the pictures are of the page and not of the screen.
+      const pointer = async (): Promise<void> => { await page.js(`(() => { document.getElementById('pointer')?.remove(); const p = document.createElement('div'); p.id = 'pointer'; p.style.cssText = 'position:fixed;left:700px;top:520px;z-index:99999;pointer-events:none;width:22px;height:22px;transition:left .5s ease,top .5s ease'; p.innerHTML = '<svg viewBox="0 0 22 22" width="22" height="22"><path d="M3 2l14 8-6 1.6 3.6 6.4-2.6 1.4-3.6-6.4L4 17z" fill="#fff" stroke="#111" stroke-width="1.4" stroke-linejoin="round"/></svg>'; document.body.append(p); })()`); };
+      const point = async (selector: string, text = '', dx = 0.5, dy = 0.5): Promise<{ x: number; y: number }> => {
+        const at = await page.js(`(() => { const e = [...document.querySelectorAll(${JSON.stringify(selector)})].find((e) => e.textContent.includes(${JSON.stringify(text)})); const b = e.getBoundingClientRect(); return { x: b.left + b.width * ${dx}, y: b.top + b.height * ${dy} }; })()`);
+        await page.js(`(() => { const p = document.getElementById('pointer'); p.style.left = '${at.x}px'; p.style.top = '${at.y}px'; })()`);
+        await pause(560);
+        return at;
+      };
+      const take = async (name: string, act: () => Promise<void>): Promise<void> => {
+        const at = await page.js(`(() => { const b = document.querySelector('.main').getBoundingClientRect(); return { x: b.left, y: b.top }; })()`);
+        const frames: number[] = [];
+        let on = true;
+        const filming = (async () => { while (on) { const when = Date.now(); const shot = await page.send('Page.captureScreenshot', { format: 'jpeg', quality: 95, clip: { x: at.x, y: at.y, width: 920, height: 620, scale: 1 } }); writeFileSync(join(out, `${name}-${frames.length}.jpg`), Buffer.from(shot.data, 'base64')); frames.push(when); await pause(15); } })();
+        await act();
+        on = false;
+        await filming;
+        frames.push(Date.now());
+        writeFileSync(join(out, `${name}.txt`), frames.slice(0, -1).map((when, i) => `file '${name}-${i}.jpg'\nduration ${((frames[i + 1] - when) / 1000).toFixed(3)}\n`).join('') + `file '${name}-${frames.length - 2}.jpg'\n`);
+      };
+      const theme = mode === 'dark' ? 'night' : 'day';
+      const fresh = await project('Lantern Coast', { 'tasks.board': BOARD, 'gate.bdtalk': GATE, 'market.bdtalk': 'Merchant: Pears!\n', 'lines.translation.csv': TABLE }, { dana: 'editor', sam: 'editor' });
+
+      // A card is dragged to Doing, and someone else's lands in Done.
+      await page.goto(`/app#/p/${fresh.id}/tasks.board`);
+      await page.until(`document.querySelectorAll('.board-card').length === 7 && document.documentElement.dataset.theme === 'arcade-${mode}'`, 'the board, in the arcade look');
+      await pointer();
+      await pause(500);
+      await take(`board-${theme}`, async () => {
+        await pause(700);
+        await point('.board-card', 'Slime boss');
+        await pause(250);
+        await page.js(`(() => {
+          const face = [...document.querySelectorAll('.board-card')].find((e) => e.textContent.includes('Slime boss'));
+          const box = face.getBoundingClientRect();
+          const ghost = face.cloneNode(true); ghost.id = 'ghost';
+          ghost.style.cssText = 'position:fixed;z-index:99998;pointer-events:none;margin:0;width:' + box.width + 'px;left:' + box.left + 'px;top:' + box.top + 'px;transform:rotate(2deg);box-shadow:0 10px 24px rgba(0,0,0,.35);transition:left .7s ease,top .7s ease';
+          document.body.append(ghost);
+          window.__data = new DataTransfer();
+          face.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: window.__data }));
+          const lane = document.querySelector('.board-lane[data-column="doing"]').getBoundingClientRect();
+          const last = [...document.querySelectorAll('.board-lane[data-column="doing"] .board-card')].at(-1).getBoundingClientRect();
+          const p = document.getElementById('pointer'); p.style.transitionDuration = '.7s';
+          const x = lane.left + lane.width / 2, y = last.bottom + 34;
+          p.style.left = x + 'px'; p.style.top = y + 'px';
+          ghost.style.left = (x - box.width / 2) + 'px'; ghost.style.top = (y - box.height / 2) + 'px';
+          window.__y = y;
+        })()`);
+        await pause(380);
+        await page.js(`document.querySelector('.board-lane[data-column="doing"]').dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: window.__data, clientY: window.__y }))`);
+        await pause(650);
+        await page.js(`(() => {
+          const lane = document.querySelector('.board-lane[data-column="doing"]');
+          lane.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: window.__data, clientY: window.__y }));
+          [...document.querySelectorAll('.board-card')].find((e) => e.textContent.includes('Slime boss') && e.id !== 'ghost')?.dispatchEvent(new DragEvent('dragend', { bubbles: true }));
+          document.getElementById('ghost').remove();
+          document.getElementById('pointer').style.transitionDuration = '.5s';
+        })()`);
+        await pause(1300);
+        // Dana, somewhere else, finishes the banter.
+        const now = (await fresh.text('tasks.board'))!;
+        const board = JSON.parse(now);
+        Object.assign(board.cards.find((card: { id: string }) => card.id === 'c4'), { column: 'done', order: 'k' });
+        const moved = JSON.stringify(board, null, 2);
+        fresh.link.write('tasks.board', moved);
+        await page.until(`document.querySelectorAll('.board-lane[data-column="done"] .board-card').length === 3`, 'the card someone else moved');
+        await pause(2000);
+      });
+
+      // A missing line is translated, and a stale one is looked at.
+      await page.goto(`/app#/p/${fresh.id}/lines.translation.csv`);
+      await page.until(`document.querySelectorAll('.translation-table tbody tr').length === 9`, 'the table');
+      await pointer();
+      await pause(500);
+      await take(`translation-${theme}`, async () => {
+        await pause(700);
+        const cell = await point('.translation-table tbody tr:nth-child(8) textarea', '', 0.3);
+        await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: cell.x, y: cell.y, button: 'left', clickCount: 1 });
+        await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: cell.x, y: cell.y, button: 'left', clickCount: 1 });
+        await pause(300);
+        for (const letter of 'Alors on passe dessous.') { await page.type(letter); await pause(55); }
+        await pause(500);
+        const button = await point('.translation-table button', 'Still right');
+        await pause(200);
+        await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: button.x, y: button.y, button: 'left', clickCount: 1 });
+        await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: button.x, y: button.y, button: 'left', clickCount: 1 });
+        await pause(2200);
+      });
+    }
+  }
   await clean();
 });
 
