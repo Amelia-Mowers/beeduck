@@ -684,3 +684,14 @@ span.md-block { display: inline-block; vertical-align: top; margin: 0; }
 .board-add:focus-visible { outline: 2px solid var(--accent); }
 .board-empty { padding: 40px 24px; max-width: 40rem; margin: auto; }
 @media (max-width: 760px) { .board-lane { flex-basis: 82vw; } .board-fields { grid-template-columns: 1fr; } }
+.view { height: 100%; display: flex; flex-direction: column; min-height: 0; outline: none; padding-top: 8px; }
+.view-scroll { flex: 1; min-height: 0; overflow: auto; padding: 6px 16px 24px; }
+.view-table { width: auto; min-width: min(100%, 36rem); border-collapse: collapse; font-size: 14px; }
+.view-table th, .view-table td { text-align: left; padding: 7px 14px 7px 10px; border-bottom: 1px solid var(--line); }
+.view-cell { cursor: text; min-width: 6ch; }
+.view-cell.fixed { cursor: default; color: var(--muted); }
+.view-cell:not(.fixed):hover { background: var(--hover); }
+.view-go { width: 1%; padding: 0 4px !important; }
+.view-line { font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+.view-line span { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+.view-note { margin: 4px 18px; }

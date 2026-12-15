@@ -281,8 +281,12 @@ user-facing account is the Documents chapter of the docs; how it is built:
   rewrites a card's `column` and `order` and nothing else, and `order` is a
   key that sorts between its neighbours' (`orderBetween`), so no other card
   is touched. The file is never rewritten whole.
-- Not built: pictures and other binary files, a graph, boards made from a
-  query, and the game reading a document's properties.
+- **A `.view` file is a saved query** (`format: 'view'`) shown as a table or
+  a board (`shared/view.ts`, `web/src/view.ts`). It holds no data: `writeBack`
+  turns a change into an edit of the file the row came from (a CSV cell, a
+  JSON or document property, a task's tick).
+- Not built: pictures and other binary files, a graph, and the game reading
+  a document's properties.
 
 ## Schemas
 

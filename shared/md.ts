@@ -268,7 +268,7 @@ export function tagsOf(text: string): string[] {
 
 // ---- places inside a file that a link can name ---------------------------------
 
-export type Format = '' | 'json' | 'csv' | 'talk' | 'markdown' | 'board';
+export type Format = '' | 'json' | 'csv' | 'talk' | 'markdown' | 'board' | 'view';
 export type Place = { name: string; at: number; kind: 'heading' | 'line' | 'label' | 'row' | 'key' };
 
 const sameHeading = (a: string, b: string): boolean => a.trim().toLowerCase().replace(/\s+/g, ' ') === b.trim().toLowerCase().replace(/\s+/g, ' ');
@@ -328,7 +328,7 @@ export function linkProblems(path: string, text: string, project: Project): Link
     } else if (link.anchor !== '' && !link.anchor.startsWith('^')) {
       const target = project.text(found[0]) ?? '';
       if (!placeOf(target, project.format(found[0]), link.anchor)) {
-        const what = { markdown: 'heading', talk: 'line key or label', csv: 'row', json: 'name at the top', board: 'place', '': 'place' }[project.format(found[0])];
+        const what = { markdown: 'heading', talk: 'line key or label', csv: 'row', json: 'name at the top', board: 'place', view: 'place', '': 'place' }[project.format(found[0])];
         problems.push({ from: link.from, to: link.to, link, message: `${found[0]} has no ${what} "${link.anchor}".` });
       }
     }
@@ -463,7 +463,7 @@ export function show(code: string, names: ReadonlyMap<string, Value | Data>): Re
 // ---- queries --------------------------------------------------------------------
 
 export type Row = { cells: string[]; /** The file, and the place in it, this row came from. */ path: string; anchor: string };
-export type Answer = { columns: string[]; rows: Row[]; footer: string[]; problems: string[] };
+export type Answer = { columns: string[]; rows: Row[]; footer: string[]; problems: string[]; /** For each column, the name it has where it came from, when it is shown as it is there and not worked out. */ fields?: (string | null)[] };
 
 type Record_ = { names: Map<string, Value | Data>; path: string; anchor: string; columns: string[] };
 
@@ -624,7 +624,7 @@ export function query(code: string, path: string, text: string, project: Project
       ? shown.map((column) => { const result = evaluate(column.code, over(row)); if (!result.ok) { const why = `show: ${result.why}`; if (!problems.includes(why)) problems.push(why); return ''; } return toText(result.value); })
       : columns.map((column) => told(row.names.get(column))),
   }));
-  return { columns, rows: out, footer, problems };
+  return { columns, rows: out, footer, problems, fields: shown ? shown.map((column) => (NAME.test(column.code.trim()) ? column.code.trim() : null)) : columns };
 }
 
 // ---- the same value kept in two places --------------------------------------------

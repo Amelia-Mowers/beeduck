@@ -17,6 +17,8 @@ import { markdownEditor, mdProblems, projectChanged, setVisual, type Host as Mar
 import { changeSize, lineChanges } from '../../shared/diff.ts';
 import { shownChanges } from './changes.ts';
 import { mountBoard } from './board.ts';
+import { mountView } from './view.ts';
+import { STARTER as VIEW_STARTER } from '../../shared/view.ts';
 import { STARTER as BOARD_STARTER } from '../../shared/board.ts';
 import { backlinks, headingsIn, linksIn, placeOf, resolve as resolveLink, retarget, search, tagsOf, type Project as MarkdownProject } from '../../shared/md.ts';
 import { parse as parseTalk, readLine, variableProblems, type NamedData, type Talk } from '../../shared/talk.ts';
@@ -306,7 +308,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     } catch (error) { toast(error instanceof Error ? error.message : 'The game could not be reached.', { error: true }); }
   }
   const viewPick = h('div', { class: 'seg', role: 'group', 'aria-label': 'View', hidden: true },
-    ...(['Table', 'Visual', 'Board', 'Text'] as const).map((name) => h('button', { type: 'button', 'data-view': name, onclick: () => {
+    ...(['Table', 'Visual', 'Board', 'View', 'Text'] as const).map((name) => h('button', { type: 'button', 'data-view': name, onclick: () => {
       if (openPath && typeFor(openPath, settings()).format === 'markdown') {
         mdAsText = name === 'Text';
         localStorage.setItem('beeduck-md-view', mdAsText ? 'text' : 'visual');
@@ -315,14 +317,14 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
         view?.focus();
         return;
       }
-      if (openPath && typeFor(openPath, settings()).format === 'board') boardAsText = name === 'Text';
+      if (openPath && ['board', 'view'].includes(typeFor(openPath, settings()).format)) boardAsText = name === 'Text';
       else csvAsText = name === 'Text';
       if (openPath) void open(openPath);
     } }, name)));
   /** The view buttons a kind of file has, and which is pressed. */
   function showViewPick(format: string, asTable: boolean): void {
-    const shown = format === 'markdown' ? ['Visual', 'Text'] : format === 'board' ? ['Board', 'Text'] : ['Table', 'Text'];
-    const pressed = format === 'markdown' ? (mdAsText ? 'Text' : 'Visual') : format === 'board' ? (boardAsText ? 'Text' : 'Board') : asTable ? 'Table' : 'Text';
+    const shown = format === 'markdown' ? ['Visual', 'Text'] : format === 'board' ? ['Board', 'Text'] : format === 'view' ? ['View', 'Text'] : ['Table', 'Text'];
+    const pressed = format === 'markdown' ? (mdAsText ? 'Text' : 'Visual') : format === 'board' || format === 'view' ? (boardAsText ? 'Text' : format === 'view' ? 'View' : 'Board') : asTable ? 'Table' : 'Text';
     for (const button of viewPick.querySelectorAll('button')) {
       button.hidden = !shown.includes(button.dataset.view!);
       button.setAttribute('aria-pressed', String(button.dataset.view === pressed));
@@ -494,7 +496,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     showSaved();
     // A table is drawn only while it is small enough to draw; past that the file is shown as text.
     const tooLarge = type.format === 'csv' && !fitsTable(readCsv(text.toString()));
-    viewPick.hidden = type.format === 'markdown' || type.format === 'board' ? false : type.format !== 'csv' || tooLarge;
+    viewPick.hidden = type.format === 'markdown' || type.format === 'board' || type.format === 'view' ? false : type.format !== 'csv' || tooLarge;
     if (tooLarge && !csvAsText) {
       banner.hidden = false;
       put(banner, h('span', {}, `This file has more than ${MAX_TABLE_CELLS.toLocaleString('en')} cells, which is too many to show as a table. It is shown as text.`));
@@ -507,6 +509,13 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       grid?.destroy();
       put(stage);
       grid = mountBoard(stage, text, !info.canEdit, { page: { path, project: asProject, open: (target, anchor) => openAt(target, anchor) }, people: info.members.map((member) => member.login) });
+    } else if (type.format === 'view' && !boardAsText) {
+      view?.destroy();
+      view = null;
+      grid?.destroy();
+      put(stage);
+      grid = mountView(stage, { path, project: asProject, text: () => files.get(path)?.toString() ?? '', open: (target, anchor) => openAt(target, anchor), readOnly: !info.canEdit,
+        write: (target, edits) => { const into = files.get(target); if (into && info.canEdit) doc.transact(() => { for (const edit of [...edits].sort((a, b) => b.from - a.from)) { if (edit.to > edit.from) into.delete(edit.from, edit.to - edit.from); if (edit.insert) into.insert(edit.from, edit.insert); } }); } });
     } else if (asTable) {
       view?.destroy();
       view = null;
@@ -797,6 +806,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   doc.on('update', () => {
     clearTimeout(docsTimer);
     docsTimer = setTimeout(() => {
+      if (openPath && !previewing && !view && typeFor(openPath, settings()).format === 'view') grid?.refresh();
       if (!view || !openPath || previewing || typeFor(openPath, settings()).format !== 'markdown') return;
       view.dispatch({ effects: projectChanged.of(null) });
       relint(view);
@@ -865,6 +875,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     { name: 'Data', ending: 'json', starter: '{\n}\n' },
     { name: 'Document', ending: 'md', starter: '# Title\n\n' },
     { name: 'Board', ending: 'board', starter: BOARD_STARTER },
+    { name: 'View', ending: 'view', starter: VIEW_STARTER },
     { name: 'Script', ending: 'gd', starter: 'extends RefCounted\n\n' },
     { name: 'Text', ending: 'txt', starter: '' },
   ];
@@ -1178,7 +1189,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
           type.grammar && !available.some((entry) => entry.id === type.grammar) && h('option', { value: type.grammar }, `${type.grammar} (not installed)`));
         grammar.value = type.grammar;
         const format = h('select', { id: 'type-format', 'data-field': 'format', onchange: () => change(type.id, { format: format.value as FileType['format'] }) },
-          h('option', { value: '' }, 'Text (not data)'), h('option', { value: 'json' }, 'JSON'), h('option', { value: 'csv' }, 'CSV'), h('option', { value: 'talk' }, 'BeeDuck Talk (dialogue)'), h('option', { value: 'markdown' }, 'Markdown (a document)'), h('option', { value: 'board' }, 'Board (columns of cards)'));
+          h('option', { value: '' }, 'Text (not data)'), h('option', { value: 'json' }, 'JSON'), h('option', { value: 'csv' }, 'CSV'), h('option', { value: 'talk' }, 'BeeDuck Talk (dialogue)'), h('option', { value: 'markdown' }, 'Markdown (a document)'), h('option', { value: 'board' }, 'Board (columns of cards)'), h('option', { value: 'view' }, 'View (a question about other files)'));
         format.value = type.format;
         const schema = h('input', { id: 'type-schema', 'data-field': 'schema', value: type.schema ?? '', placeholder: 'schemas/enemy.schema.json', autocomplete: 'off', spellcheck: 'false', disabled: !type.format || type.format === 'talk', onchange: () => {
           const value = schema.value.trim();

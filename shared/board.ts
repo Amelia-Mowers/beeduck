@@ -135,7 +135,7 @@ export function newCardId(board: Board, random: () => number = Math.random): str
 
 // ---- edits ----------------------------------------------------------------------------
 
-type ObjectAt = Extract<Located, { kind: 'object' }>;
+export type ObjectAt = Extract<Located, { kind: 'object' }>;
 type ArrayAt = Extract<Located, { kind: 'array' }>;
 
 function parts(text: string): { root: ObjectAt; list: (name: string) => ArrayAt | null } | null {
@@ -155,7 +155,7 @@ function itemWithId(list: ArrayAt | null, id: string): ObjectAt | null {
 }
 
 /** Give one property of an object a value, or take it away with `undefined`, changing nothing else of the text. */
-function setIn(text: string, object: ObjectAt, field: string, value: unknown): TextEdit[] {
+export function setIn(text: string, object: ObjectAt, field: string, value: unknown): TextEdit[] {
   const at = object.entries.findIndex((entry) => entry.key === field);
   if (at >= 0) {
     const entry = object.entries[at];

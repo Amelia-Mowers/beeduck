@@ -970,7 +970,7 @@ test('browser: a new file can be given its kind by choosing it, without knowing 
   const mia = await person('mia');
   await mia.goto(`/app#/p/${made.id}/notes.txt`);
   await mia.click('.tree-head button', 'New file');
-  await mia.until(`document.activeElement?.matches('.tree input') && document.querySelectorAll('.kind-pick .chip').length === 7`, 'the name and the kinds');
+  await mia.until(`document.activeElement?.matches('.tree input') && document.querySelectorAll('.kind-pick .chip').length === 8`, 'the name and the kinds');
   await mia.type('docs/plan');
   await mia.click('.kind-pick .chip', 'Document');
   await mia.until(`document.activeElement?.matches('.tree input') && document.activeElement.value === 'docs/plan.md' && document.querySelector('.kind-pick .chip[aria-pressed="true"]')?.textContent === 'Document'`, 'the ending to be written, and the name still being typed');
@@ -1052,5 +1052,45 @@ test('browser: a board is columns of cards, and moving a card rewrites only what
   if (process.env.BEEDUCK_SHOT_BOARD) writeFileSync(process.env.BEEDUCK_SHOT_BOARD, Buffer.from((await mia.send('Page.captureScreenshot')).data, 'base64'));
   await mia.click('.board-notes a', 'Combat');
   await mia.until(`location.hash.endsWith('/docs/Combat.md')`, 'the link in the notes of a card to be followed');
+  await mia.close();
+});
+
+test('browser: a view shows other files as a table or a board, and what is changed in it is written where it came from', { skip }, async () => {
+  const made = await project('Views', {
+    'data/tasks.csv': 'id,title,status,owner\ngate,Write the gate,todo,mia\npears,Price the pears,doing,dana\nlight,The light,todo,dana\n',
+    'all.view': 'from data/tasks.csv\nshow title, status, owner\nas table\n',
+    'sprint.view': 'from data/tasks.csv\nshow title, owner, status\nas board by status: todo, doing, done\n',
+  });
+  const mia = await person('mia');
+  await mia.goto(`/app#/p/${made.id}/all.view`);
+  await mia.until(`document.querySelectorAll('.view-table tbody tr').length === 3`, 'the three rows');
+  // A cell is typed in here and lands in the table it was read from.
+  await mia.click('.view-table td', 'mia');
+  await mia.until(`document.activeElement?.matches('.view-table input')`, 'the cell to open');
+  await mia.type('sam');
+  await mia.press('Enter');
+  await eventually(async () => assert.equal(await made.text('data/tasks.csv'), 'id,title,status,owner\ngate,Write the gate,todo,sam\npears,Price the pears,doing,dana\nlight,The light,todo,dana\n'));
+  await mia.until(`[...document.querySelectorAll('.view-table td')].some((cell) => cell.textContent === 'sam')`, 'the answer to follow');
+
+  // The same rows as a board: a card dragged to another lane changes that row's status.
+  await mia.goto(`/app#/p/${made.id}/sprint.view`);
+  await mia.until(`document.querySelectorAll('.view .board-lane').length === 3`, 'the three lanes, the empty one too');
+  const lane = (name: string): Promise<string[]> => mia.js(`[...document.querySelectorAll('.view .board-lane[data-lane="${name}"] .board-card h4')].map((e) => e.textContent)`);
+  assert.deepEqual(await lane('todo'), ['Write the gate', 'The light']);
+  await mia.js(`(() => {
+    const data = new DataTransfer();
+    const card = [...document.querySelectorAll('.view .board-card')].find((c) => c.textContent.includes('The light'));
+    card.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: data }));
+    const to = document.querySelector('.view .board-lane[data-lane="done"]');
+    to.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: data }));
+    to.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data }));
+    card.dispatchEvent(new DragEvent('dragend', { bubbles: true }));
+  })()`);
+  await eventually(async () => assert.match(await made.text('data/tasks.csv') ?? '', /light,The light,done,dana/));
+  await mia.until(`document.querySelector('.view .board-lane[data-lane="done"] .board-card h4')?.textContent === 'The light'`, 'the card in its new lane');
+  if (process.env.BEEDUCK_SHOT_VIEW) writeFileSync(process.env.BEEDUCK_SHOT_VIEW, Buffer.from((await mia.send('Page.captureScreenshot')).data, 'base64'));
+  // A card opens the row it is.
+  await mia.click('.view .board-card', 'Write the gate');
+  await mia.until(`location.hash.endsWith('/data/tasks.csv')`, 'the table the card came from');
   await mia.close();
 });
