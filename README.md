@@ -242,6 +242,37 @@ no grammar at all) are plain text until the custom grammar work is done.
 Tree-sitter grammars are forgiving, so some text a compiler rejects shows no
 error mark. That is why data files also get the strict check.
 
+## Documents
+
+A Markdown file is a document (`format: 'markdown'` in its file type). The
+user-facing account is the Documents chapter of the docs; how it is built:
+
+- **One text, two drawings.** `web/src/markdown.ts` is a CodeMirror extension
+  over the Lezer Markdown parser. In Visual it hides markup with decorations
+  everywhere but where the selection is, and stands widgets in for blocks
+  (tables, queries, embeds, the properties block). Text is the same editor
+  with those decorations off, so the file stays a plain `Y.Text` and nothing
+  about sync, history or `beeduck pull` changes.
+- **What a document means is in `shared/md.ts`**, as plain functions over text
+  and a small `Project` interface: properties (`frontmatter`), links
+  (`linksIn`, `candidates`, `resolve`), places a link can name in any kind of
+  file (`placesIn`: headings, dialogue keys and labels, table rows, JSON
+  names), `backlinks`, `retarget` (the edits that keep links right through a
+  rename), values (`namesFor`, `show`), `query`, `search`, and `twoHomes` (a
+  stat kept both in a table and in a document). `test/md.test.ts` holds these.
+- **Values and queries are the dialogue expression reader** (`shared/talk-expr.ts`)
+  with other names in scope: the document's properties, then the project's
+  variables and named data. They read and never write, and nothing in a
+  document runs code.
+- **`web/src/md-render.ts` draws Markdown as DOM** for embeds, tables and
+  queries, node by node from the parse tree. A document's text is never given
+  to the browser as HTML.
+- **A rename rewrites links** in the same Yjs transaction as the move
+  (`renameFile` in `web/src/workspace.ts`), so collaborators never see the
+  links broken.
+- Not built: pictures and other binary files, a graph, boards, and the game
+  reading a document's properties.
+
 ## Schemas
 
 A data type (JSON or CSV) can name a schema: a JSON Schema file kept in the

@@ -26,7 +26,7 @@ export type Browser = Awaited<ReturnType<typeof openBrowser>>;
 const KEYS: Record<string, { code: string; vk: number; text?: string }> = {
   Enter: { code: 'Enter', vk: 13, text: '\r' }, Backspace: { code: 'Backspace', vk: 8 }, Delete: { code: 'Delete', vk: 46 }, Escape: { code: 'Escape', vk: 27 }, Tab: { code: 'Tab', vk: 9 },
   ArrowUp: { code: 'ArrowUp', vk: 38 }, ArrowDown: { code: 'ArrowDown', vk: 40 }, ArrowLeft: { code: 'ArrowLeft', vk: 37 }, ArrowRight: { code: 'ArrowRight', vk: 39 }, Home: { code: 'Home', vk: 36 }, End: { code: 'End', vk: 35 },
-  a: { code: 'KeyA', vk: 65 }, z: { code: 'KeyZ', vk: 90 },
+  a: { code: 'KeyA', vk: 65 }, b: { code: 'KeyB', vk: 66 }, i: { code: 'KeyI', vk: 73 }, k: { code: 'KeyK', vk: 75 }, z: { code: 'KeyZ', vk: 90 },
 };
 
 export async function openBrowser() {

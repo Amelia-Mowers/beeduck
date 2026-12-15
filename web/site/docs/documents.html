@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Documents · BeeDuck</title>
+  <meta name="description" content="Write a game design document in BeeDuck: Markdown with a visual editor, links between files, values read live from the game's tables, queries and embeds.">
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/site.css">
+  <link rel="stylesheet" href="/docs.css">
+  <script src="/site.js"></script>
+</head>
+<body class="reading">
+<header class="mast">
+  <a class="wordmark" href="/"><img alt="" src="/logo.svg" width="44" height="44">BeeDuck</a>
+  <a href="/docs/godot" aria-current="page">Docs</a>
+  <a href="/#price">Pricing</a>
+  <button id="mode" aria-label="Toggle dark mode" aria-pressed="false" hidden>☾</button>
+  <a class="go" href="/app">Open app ↗</a>
+</header>
+  <main class="doc">
+    <h1>Documents</h1>
+    <p class="intro">A Markdown file in a project is a document: a design document, a style guide, a list of what is left to do. Everyone writes in it at once, like any other file. It can link to the rest of the project and show numbers from the game’s own tables, so what it says stays true.</p>
+    <img src="/documents.png" width="1280" height="800" alt="A design document in the editor: a properties table at the top, a heading, a paragraph with links, values filled in from the item table, and a checklist.">
+
+    <h2 id="write">Writing</h2>
+    <p>Make a file whose name ends in <code>.md</code>. It opens in <b>Visual</b>: the document is drawn as a page, and the marks that make it are shown only on the line you are on. <b>Text</b>, beside it in the bar above the file, shows everything as written. It is the same text either way, so two people can work in one document each in their own view. Your choice is remembered.</p>
+    <table>
+      <tr><th>You write</th><th>It is</th></tr>
+      <tr><td><code># Combat</code>, <code>## Damage</code></td><td>A heading, and a smaller one.</td></tr>
+      <tr><td><code>**bold**</code>, <code>*italic*</code>, <code>~~struck~~</code></td><td>Bold, italic, struck out. <kbd>Ctrl</kbd>+<kbd>B</kbd> and <kbd>Ctrl</kbd>+<kbd>I</kbd> do the first two.</td></tr>
+      <tr><td><code>- a point</code>, <code>1. a step</code></td><td>Lists.</td></tr>
+      <tr><td><code>- [ ] tune the maul</code></td><td>A task, with a box to tick. <code>- [x]</code> is one that is done.</td></tr>
+      <tr><td><code>&gt; a quote</code></td><td>A quote.</td></tr>
+      <tr><td><code>&gt; [!warning] Not final</code></td><td>A callout: a quote with a kind and a title. Kinds include note, tip, warning, question and todo.</td></tr>
+      <tr><td><code>`code`</code>, and a block between lines of <code>```</code></td><td>Code, left as written.</td></tr>
+      <tr><td><code>[words](https://example.com)</code></td><td>A link to the web.</td></tr>
+      <tr><td><code>![words](https://example.com/map.png)</code></td><td>A picture from the web. BeeDuck does not hold pictures itself.</td></tr>
+      <tr><td><code>---</code></td><td>A line across the page.</td></tr>
+      <tr><td><code>#balance</code></td><td>A tag. The <b>Links</b> panel lists a document’s tags; choosing one finds every document with it.</td></tr>
+    </table>
+
+    <h3>Tables</h3>
+<pre><code class="lang-markdown">| Enemy | Health |
+| --- | --- |
+| Slime | 30 |
+| Bat | 12 |</code></pre>
+    <ul>
+      <li>Click a cell and type. <kbd>Tab</kbd> goes to the next cell, <kbd>Enter</kbd> to the one below, <kbd>Esc</kbd> gives up the change.</li>
+      <li><b>+ Row</b> and <b>+ Column</b> appear under the table when the mouse is on it.</li>
+      <li>The pencil at its corner shows the table as written.</li>
+    </ul>
+
+    <h2 id="links">Links</h2>
+<pre><code class="lang-markdown">See [[Combat]] and [[Combat#Damage|how damage works]].
+The opening line is [[intro#k3f9x2]], and the maul is [[items.csv#maul]].</code></pre>
+    <table>
+      <tr><th>You write</th><th>It goes to</th></tr>
+      <tr><td><code>[[Combat]]</code></td><td>The file of that name, wherever it is. <code>.md</code> can be left off.</td></tr>
+      <tr><td><code>[[docs/a/Notes]]</code></td><td>A file by its path, for a name that two files share.</td></tr>
+      <tr><td><code>[[Combat#Damage]]</code></td><td>A heading in a document.</td></tr>
+      <tr><td><code>[[intro#k3f9x2]]</code>, <code>[[intro#gate]]</code></td><td>A line of dialogue by its key, or a label or section by its name.</td></tr>
+      <tr><td><code>[[items.csv#maul]]</code></td><td>A row of a table, by its first cell. For a JSON file, a name at its top.</td></tr>
+      <tr><td><code>[[Combat|the fighting]]</code></td><td>The same link, shown with other words.</td></tr>
+      <tr><td><code>[words](../data/items.csv)</code></td><td>Markdown’s own form works too, with a path from the document’s folder.</td></tr>
+    </table>
+    <ul>
+      <li><b>Type <code>[[</code> and choose.</b> The project’s files are offered by name. After <code>#</code>, the places in the chosen file are offered: a line of dialogue is found by its words, and its key is written for you. <kbd>Ctrl</kbd>+<kbd>K</kbd> starts a link.</li>
+      <li><b>Click a link to follow it.</b> In Text, hold <kbd>Ctrl</kbd> and click.</li>
+      <li><b>A link that leads nowhere is marked</b>, and so is a name that could be more than one file.</li>
+      <li><b>Renaming or moving a file rewrites the links to it</b>, in every document, as part of the rename. A link to a line of dialogue survives edits around the line, because keys do not change.</li>
+      <li><b>The Links panel</b> shows the open file’s headings, every place that links to it, and what it links to. It works for any file: open a table to see which documents talk about it.</li>
+      <li><b>Search</b>, beside it, finds words anywhere in the project, or a tag written as <code>#balance</code>.</li>
+    </ul>
+
+    <h2 id="properties">Properties</h2>
+    <p>A document can start with a block of properties: a line of three dashes, lines of <code>name: value</code>, three dashes again.</p>
+<pre><code class="lang-markdown">---
+item: maul
+tier: 2
+final: false
+tags: [design, core]
+items: "[[data/items.csv]]"
+---</code></pre>
+    <ul>
+      <li>A value is a number, <code>true</code> or <code>false</code>, text, a list in square brackets, or a link to a file.</li>
+      <li>Properties are the document’s own names: its values and queries can use them, as below.</li>
+      <li><b>A property that links to a JSON or CSV file is that file’s data</b>, under the property’s name.</li>
+      <li><code>tags</code> gives the document tags without writing them in its words.</li>
+      <li>In Visual the block is a small table. Click a row to change it.</li>
+    </ul>
+
+    <h2 id="values">Values from the game’s data</h2>
+<pre><code class="lang-markdown">The {{items[item].name}} does {{items[item].damage}} damage,
+or {{items[item].damage * tier}} at tier {{tier}}.</code></pre>
+    <p>What is between <code>{{</code> and <code>}}</code> is worked out and shown in its place. Change the number in the table and every document that shows it changes with it, for everyone who has it open.</p>
+    <ul>
+      <li>It is the same language as in <a href="/docs/dialogue#expressions">dialogue</a>, and reads the same things: the project’s <a href="/docs/dialogue#variables">variables</a> at their starting values, and its <a href="/docs/dialogue#data">data</a>.</li>
+      <li><b>Names are looked for in the document’s properties first</b>, then among the project’s variables and the data files that dialogue has named with <code>data items = "data/items.csv"</code>.</li>
+      <li>A document reads values and never changes them. It cannot ask the game anything: there is no game to ask.</li>
+      <li>A value that cannot be worked out is left as written and marked, with the reason: <i>items has no "axe"</i>.</li>
+    </ul>
+
+    <h2 id="queries">Queries</h2>
+    <p>A block of code named <code>query</code> is answered where it stands, as a table. One instruction to a line:</p>
+<pre><code class="lang-markdown">```query
+from data/items.csv
+where damage &gt; 5 and not two_handed
+sort damage desc
+show name, damage, damage * 2 as "at tier 2"
+count
+```</code></pre>
+    <table>
+      <tr><th>Line</th><th>It does</th></tr>
+      <tr><td><code>from data/items.csv</code></td><td>Reads the rows of a table. For a JSON file, the things at its top.</td></tr>
+      <tr><td><code>from docs/enemies</code></td><td>Reads the documents in a folder, one row each: their properties, and <code>file</code>, <code>path</code> and <code>tags</code>.</td></tr>
+      <tr><td><code>from documents</code>, <code>from #boss</code></td><td>Every document; every document with a tag.</td></tr>
+      <tr><td><code>from tasks</code>, <code>from tasks in docs</code></td><td>Every task in every document, or in a folder: <code>text</code>, <code>done</code>, <code>file</code>.</td></tr>
+      <tr><td><code>where …</code></td><td>Keeps the rows where this is true. A row’s columns are names here.</td></tr>
+      <tr><td><code>sort … desc</code></td><td>Orders the rows; without <code>desc</code>, smallest first.</td></tr>
+      <tr><td><code>show a, b * 2 as double</code></td><td>The columns of the answer. Without it, every column.</td></tr>
+      <tr><td><code>limit 5</code></td><td>No more rows than this.</td></tr>
+      <tr><td><code>count</code>, <code>sum damage</code>, <code>average</code>, <code>min</code>, <code>max</code></td><td>A line under the table.</td></tr>
+    </table>
+    <ul>
+      <li>Click a row of the answer to open what it came from: the row of the table, the document, the task.</li>
+      <li>A query uses the document’s properties too: <code>where tier == wanted_tier</code>.</li>
+      <li>A list of what is left to do across the whole design is <code>from tasks</code> and <code>where not done</code>.</li>
+    </ul>
+
+    <h2 id="embeds">One document inside another</h2>
+<pre><code class="lang-markdown">![[Combat#Damage]]
+![[items.csv#maul]]
+![[item-card | item=sword]]</code></pre>
+    <ul>
+      <li><code>![[file]]</code> on a line of its own shows that file in place: a document, the part of one under a heading, a table, one row of a table.</li>
+      <li><b>Properties can be handed to it.</b> <code>![[item-card | item=sword]]</code> shows the document <code>item-card</code> with its property <code>item</code> set to <code>sword</code>, whatever the card says itself.</li>
+    </ul>
+    <p>That makes a template. Write the card once:</p>
+<pre><code class="lang-markdown">---
+item: maul
+---
+**{{items[item].name}}**: {{items[item].damage}} damage</code></pre>
+    <p>and a page of ten items is ten lines, each naming another item. Correct the card, and all ten are corrected.</p>
+
+    <h2 id="where">Where a number should live</h2>
+    <ul>
+      <li><b>Numbers the game reads, and that you compare across a column, belong in a table.</b> The game already reads it, a schema can check it, and the document shows it with <code>{{ }}</code>.</li>
+      <li><b>Things that are mostly words belong in documents</b>, one each, with a few properties: a quest, a character, a place. A query over their folder gives the table view back.</li>
+      <li><b>Not both.</b> A property of a document that is also a column of a table, in a document about a row of that table, is marked: the two will drift.</li>
+      <li>The game does not read documents’ properties yet. Keep what the game needs in a data file.</li>
+    </ul>
+
+    <h2 id="limits">Not there yet</h2>
+    <ul>
+      <li>Pictures and other files that are not text: a document shows pictures from the web only.</li>
+      <li>Scripts and plugins in documents. Values and queries read; nothing in a document runs.</li>
+      <li>A graph of links, and boards of cards.</li>
+      <li>Reading a document’s properties from the game.</li>
+    </ul>
+  </main>
+
+  <footer><a href="https://github.com/Amelia-Mowers/beeduck">GitHub</a><a href="/docs/self-hosting">Self-hosting</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></footer>
+</body>
+</html>

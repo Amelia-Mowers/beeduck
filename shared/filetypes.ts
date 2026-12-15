@@ -3,8 +3,11 @@
 // a game can read as properties (and in which format). The same code runs on the server and in the
 // browser, so both agree on what every file is.
 
-/** `talk` is BeeDuck Talk, the dialogue language: not data, but the server and the game both read it. */
-export type DataFormat = '' | 'json' | 'csv' | 'talk';
+/**
+ * `talk` is BeeDuck Talk, the dialogue language: not data, but the server and the game both read it.
+ * `markdown` is a document: the editor draws it, links it and fills in its values.
+ */
+export type DataFormat = '' | 'json' | 'csv' | 'talk' | 'markdown';
 
 export type FileType = {
   /** Stable id, used by per-file choices. */
@@ -50,7 +53,7 @@ export const DEFAULT_TYPES: FileType[] = [
   type('csv', 'CSV', ['*.csv'], '', 'csv'),
   type('yaml', 'YAML', ['*.yaml', '*.yml'], 'yaml', ''),
   type('toml', 'TOML', ['*.toml'], 'toml', ''),
-  type('markdown', 'Markdown', ['*.md'], '', ''),
+  type('markdown', 'Markdown', ['*.md'], '', 'markdown'),
   type('text', 'Text', ['*.txt'], '', ''),
   type('talk', 'BeeDuck Talk', ['*.bdtalk'], '', 'talk'),
   type('gdscript', 'GDScript', ['*.gd'], 'gdscript', ''),
@@ -86,7 +89,7 @@ export function cleanType(value: unknown): FileType | null {
   if (typeof raw.name !== 'string' || raw.name.trim() === '' || raw.name.length > 40) return null;
   if (!Array.isArray(raw.patterns) || raw.patterns.length > 16 || !raw.patterns.every(validPattern)) return null;
   const grammar = typeof raw.grammar === 'string' && GRAMMAR.test(raw.grammar) ? raw.grammar : '';
-  const format: DataFormat = raw.format === 'json' || raw.format === 'csv' || raw.format === 'talk' ? raw.format : '';
+  const format: DataFormat = raw.format === 'json' || raw.format === 'csv' || raw.format === 'talk' || raw.format === 'markdown' ? raw.format : '';
   const cleaned: FileType = { id: raw.id, name: raw.name.trim(), patterns: [...raw.patterns], grammar, format };
   // A schema is another file of the project, named by its path. Only data can be checked against one.
   if ((format === 'json' || format === 'csv') && typeof raw.schema === 'string' && raw.schema !== '' && validSchemaPath(raw.schema)) cleaned.schema = raw.schema;
@@ -104,6 +107,8 @@ export function cleanTypes(value: unknown): FileType[] {
     seen.add(cleaned.id);
     // GDScript had no grammar until December 2026, so a table saved before then says "none" for it without anyone having chosen that.
     if (cleaned.id === 'gdscript' && cleaned.grammar === '') cleaned.grammar = 'gdscript';
+    // Likewise Markdown was plain text until it became a kind of its own.
+    if (cleaned.id === 'markdown' && cleaned.format === '') cleaned.format = 'markdown';
     types.push(cleaned);
   }
   return types;

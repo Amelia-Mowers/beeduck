@@ -13,6 +13,8 @@ import { forceLinting, linter, lintGutter, type Diagnostic } from '@codemirror/l
 import { cleanType, cleanTypes, DEFAULT_TYPES, takenLive, typeFor, validPattern, validSchemaPath, type FileType, type Settings } from '../../shared/filetypes.ts';
 import { dataProblems } from './checks.ts';
 import { gamesAt, talk, talkProblems, valueButton, worldIs } from './talk.ts';
+import { markdownEditor, mdProblems, projectChanged, setVisual, type Host as MarkdownHost } from './markdown.ts';
+import { backlinks, headingsIn, linksIn, placeOf, resolve as resolveLink, retarget, search, tagsOf, type Project as MarkdownProject } from '../../shared/md.ts';
 import { parse as parseTalk, readLine, variableProblems, type NamedData, type Talk } from '../../shared/talk.ts';
 import { type Data, float, int, readData, type Value } from '../../shared/talk-expr.ts';
 import { Memory, Play, type Part } from '../../shared/talk-play.ts';
@@ -42,7 +44,7 @@ type ProjectInfo = {
 };
 type HistoryEntry = { version: number; authors: string[]; created_at: number; deleted: number };
 type Token = { id: number; label: string; created_at: number; last_used_at: number | null; holder: string | null; mine: number };
-type Tab = 'history' | 'snapshots' | 'types' | 'access';
+type Tab = 'search' | 'links' | 'history' | 'snapshots' | 'types' | 'access';
 type GrammarInfo = { id: string; name: string };
 /** What a game engine said about a file, from the server's compile reports. */
 type EngineDiagnostic = { range: { start: { line: number; character: number }; end: { line: number; character: number } }; severity: number; message: string };
@@ -58,6 +60,7 @@ const VIEW_ONLY = 'You can view this project but not change it.';
 const STARTERS = [
   { name: 'Dialogue', path: 'dialogue/intro.bdtalk', content: '@harbor\nKeeper: The last ferry leaves at dusk.\n- Where is the pier?\n    Keeper: Follow the lanterns.\n- Goodbye. => END\n@end harbor\n' },
   { name: 'Table', path: 'data/items.csv', content: 'id,name,price\npear,Pear,2\nticket,Ticket,5\n' },
+  { name: 'Document', path: 'docs/design.md', content: '# Design notes\n\nWrite the game down here. Link to other files with [[ and a name.\n\n## To do\n\n- [ ] Describe the first level\n- [ ] List the enemies\n' },
   { name: 'JSON', path: 'data/enemies.json', content: '{\n  "slime": { "health": 30 }\n}\n' },
 ];
 
@@ -89,7 +92,7 @@ function relint(view: EditorView): void {
  * highlights it and marks syntax errors, and a data format adds the strict
  * check a game would apply.
  */
-async function languageFor(type: FileType, engine: () => Diagnostic[] = () => [], extra: (text: string) => Diagnostic[] = () => []): Promise<Extension> {
+async function languageFor(type: FileType, engine: () => Diagnostic[] = () => [], extra: (text: string) => Diagnostic[] = () => [], document?: { host: MarkdownHost; visual: boolean }): Promise<Extension> {
   const extensions: Extension[] = [];
   if (type.grammar) {
     try {
@@ -101,12 +104,14 @@ async function languageFor(type: FileType, engine: () => Diagnostic[] = () => []
     }
   }
   if (type.format === 'talk') extensions.push(talk());
+  if (type.format === 'markdown' && document) extensions.push(markdownEditor(document.host, document.visual));
   {
     extensions.push(lintGutter(), linter((view): Diagnostic[] => {
       const length = view.state.doc.length;
       // What the game engine itself said about this text comes first: it is the judge.
       const reported = engine().filter((mark) => mark.to <= length);
       // The strict check is exact about where data breaks, so it goes before the grammar's.
+      if (type.format === 'markdown') return document ? [...reported, ...mdProblems(document.host.path, view.state.doc.toString(), document.host.project).filter((mark) => mark.to <= length)] : reported;
       const strict = type.format === 'talk' ? talkProblems(view.state.doc.toString()) : dataProblems(type.format, view.state.doc.toString());
       if (strict.some((problem) => problem.severity === 'error')) return [...reported, ...strict];
       // Well-formed data is then held to the project's schema, and a schema file to what the checker can apply.
@@ -159,6 +164,10 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   /** The table view of a CSV file, when that is what is showing instead of `view`. */
   let grid: Grid | null = null;
   let csvAsText = false;
+  /** Markdown as written, not drawn. Each person's own choice, kept between visits. */
+  let mdAsText = localStorage.getItem('beeduck-md-view') === 'text';
+  /** A place in a file to go to once that file is open: a heading, a dialogue key, a row. */
+  let wantedPlace: { path: string; anchor: string } | null = null;
   let previewing: HistoryEntry | null = null;
   /** The preview of a dialogue file, while one is playing here, and the variables it plays with. */
   let playing: Play | null = null;
@@ -262,10 +271,27 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     } catch (error) { toast(error instanceof Error ? error.message : 'The game could not be reached.', { error: true }); }
   }
   const viewPick = h('div', { class: 'seg', role: 'group', 'aria-label': 'View', hidden: true },
-    ...(['Table', 'Text'] as const).map((name) => h('button', { type: 'button', 'data-view': name, onclick: () => {
+    ...(['Table', 'Visual', 'Text'] as const).map((name) => h('button', { type: 'button', 'data-view': name, onclick: () => {
+      if (openPath && typeFor(openPath, settings()).format === 'markdown') {
+        mdAsText = name === 'Text';
+        localStorage.setItem('beeduck-md-view', mdAsText ? 'text' : 'visual');
+        view?.dispatch({ effects: setVisual.of(!mdAsText) });
+        showViewPick('markdown', false);
+        view?.focus();
+        return;
+      }
       csvAsText = name === 'Text';
       if (openPath) void open(openPath);
     } }, name)));
+  /** The view buttons a kind of file has, and which is pressed. */
+  function showViewPick(format: string, asTable: boolean): void {
+    const shown = format === 'markdown' ? ['Visual', 'Text'] : ['Table', 'Text'];
+    const pressed = format === 'markdown' ? (mdAsText ? 'Text' : 'Visual') : asTable ? 'Table' : 'Text';
+    for (const button of viewPick.querySelectorAll('button')) {
+      button.hidden = !shown.includes(button.dataset.view!);
+      button.setAttribute('aria-pressed', String(button.dataset.view === pressed));
+    }
+  }
   // In a dialogue file: send your own running game back to the line it showed before.
   const backButton = h('button', { type: 'button', class: 'tool', hidden: true, title: 'Take your running game back to the line before. Changes to variables since then are taken back too; what $> lines did to the game is not.', onclick: () => void askGame({ back: true }) }, '◀ Back game');
   async function askGame(body: { back: true } | { set: { name: string; value: boolean | number | string } }): Promise<void> {
@@ -296,7 +322,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       !sample && h('span', { class: 'sep', 'aria-hidden': 'true' }, '/'),
       projectTitle,
       status, !info.canEdit && h('span', { class: 'pill', title: 'You can read this project. The owner decides who can change it.' }, 'View only'), peers, h('span', { class: 'spacer' }),
-      tabButton('history', 'clock', 'History'), ...(sample?.controls ?? [tabButton('snapshots', 'tag', 'Snapshots'), tabButton('types', 'braces', 'File types'), tabButton('access', 'people', 'Access'),
+      tabButton('search', 'search', 'Search'), tabButton('links', 'link', 'Links'), tabButton('history', 'clock', 'History'), ...(sample?.controls ?? [tabButton('snapshots', 'tag', 'Snapshots'), tabButton('types', 'braces', 'File types'), tabButton('access', 'people', 'Access'),
       accountMenu(user)])),
     h('div', { class: 'scrim', onclick: () => drawer(false) }),
     tree,
@@ -333,7 +359,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
         if (sample) version = sample.save();
         else ({ project: { version } } = await api<ProjectInfo>('GET', `/projects/${projectId}`));
         showSaved();
-        if (tab === 'history') void renderPanel();
+        if (tab === 'history' || tab === 'links') void renderPanel();
         void checkReports();
       } catch { showSaved('Not saved yet. Will retry on the next edit.'); }
     }, 2600);
@@ -353,7 +379,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     filebar.hidden = banner.hidden = playBox.hidden = true;
     put(stage, h('div', { class: 'empty' }, ...content));
     renderTree();
-    if (tab === 'history') void renderPanel();
+    if (tab === 'history' || tab === 'links') void renderPanel();
   }
 
   function restingState(): void {
@@ -393,7 +419,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     }
     const turn = ++opening;
     const type = typeFor(path, settings());
-    const extensions = await languageFor(type, () => engineMarks, (content) => shapeProblems(path, content));
+    const extensions = await languageFor(type, () => engineMarks, (content) => shapeProblems(path, content), { host: markdownHost(path), visual: !mdAsText });
     if (turn !== opening) return;
     if (playing && openPath !== path) { playing = null; playBox.hidden = true; playButton.setAttribute('aria-pressed', 'false'); }
     openPath = path;
@@ -410,13 +436,13 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     showSaved();
     // A table is drawn only while it is small enough to draw; past that the file is shown as text.
     const tooLarge = type.format === 'csv' && !fitsTable(readCsv(text.toString()));
-    viewPick.hidden = type.format !== 'csv' || tooLarge;
+    viewPick.hidden = type.format === 'markdown' ? false : type.format !== 'csv' || tooLarge;
     if (tooLarge && !csvAsText) {
       banner.hidden = false;
       put(banner, h('span', {}, `This file has more than ${MAX_TABLE_CELLS.toLocaleString('en')} cells, which is too many to show as a table. It is shown as text.`));
     }
     const asTable = type.format === 'csv' && !csvAsText && !tooLarge;
-    for (const button of viewPick.querySelectorAll('button')) button.setAttribute('aria-pressed', String((button.dataset.view === 'Table') === asTable));
+    showViewPick(type.format, asTable);
     if (asTable) {
       view?.destroy();
       view = null;
@@ -428,10 +454,12 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
         ...(info.canEdit ? [] : [EditorState.readOnly.of(true)])]);
     }
     watchSchema(path);
+    if (wantedPlace?.path === path) goToPlace(wantedPlace.anchor);
+    wantedPlace = null;
     drawer(false);
     renderTree();
     void checkReports();
-    if (tab === 'history') void renderPanel();
+    if (tab === 'history' || tab === 'links') void renderPanel();
     if (sample) {
       if (!playButton.hidden && !playing) startPlay();
       sample.opened(path);
@@ -613,9 +641,11 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     if (JSON.stringify(type) === openType) return;
     openType = JSON.stringify(type);
     const turn = opening;
-    const extensions = await languageFor(type, () => engineMarks);
+    const extensions = await languageFor(type, () => engineMarks, (content) => shapeProblems(path, content), { host: markdownHost(path), visual: !mdAsText });
     if (turn !== opening || openPath !== path || JSON.stringify(type) !== openType) return;
     if (previewing) return;
+    viewPick.hidden = type.format !== 'markdown' && (type.format !== 'csv' || !!view);
+    showViewPick(type.format, !view);
     view?.dispatch({ effects: language.reconfigure(extensions) });
   }
 
@@ -648,6 +678,46 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     goto(path);
   }
 
+  // ---- documents ----------------------------------------------------------
+
+  /** The project as its documents see it: every file's text and kind, and the names dialogue has given. */
+  const asProject: MarkdownProject = {
+    paths: () => [...files.keys()],
+    text: (path) => files.get(path)?.toString(),
+    format: (path) => typeFor(path, settings()).format,
+    names: () => new Map<string, Value | Data>([...startsNow(), ...dataNow()]),
+  };
+  const markdownHost = (path: string): MarkdownHost => ({ path, project: asProject, open: (target, anchor) => openAt(target, anchor), search: (words) => searchFor(words) });
+
+  /** Open a file at a place in it: a heading, a dialogue line's key or a label, a row of a table. */
+  function openAt(path: string, anchor: string): void {
+    if (path === openPath && !previewing) return goToPlace(anchor);
+    wantedPlace = anchor ? { path, anchor } : null;
+    goto(path);
+  }
+
+  function goToPlace(anchor: string): void {
+    if (!view || !openPath || anchor === '') return;
+    const text = view.state.doc.toString();
+    const at = anchor.startsWith('@') ? Number(anchor.slice(1)) : placeOf(text, typeFor(openPath, settings()).format, anchor)?.at;
+    if (at === undefined || !(at >= 0) || at > text.length) return;
+    view.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: 'start', yMargin: 40 }) });
+    view.focus();
+  }
+
+  /** Other files changed: what the open document shows of them may read differently now. */
+  let docsTimer: ReturnType<typeof setTimeout> | undefined;
+  let panelTimer: ReturnType<typeof setTimeout> | undefined;
+  doc.on('update', () => {
+    clearTimeout(docsTimer);
+    docsTimer = setTimeout(() => {
+      if (!view || !openPath || previewing || typeFor(openPath, settings()).format !== 'markdown') return;
+      view.dispatch({ effects: projectChanged.of(null) });
+      relint(view);
+    }, 400);
+    if (tab === 'links' || (tab === 'search' && searchWords.trim() !== '')) { clearTimeout(panelTimer); panelTimer = setTimeout(() => { if (tab === 'links') void renderPanel(); else if (tab === 'search') { const list = panel.querySelector<HTMLElement>('.found-list'); if (list) renderSearch(list); } }, 600); }
+  });
+
   function renameFile(from: string, to: string): void {
     if (!info.canEdit) throw new Error(VIEW_ONLY);
     if (to === from) return;
@@ -655,7 +725,17 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     if (files.has(to)) throw new Error(`${to} already exists.`);
     const wasOpen = openPath === from;
     selfChange = 'rename';
+    const before = [...files.keys()];
+    const renames = new Map([[from, to]]);
+    const config = settings();
     doc.transact(() => {
+      // Every document that links to the file keeps its link: the name written there follows the file.
+      for (const path of before) {
+        if (typeFor(path, config).format !== 'markdown') continue;
+        const linking = files.get(path)!;
+        const edits = retarget(path, linking.toString(), renames, before).sort((a, b) => b.at - a.at);
+        for (const change of edits) { linking.delete(change.at, change.remove); linking.insert(change.at, change.insert); }
+      }
       const text = new Y.Text();
       text.insert(0, files.get(from)?.toString() ?? '');
       files.set(to, text);
@@ -822,8 +902,68 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     version = info.project.version;
   }
 
+  /** What is being looked for in the Search panel. */
+  let searchWords = '';
+  function renderSearch(list: HTMLElement): void {
+    const found = search(searchWords, asProject, 300);
+    const byFile = new Map<string, typeof found>();
+    for (const entry of found) byFile.set(entry.path, [...(byFile.get(entry.path) ?? []), entry]);
+    put(list,
+      searchWords.trim() !== '' && h('p', { class: 'note' }, found.length === 0 ? 'Nothing found.' : `${found.length >= 300 ? 'The first 300 places' : found.length === 1 ? '1 place' : `${found.length} places`} in ${byFile.size === 1 ? '1 file' : `${byFile.size} files`}.`),
+      ...[...byFile].map(([path, entries]) => h('div', { class: 'found' },
+        h('button', { type: 'button', class: 'found-file', onclick: () => openAt(path, '') }, path),
+        ...entries.slice(0, 40).map((entry) => {
+          const start = Math.max(0, entry.from - 30);
+          return h('button', { type: 'button', class: 'found-line', title: `Line ${entry.line}`, onclick: () => { if (narrow.matches) showTab(null); openAt(path, `@${entry.at}`); } },
+            h('span', { class: 'found-number' }, String(entry.line)),
+            h('span', {}, (start > 0 ? '…' : '') + entry.text.slice(start, entry.from), h('mark', {}, entry.text.slice(entry.from, entry.to)), entry.text.slice(entry.to, entry.to + 80)));
+        }))));
+  }
+  function searchFor(words: string): void {
+    searchWords = words;
+    if (tab === 'search') void renderPanel(); else showTab('search');
+  }
+
   async function renderPanel(): Promise<void> {
     const showing = tab;
+    if (showing === 'search') {
+      const list = h('div', { class: 'found-list' });
+      const input = h('input', { type: 'search', class: 'file-filter', value: searchWords, placeholder: 'Words, or #tag', 'aria-label': 'Search the project', autocomplete: 'off', spellcheck: 'false' });
+      input.addEventListener('input', () => { searchWords = input.value; renderSearch(list); });
+      panelFrame('Search', input, list);
+      renderSearch(list);
+      if (!narrow.matches || searchWords === '') input.focus();
+      return;
+    }
+    if (showing === 'links') {
+      const path = openPath;
+      if (!path) return panelFrame('Links', h('p', { class: 'note' }, 'Open a file to see its headings and what links to it.'));
+      const text = files.get(path)?.toString() ?? '';
+      const isDocument = typeFor(path, settings()).format === 'markdown';
+      const headings = isDocument ? headingsIn(text) : [];
+      const top = Math.min(6, ...headings.map((heading) => heading.level));
+      const from = backlinks(path, asProject);
+      const tags = isDocument ? tagsOf(text) : [];
+      const out = isDocument ? linksIn(text).filter((link) => link.target !== '') : [];
+      const paths = [...files.keys()];
+      return panelFrame('Links',
+        isDocument && h('h3', {}, 'Outline'),
+        isDocument && (headings.length ? h('div', { class: 'outline' }, ...headings.map((heading) =>
+          h('button', { type: 'button', class: 'outline-item', style: `padding-left: ${10 + (heading.level - top) * 14}px`, onclick: () => { if (narrow.matches) showTab(null); openAt(path, `@${heading.from}`); } }, heading.text || '(no words)')))
+          : h('p', { class: 'note' }, 'No headings. A line that starts with # is one.')),
+        h('h3', {}, 'Linked from'),
+        from.length ? h('div', { class: 'found-list' }, ...from.map((link) => h('button', { type: 'button', class: 'found-line', onclick: () => { if (narrow.matches) showTab(null); openAt(link.path, `@${link.from}`); } },
+          h('span', { class: 'found-number' }, link.path.slice(link.path.lastIndexOf('/') + 1).replace(/\.md$/, '')), h('span', {}, link.line.length > 120 ? `${link.line.slice(0, 120)}…` : link.line))))
+          : h('p', { class: 'note' }, `Nothing links here yet. In a document, type [[ and choose ${path.slice(path.lastIndexOf('/') + 1)}.`),
+        isDocument && out.length > 0 && h('h3', {}, 'Links to'),
+        isDocument && out.length > 0 && h('div', { class: 'found-list' }, ...[...new Map(out.map((link) => [`${link.target}#${link.anchor}`, link])).values()].map((link) => {
+          const target = resolveLink(link, path, paths);
+          return h('button', { type: 'button', class: `found-line${target === null ? ' broken' : ''}`, disabled: target === null, title: target ?? 'No such file', onclick: () => { if (narrow.matches) showTab(null); if (target !== null) openAt(target, link.anchor); } },
+            h('span', {}, link.target + (link.anchor ? ` › ${link.anchor}` : '')));
+        })),
+        tags.length > 0 && h('h3', {}, 'Tags'),
+        tags.length > 0 && h('div', { class: 'chips' }, ...tags.map((tag) => h('button', { type: 'button', class: 'chip', onclick: () => searchFor(`#${tag}`) }, `#${tag}`))));
+    }
     if (showing === 'history') {
       const path = openPath;
       if (!path) return panelFrame('History', h('p', { class: 'note' }, 'Open a file to see its earlier versions.'));
@@ -903,7 +1043,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
           type.grammar && !available.some((entry) => entry.id === type.grammar) && h('option', { value: type.grammar }, `${type.grammar} (not installed)`));
         grammar.value = type.grammar;
         const format = h('select', { id: 'type-format', 'data-field': 'format', onchange: () => change(type.id, { format: format.value as FileType['format'] }) },
-          h('option', { value: '' }, 'Text (not data)'), h('option', { value: 'json' }, 'JSON'), h('option', { value: 'csv' }, 'CSV'), h('option', { value: 'talk' }, 'BeeDuck Talk (dialogue)'));
+          h('option', { value: '' }, 'Text (not data)'), h('option', { value: 'json' }, 'JSON'), h('option', { value: 'csv' }, 'CSV'), h('option', { value: 'talk' }, 'BeeDuck Talk (dialogue)'), h('option', { value: 'markdown' }, 'Markdown (a document)'));
         format.value = type.format;
         const schema = h('input', { id: 'type-schema', 'data-field': 'schema', value: type.schema ?? '', placeholder: 'schemas/enemy.schema.json', autocomplete: 'off', spellcheck: 'false', disabled: !type.format || type.format === 'talk', onchange: () => {
           const value = schema.value.trim();

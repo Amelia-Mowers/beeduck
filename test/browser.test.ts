@@ -751,3 +751,181 @@ test('browser: a GDScript file is coloured, and a line that does not parse is ma
   await mia.until(`document.querySelector('.cm-lintRange-error, .cm-lint-marker-error')`, 'the unclosed bracket to be marked');
   await mia.close();
 });
+
+const GDD: Record<string, string> = {
+  'docs/GDD.md': '---\nitem: maul\ntier: 2\ntags: [design, core]\n---\n# Lantern Coast\n\nA game about **ferries**, *fog* and ~~sharks~~ `tide.gd`. See [[Combat]] and [[Combat#Damage|how damage works]], the [item table](../data/items.csv#maul), [the site](https://example.com) and [[Nowhere]]. #design\n\n## The maul\n\nThe {{items[item].name}} does {{items[item].damage}} damage, or {{items[item].damage * tier}} at tier {{tier}}. Missing: {{items.axe.damage}}\n\n- [ ] tune the maul\n- [x] write this page\n- a plain point\n\n> [!warning] Not final\n> Numbers will move.\n\n| Enemy | Health |\n| --- | --- |\n| Slime | 30 |\n| Bat | {{tier * 6}} |\n\n```query\nfrom data/items.csv\nwhere damage > 5\nsort damage desc\nshow name, damage\ncount\n```\n\n![[item-card | item=sword]]\n\n---\n\nThe end.\n',
+  'docs/Combat.md': '# Combat\n\n## Damage\n\nHits take health.\n',
+  'docs/item-card.md': '---\nitem: maul\n---\n**{{items[item].name}}**: {{items[item].damage}} damage\n',
+  'data/items.csv': 'id,name,damage,two_handed\nsword,Sword,7,false\nmaul,Maul,12.5,true\ndagger,Dagger,3,false\n',
+  'dialogue/names.bdtalk': 'data items = "data/items.csv"\n',
+};
+
+test('browser: a document is drawn without its markup, shows live values, and its links lead somewhere', { skip }, async () => {
+  const made = await project('Design', GDD);
+  const mia = await person('mia');
+  await mia.goto(`/app#/p/${made.id}/docs/GDD.md`);
+  const text = (selector: string): Promise<string[]> => mia.js(`[...document.querySelectorAll(${JSON.stringify(selector)})].map((e) => e.textContent)`);
+  await mia.until(`document.querySelector('.cm-editor.md-visual .md-h1')`, 'the document to be drawn');
+  // Markup is drawn as what it means: the heading has no #, the bold no stars, and the properties are a small table.
+  await eventually(async () => assert.deepEqual(await text('.md-h1'), ['Lantern Coast']));
+  assert.deepEqual(await text('.md-strong'), ['ferries']);
+  assert.deepEqual(await text('.md-prop-name'), ['item', 'tier', 'tags']);
+  // Values come from the table the project's dialogue named, and from the document's own properties.
+  await eventually(async () => assert.deepEqual(await text('.cm-line .md-value'), ['Maul', '12.5', '25.0', '2', '{{items.axe.damage}}']));
+  assert.deepEqual(await text('.md-block .md-table td'), ['Slime', '30', 'Bat', '12', 'Maul', '12.5', 'Sword', '7']);
+  assert.deepEqual(await text('.md-query .md-footer'), ['2 rows']);
+  // The embedded card is the same document with another item handed to it.
+  assert.deepEqual(await text('.md-embed .md-page'), ['Sword: 7 damage']);
+  assert.deepEqual(await text('.cm-content .md-link'), ['Combat', 'how damage works', 'item table', 'the site', 'Nowhere']);
+  assert.deepEqual(await text('.cm-content .md-broken'), ['Nowhere']);
+  if (process.env.BEEDUCK_SHOT_MD_AT) { await mia.js(`document.querySelector('.cm-scroller').scrollTop = ${Number(process.env.BEEDUCK_SHOT_MD_AT)}`); await new Promise((done) => setTimeout(done, 300)); }
+  if (process.env.BEEDUCK_SHOT_MD) writeFileSync(process.env.BEEDUCK_SHOT_MD, Buffer.from((await mia.send('Page.captureScreenshot', { captureBeyondViewport: true })).data, 'base64'));
+
+  // The table changes, and the document says the new number without being touched.
+  made.link.write('data/items.csv', GDD['data/items.csv'].replace('12.5', '20'));
+  await eventually(async () => assert.deepEqual((await text('.cm-line .md-value')).slice(0, 3), ['Maul', '20', '40']));
+
+  // A checkbox is ticked in place, and the text says so.
+  await mia.click('.md-check');
+  await eventually(async () => assert.match(await made.text('docs/GDD.md') ?? '', /- \[x\] tune the maul/));
+
+  // As written: the same text with nothing hidden. The choice is the reader's own and is kept.
+  await mia.click('.seg button', 'Text');
+  await mia.until(`document.querySelector('.cm-editor.md-source') && !document.querySelector('.md-h1') && document.querySelector('.cm-content').textContent.includes('# Lantern Coast')`, 'the document as written');
+  // Written out, the link that leads nowhere is marked where it stands.
+  await eventually(async () => assert.deepEqual(await text('.cm-lintRange-error'), ['[[Nowhere]]']));
+  await mia.click('.seg button', 'Visual');
+  await mia.until(`document.querySelector('.cm-editor.md-visual .md-h1')`, 'the document drawn again');
+
+  // A link goes to the file, and to the place in it.
+  await mia.click('.cm-content .md-link', 'how damage works');
+  await mia.until(`location.hash.endsWith('/docs/Combat.md') && document.querySelector('.crumb .leaf')?.textContent === 'Combat.md'`, 'the linked document to open');
+  await mia.goto(`/app#/p/${made.id}/docs/GDD.md`);
+  await mia.until(`document.querySelector('.md-query .md-row')`, 'the document again');
+  await mia.click('.md-query .md-row td', 'Sword');
+  await mia.until(`location.hash.endsWith('/data/items.csv')`, 'the row\'s table to open');
+  await mia.close();
+});
+
+test('browser: links are completed as they are typed, kept through a rename, and listed with the outline and a search', { skip }, async () => {
+  const made = await project('Linked', { ...GDD, 'docs/notes.md': '# Notes\n\nStart: \n', 'dialogue/intro.bdtalk': '~ start\n[k3f9x2] Old Marlow: Welcome, traveller.\n' });
+  const mia = await person('mia');
+  await mia.goto(`/app#/p/${made.id}/docs/notes.md`);
+  const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
+  const text = (selector: string): Promise<string[]> => mia.js(`[...document.querySelectorAll(${JSON.stringify(selector)})].map((e) => e.textContent)`);
+  await mia.until(`document.querySelector('.cm-editor.md-visual .md-h1')`, 'the notes');
+  await mia.js(`(() => { const view = document.querySelector('.cm-content'); view.focus(); const line = [...view.querySelectorAll('.cm-line')].find((l) => l.textContent.startsWith('Start:')); getSelection().collapse(line.firstChild, line.textContent.length); })()`);
+
+  // [[ offers the project's files by name; # then offers the places in the one chosen: here a line of dialogue, by its words.
+  await mia.type('[[comb');
+  await mia.until(`document.querySelector('.cm-tooltip-autocomplete li')?.textContent.includes('Combat')`, 'the file to be offered');
+  await pause(250); // a completion is not taken in the instant it appears
+  await mia.press('Enter');
+  await eventually(async () => assert.match(await made.text('docs/notes.md') ?? '', /Start: \[\[Combat\]\]/));
+  await mia.type(' [[intro#welc');
+  await mia.until(`document.querySelector('.cm-tooltip-autocomplete li')?.textContent.includes('Old Marlow: Welcome')`, 'the line of dialogue to be offered');
+  await pause(250);
+  await mia.press('Enter');
+  await eventually(async () => assert.match(await made.text('docs/notes.md') ?? '', /\[\[Combat\]\] \[\[intro#k3f9x2\]\]/));
+  await mia.type(' {{it');
+  await mia.until(`[...document.querySelectorAll('.cm-tooltip-autocomplete li')].some((li) => li.textContent.startsWith('items'))`, 'the data name to be offered');
+  await mia.press('Escape');
+
+  // The Links panel: the open file's headings, and every place that links to it.
+  await mia.goto(`/app#/p/${made.id}/docs/Combat.md`);
+  await mia.until(`document.querySelector('.crumb .leaf')?.textContent === 'Combat.md'`, 'the linked document');
+  await mia.click('.topbar .tool', 'Links');
+  await mia.until(`document.querySelector('.outline-item')`, 'the outline');
+  assert.deepEqual(await text('.outline-item'), ['Combat', 'Damage']);
+  assert.deepEqual((await text('.panel .found-line .found-number')).sort(), ['GDD', 'GDD', 'notes']);
+
+  // Renamed and moved, the file keeps its links: each document that named it now names it as it is.
+  await mia.click('.tree button', 'Rename or move docs/Combat.md');
+  await mia.until(`document.activeElement?.matches('.tree input')`, 'the name to be editable');
+  await mia.press('a', { control: true });
+  await mia.type('systems/Fighting.md');
+  await mia.press('Enter');
+  await eventually(async () => {
+    assert.match(await made.text('docs/notes.md') ?? '', /Start: \[\[Fighting\]\] \[\[intro#k3f9x2\]\]/);
+    assert.match(await made.text('docs/GDD.md') ?? '', /See \[\[Fighting\]\] and \[\[Fighting#Damage\|how damage works\]\]/);
+  });
+
+  // Search: words anywhere in the project, or a tag; a result opens the file at that line.
+  await mia.click('.topbar .tool', 'Search');
+  await mia.until(`document.activeElement?.matches('.panel input[type=search]')`, 'the search box');
+  await mia.type('traveller');
+  await mia.until(`document.querySelector('.panel .found-line mark')?.textContent === 'traveller'`, 'the line to be found');
+  assert.deepEqual(await text('.panel .found-file'), ['dialogue/intro.bdtalk']);
+  await mia.click('.panel .found-line');
+  await mia.until(`location.hash.endsWith('/dialogue/intro.bdtalk')`, 'the file with the words to open');
+  await mia.close();
+});
+
+test('browser: on a phone a document fits the screen, drawn or as written', { skip }, async () => {
+  const made = await project('Pocket design', GDD);
+  const mia = await person('mia', { phone: true });
+  await mia.goto(`/app#/p/${made.id}/docs/GDD.md`);
+  await mia.until(`document.querySelector('.cm-editor.md-visual .md-h1') && document.querySelector('.md-query')`, 'the document to be drawn');
+  assert.ok(await mia.js(`document.documentElement.scrollWidth <= innerWidth`), 'the page fits the phone\'s width');
+  assert.ok(await mia.js(`[...document.querySelectorAll('.md-block')].every((block) => block.getBoundingClientRect().right <= innerWidth + 1)`), 'tables and embeds stay inside the screen');
+  if (process.env.BEEDUCK_SHOT_PHONE) writeFileSync(process.env.BEEDUCK_SHOT_PHONE, Buffer.from((await mia.send('Page.captureScreenshot')).data, 'base64'));
+  await mia.close();
+});
+
+test('browser: a table in a document is edited a cell at a time, and Ctrl+B makes bold', { skip }, async () => {
+  const made = await project('Tables', { 'notes.md': 'Enemies of the coast\n\n| Enemy | Health |\n| --- | --- |\n| Slime | 30 |\n| Bat | 12 |\n\nLast line\n' });
+  const mia = await person('mia');
+  await mia.goto(`/app#/p/${made.id}/notes.md`);
+  const text = (selector: string): Promise<string[]> => mia.js(`[...document.querySelectorAll(${JSON.stringify(selector)})].map((e) => e.textContent)`);
+  const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
+  await mia.until(`document.querySelector('.md-block .md-table td')`, 'the table to be drawn');
+  // A cell is typed in where it stands; Tab goes on to the next, and the text behind is what changes.
+  await mia.click('.md-block .md-table td', '30');
+  await mia.until(`document.activeElement?.matches('.md-cell-input') && document.activeElement.value === '30'`, 'the cell to open');
+  await mia.type('45');
+  await mia.press('Tab');
+  await mia.until(`document.activeElement?.matches('.md-cell-input') && document.activeElement.value === 'Bat'`, 'the next cell to open');
+  await mia.type('Sea | bat');
+  await mia.press('Enter');
+  await eventually(async () => assert.equal(await made.text('notes.md'), 'Enemies of the coast\n\n| Enemy | Health |\n| --- | --- |\n| Slime | 45 |\n| Sea \\| bat | 12 |\n\nLast line\n'));
+  await mia.press('Escape');
+  await pause(100);
+  await mia.click('.md-table-add', '+ Row');
+  await mia.until(`document.activeElement?.matches('.md-cell-input') && document.querySelectorAll('.md-block .md-table tbody tr').length === 3`, 'the new row to open');
+  await mia.type('Crab');
+  await mia.press('Tab');
+  await mia.until(`document.activeElement?.matches('.md-cell-input') && document.activeElement.value === ''`, 'its second cell');
+  await mia.type('8');
+  await mia.press('Enter');
+  await eventually(async () => assert.match(await made.text('notes.md') ?? '', /\| Sea \\\| bat \| 12 \|\n\| Crab \| 8 \|\n\nLast line/));
+  assert.deepEqual(await text('.md-block .md-table td'), ['Slime', '45', 'Sea | bat', '12', 'Crab', '8']);
+
+  // Ctrl+B around a selection, and again to take it off.
+  await mia.js(`(() => { const view = document.querySelector('.cm-content'); view.focus(); const line = [...view.querySelectorAll('.cm-line')].find((l) => l.textContent === 'Last line'); const r = document.createRange(); r.setStart(line.firstChild, 0); r.setEnd(line.firstChild, 4); const s = getSelection(); s.removeAllRanges(); s.addRange(r); })()`);
+  await pause(150);
+  await mia.press('b', { control: true });
+  await eventually(async () => assert.match(await made.text('notes.md') ?? '', /\n\*\*Last\*\* line\n$/));
+  await mia.press('b', { control: true });
+  await eventually(async () => assert.match(await made.text('notes.md') ?? '', /\nLast line\n$/));
+  await mia.close();
+});
+
+test('browser: a viewer reads a document as it is drawn, and cannot tick its boxes or change its tables', { skip }, async () => {
+  const made = await project('Read only design', GDD, { sam: 'viewer' });
+  const sam = await person('sam');
+  if (process.env.BEEDUCK_SHOT_LIGHT) await sam.goto('/app'), await sam.js(`localStorage.setItem('beeduck.theme', JSON.stringify({ family: 'arcade', mode: 'light' }))`);
+  await sam.goto(`/app?fresh=1#/p/${made.id}/docs/GDD.md`);
+  await sam.until(`document.querySelector('.cm-editor.md-visual .md-h1') && document.querySelector('.md-query')`, 'the document to be drawn');
+  const before = await made.text('docs/GDD.md');
+  await sam.click('.md-check');
+  await sam.click('.md-block .md-table td', '30');
+  assert.ok(!(await sam.js(`!!document.querySelector('.md-cell-input')`)), 'a cell does not open for a viewer');
+  assert.ok(!(await sam.js(`!!document.querySelector('.md-table-add')`)), 'a viewer is not offered a new row');
+  await new Promise((done) => setTimeout(done, 400));
+  assert.equal(await made.text('docs/GDD.md'), before);
+  // Links still lead somewhere.
+  await sam.click('.md-link', 'Combat');
+  await sam.until(`location.hash.endsWith('/docs/Combat.md')`, 'the link to be followed');
+  if (process.env.BEEDUCK_SHOT_LIGHT) { await sam.goto(`/app?fresh=1#/p/${made.id}/docs/GDD.md`); await sam.until(`document.querySelector('.md-query')`, 'the document again'); writeFileSync(process.env.BEEDUCK_SHOT_LIGHT, Buffer.from((await sam.send('Page.captureScreenshot')).data, 'base64')); }
+  await sam.close();
+});
