@@ -63,6 +63,7 @@ var can_go_back: bool:
 		return not finished and _history.size() >= 2
 var _stale: bool = false
 var _begun: bool = false
+var _named_start: bool = false  # the game asked for a label or section by name, which may have to be marked [entry]
 var _file: String = ""  # the file the step being run is written in
 
 
@@ -153,6 +154,15 @@ func begin() -> void:
 	if start is String:
 		_end(start)
 		return
+	# Starting where the file does not say a conversation starts: nothing, a warning, or refused, as the project chooses.
+	var entries: String = str(ProjectSettings.get_setting("beeduck/talk_entries", "off"))
+	if _named_start and entries != "off" and not _start_section.contains("/") and not talk.entry_names().has(_start_section):
+		var said: String = "%s is not marked as a place conversations start from in %s. Write [entry] after its name: %s%s [entry]" % [_start_section, _where(), "~ " if talk.label_names().has(_start_section) else "@", _start_section]
+		if entries == "strict":
+			push_error("BeeDuck Talk: " + said)
+			_end(said)
+			return
+		push_warning("BeeDuck Talk: " + said)
 	_go(start)
 
 

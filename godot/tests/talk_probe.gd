@@ -87,6 +87,7 @@ func _play(play: Dictionary) -> void:
 			others[path].path = path
 			others[path].set_text(play["files"][path])
 		return others[path]
+	ProjectSettings.set_setting("beeduck/talk_entries", play.get("entries", "off"))
 	var chance: Array = [play.get("chance", 0.0)]
 	BeeDuckTalk.chance = func() -> float: return chance[0]
 	var talk := BeeDuckTalk.from_text(play["text"])

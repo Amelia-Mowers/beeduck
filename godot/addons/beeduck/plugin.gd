@@ -8,6 +8,7 @@ const SETTINGS := {
 	"beeduck/poll_seconds": 3.0,
 	"beeduck/push": true,
 	"beeduck/live_scripts": true,
+	"beeduck/talk_entries": "off",
 }
 
 

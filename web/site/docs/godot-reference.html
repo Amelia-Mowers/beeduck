@@ -211,6 +211,7 @@ jobs:
       <tr><td><code>beeduck/poll_seconds</code></td><td>How often to check for changes when the server cannot say (push off, an older server, or a “last good” source). 3 by default.</td></tr>
       <tr><td><code>beeduck/push</code></td><td>Keep one request open so the server can say at once when the project changes. On by default; the game then also checks every 30 seconds as a safety net.</td></tr>
       <tr><td><code>beeduck/live_scripts</code></td><td>Set to false so this game never takes <a href="#scripts">scripts</a> live.</td></tr>
+      <tr><td><code>beeduck/talk_entries</code></td><td>What happens when the game starts a conversation at a label or section the dialogue file has not <a href="dialogue#entries">marked <code>[entry]</code></a>: <code>off</code> (nothing, the default), <code>warn</code> (a warning in the output) or <code>strict</code> (the conversation ends at once, saying why).</td></tr>
     </table>
     <h3>Environment variables</h3>
     <p>For build machines, and for one computer that should differ. Each takes the place of the saved setting. To turn something off, set it to <code>off</code>.</p>

@@ -557,6 +557,10 @@ Guard: [#stern] Halt. You have {{player.gold}} gold.
   parsers refuse a property that is not closed; a backslash makes a character
   plain. The example box draws parts as BBCode letter by letter, knows `wait`
   and `speed`, and has `styles` for properties of the game's own.
+- Entries: `~ gate [entry]` and `@cellar [entry]` mark where the game starts
+  conversations (`entriesOf`, `entry_names()`). Sections mean nothing more than
+  they did. The Godot project setting `beeduck/talk_entries` (off, warn,
+  strict) says what starting anywhere else does; the editor does not enforce it.
 - Random lines: `%`, `%3` and `% [if cond]` before a line or a jump, or a bare
   `%` over indented lines, Dialogue Manager's form. The parser makes one
   `random` node of `%` lines that follow each other; `Play.chance` and

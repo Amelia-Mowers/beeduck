@@ -177,6 +177,19 @@ func label_names() -> PackedStringArray:
 	return names
 
 
+## The labels and sections marked [code][entry][/code], in the order written: the places the
+## game is meant to start conversations from. See the project setting [code]beeduck/talk_entries[/code].
+func entry_names() -> PackedStringArray:
+	var names: PackedStringArray = []
+	for section: Dictionary in labels:
+		if section.get("entry", false):
+			names.append(section["name"])
+		for node: Dictionary in section["body"]:
+			if node["kind"] == "open" and node.get("entry", false):
+				names.append(node["name"])
+	return names
+
+
 ## The conversations from this file that are in progress.
 func runs() -> Array:
 	var live: Array = []
@@ -198,7 +211,9 @@ func has_line(key: String) -> bool:
 ## by name, on top of the registered ones and the autoloads. Connect to the
 ## run's signals, then call [method BeeDuckTalkRun.begin].
 func start(section: String = "", names: Dictionary = {}) -> BeeDuckTalkRun:
-	return BeeDuckTalkRun.new(self, names, section if section != "" else _program["first"], [])
+	var run := BeeDuckTalkRun.new(self, names, section if section != "" else _program["first"], [])
+	run._named_start = section != ""
+	return run
 
 
 ## A conversation picked up where another left off: [param position] is what

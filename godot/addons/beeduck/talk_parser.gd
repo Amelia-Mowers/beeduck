@@ -104,6 +104,10 @@ static func _read_whole(raw: String, number: int, problems: Array) -> Dictionary
 		return line
 	if body.begins_with("~"):
 		line["kind"] = "section"
+		# [entry] after the name: a place the game starts conversations from.
+		if body.ends_with("[entry]"):
+			line["entry"] = true
+			body = body.trim_suffix("[entry]")
 		line["name"] = body.substr(1).strip_edges()
 		if _name.search(line["name"]) == null:
 			problem.call("A label needs a name after the ~" if line["name"] == "" else "A label name is letters, digits and _ only, and does not start with a digit")
@@ -126,12 +130,16 @@ static func _read_whole(raw: String, number: int, problems: Array) -> Dictionary
 		line["tags"] = []
 		var after: String = found.get_string(2)
 		var tagged: RegExMatch = _tags.search(after)
-		while tagged:
-			for tag: String in tagged.get_string(1).split(","):
-				var named: String = tag.strip_edges().trim_prefix("#")
-				if named != "":
-					line["tags"].append(named)
-			after = after.substr(tagged.get_string(0).length())
+		while tagged or after.begins_with("[entry]"):
+			if after.begins_with("[entry]"):
+				line["entry"] = true
+				after = after.substr(7).strip_edges(true, false)
+			else:
+				for tag: String in tagged.get_string(1).split(","):
+					var named: String = tag.strip_edges().trim_prefix("#")
+					if named != "":
+						line["tags"].append(named)
+				after = after.substr(tagged.get_string(0).length())
 			tagged = _tags.search(after)
 		if _name.search(line["name"]) == null:
 			problem.call("A section needs a name after the @" if line["name"] == "" else "A section name is letters, digits and _ only, and does not start with a digit")
@@ -416,6 +424,8 @@ static func parse(text: String) -> Dictionary:
 			if line["indent"] > 0:
 				say.call(line, "A label starts at the left edge, with no indentation")
 			section = { "name": line["name"], "line": line["number"], "body": [] }
+			if line.has("entry"):
+				section["entry"] = true
 			sections.append(section)
 			open = [{ "indent": 0, "body": section["body"] }]
 			awaiting = null
@@ -442,6 +452,8 @@ static func parse(text: String) -> Dictionary:
 				regions[name] = line["number"]
 				unclosed.append(name)
 				section["body"].append({ "kind": "open", "name": name, "tags": line["tags"], "line": line["number"] })
+				if line.has("entry"):
+					section["body"][-1]["entry"] = true
 			elif not unclosed.has(name):
 				say.call(line, "@end %s closes nothing: there is no @%s open above it" % [name, name])
 			else:

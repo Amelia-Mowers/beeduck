@@ -152,6 +152,25 @@ Guard: Enjoy your stay.
       <li>A jump by name alone goes to a label or <a href="#sections">section</a> of the same file. To go into another file, <a href="#imports">import it</a>.</li>
     </ul>
 
+    <h3 id="entries">Entries: where the game starts a conversation</h3>
+<pre><code class="lang-talk">~ gate [entry]
+Guard: Halt.
+=&gt; END
+
+~ small_talk
+Guard: Cold night.
+
+@cellar [entry] [#dark]
+Rat: Squeak.
+@end cellar</code></pre>
+    <ul>
+      <li><code>[entry]</code> after the name of a label or a section says the game starts conversations there: <code>start("gate")</code>. It is the writer’s note of what the game’s code relies on, so nobody renames or deletes it without knowing.</li>
+      <li>It changes nothing about jumps. Any label or section can be jumped to, marked or not.</li>
+      <li><b>The game decides how much the mark counts</b>, with the project setting <code>beeduck/talk_entries</code> in Godot. <code>off</code>, the default: it is only a note. <code>warn</code>: starting anywhere unmarked writes a warning. <code>strict</code>: a conversation started anywhere unmarked ends at once and says why.</li>
+      <li>A conversation started with no name, at the top of the file, is always allowed. So is one picked up from a save with <code>start_at()</code>.</li>
+      <li><code>talk.entry_names()</code> gives the marked names, in the order written.</li>
+    </ul>
+
     <h3 id="imports">Imports: jumping into another file</h3>
 <pre><code class="lang-talk">import "town/market.bdtalk" as market
 

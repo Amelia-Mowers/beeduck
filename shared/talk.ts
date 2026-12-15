@@ -88,6 +88,8 @@ export type TalkLine = {
   target?: string;
   returns?: boolean;
   all?: boolean;
+  /** On a label or a section: marked [entry]. */
+  entry?: boolean;
   /** The line began with %: it is one of a group of which one is picked. `code` is the condition for it to be among them. */
   random?: { weight: number; code: string | null };
 };
@@ -104,10 +106,11 @@ export type Node =
   /** A group of which one is picked each time, by weight, from those whose condition holds. */
   | { kind: 'random'; options: { weight: number; code: string | null; body: Node[]; line: number }[]; line: number }
   /** Where a section opens, with the properties its lines get, and where it closes. */
-  | { kind: 'open'; name: string; tags: string[]; line: number }
+  | { kind: 'open'; name: string; tags: string[]; line: number; entry?: true }
   | { kind: 'close'; name: string; line: number }
   | ({ kind: 'jump' } & Jump);
-export type Section = { name: string; line: number; body: Node[] };
+/** `entry`: marked [entry], as a place the game starts conversations from. */
+export type Section = { name: string; line: number; body: Node[]; entry?: true };
 /** A variable a file declares: `var gold = 10`. Variables belong to the whole project. */
 export type Var = { name: string; value: Value; line: number };
 /** A data file a dialogue file names, to read from: `data items = "data/items.csv"`. Like a variable, the name is the whole project's. */
@@ -214,8 +217,12 @@ function readWhole(raw: string, number: number, from: number, problems: Problem[
     span(0, body.length, 'comment');
   } else if (body.startsWith('~')) {
     line.kind = 'section';
-    line.name = body.slice(1).trim();
-    span(0, body.length, 'section');
+    // [entry] after the name: a place the game starts conversations from.
+    const marked = /\s*\[entry\]$/.exec(body);
+    if (marked) line.entry = true;
+    line.name = body.slice(1, marked ? marked.index : undefined).trim();
+    span(0, marked ? marked.index : body.length, 'section');
+    if (marked) span(body.length - 7, 7, 'keyword');
     if (!NAME.test(line.name)) problem(line.name === '' ? 'A label needs a name after the ~' : 'A label name is letters, digits and _ only, and does not start with a digit');
     else if (line.name === 'END') problem('END is how a conversation ends, so a label cannot have that name');
   } else if ((found = /^@end(?:\s+(.*))?$/.exec(body))) {
@@ -233,9 +240,10 @@ function readWhole(raw: string, number: number, from: number, problems: Problem[
     let rest = found[2];
     let at = body.length - rest.length;
     let tagged: RegExpExecArray | null;
-    while ((tagged = /^\[#([^\]]*)\]\s*/.exec(rest))) {
-      for (const tag of tagged[1].split(',')) { const name = tag.trim().replace(/^#/, ''); if (name) line.tags.push(name); }
-      span(at, tagged[0].trimEnd().length, 'tag');
+    while ((tagged = /^\[(#[^\]]*|entry)\]\s*/.exec(rest))) {
+      if (tagged[1] === 'entry') line.entry = true;
+      else for (const tag of tagged[1].split(',')) { const name = tag.trim().replace(/^#/, ''); if (name) line.tags.push(name); }
+      span(at, tagged[0].trimEnd().length, tagged[1] === 'entry' ? 'keyword' : 'tag');
       at += tagged[0].length;
       rest = rest.slice(tagged[0].length);
     }
@@ -378,6 +386,11 @@ function readWhole(raw: string, number: number, from: number, problems: Problem[
 /** What a jump can name: a label or section of this file, or one of an imported file as name/label. */
 const TARGET = /^[A-Za-z_][A-Za-z0-9_]*(?:\/[A-Za-z_][A-Za-z0-9_]*)?$/;
 
+/** The labels and sections of a file marked [entry]: where the game starts its conversations. */
+export function entriesOf(talk: Talk): string[] {
+  return talk.sections.flatMap((section) => [...(section.entry ? [section.name] : []), ...section.body.flatMap((node) => node.kind === 'open' && node.entry ? [node.name] : [])]);
+}
+
 /** The names a file's labels and sections can be jumped to by. */
 export function labelsOf(talk: Talk): Set<string> {
   const names = new Set<string>();
@@ -471,7 +484,7 @@ export function parse(text: string): Talk {
     }
     if (line.kind === 'section') {
       if (line.indent > 0) at(line, 'A label starts at the left edge, with no indentation');
-      section = { name: line.name ?? '', line: line.number, body: [] };
+      section = { name: line.name ?? '', line: line.number, body: [], ...(line.entry ? { entry: true } : {}) };
       sections.push(section);
       open = [{ indent: 0, body: section.body }];
       awaiting = null;
@@ -493,7 +506,7 @@ export function parse(text: string): Talk {
         if (regions.some((other) => other.name === name)) { at(line, `There is already a section named ${name}`); continue; }
         regions.push({ name, line: line.number });
         unclosed.push(name);
-        section.body.push({ kind: 'open', name, tags: line.tags ?? [], line: line.number });
+        section.body.push({ kind: 'open', name, tags: line.tags ?? [], line: line.number, ...(line.entry ? { entry: true } : {}) });
       } else if (!unclosed.includes(name)) at(line, `@end ${name} closes nothing: there is no @${name} open above it`);
       else {
         const inner = unclosed[unclosed.length - 1];
