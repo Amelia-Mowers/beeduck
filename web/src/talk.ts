@@ -3,8 +3,9 @@
 // its place by it) but it is the server's to write, so here it is hidden,
 // stepped over by the cursor, and left out of anything copied or pasted.
 import { EditorState, type Extension, Prec, type Range, StateEffect, StateField } from '@codemirror/state';
-import { Decoration, type DecorationSet, EditorView, keymap, ViewPlugin, type ViewUpdate } from '@codemirror/view';
+import { Decoration, type DecorationSet, EditorView, keymap, ViewPlugin, type ViewUpdate, WidgetType } from '@codemirror/view';
 import { parse, readLine, type SpanKind, withoutKeys } from '../../shared/talk.ts';
+import { asLiteral, gameNames, kindOf, literal, toText, type Value } from '../../shared/talk-expr.ts';
 import type { Problem } from './checks.ts';
 
 const CLASSES: Record<Exclude<SpanKind, 'key'>, string> = {
@@ -22,9 +23,95 @@ const games = StateField.define<GameAt[]>({
   update: (value, tr) => tr.effects.find((effect) => effect.is(gamesAt))?.value ?? value,
 });
 
+/**
+ * What the editor knows of the project's variables: every one declared, with the value it starts from, and what
+ * they hold now where something is playing, which is this person's running game or the preview.
+ */
+export type World = {
+  declared: ReadonlyMap<string, Value>;
+  values: { where: string; of: ReadonlyMap<string, Value>; set: (name: string, value: Value) => void } | null;
+};
+export const worldIs = StateEffect.define<World>();
+const world = StateField.define<World>({
+  create: () => ({ declared: new Map(), values: null }),
+  update: (value, tr) => tr.effects.find((effect) => effect.is(worldIs))?.value ?? value,
+});
+
+/** A variable's value, as a button that changes it: true and false swap, anything else is typed in place. */
+export function valueButton(name: string, value: Value, where: string, set: (value: Value) => void): HTMLElement {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'talk-value';
+  button.textContent = asLiteral(value);
+  button.title = `${name} is ${asLiteral(value)} in ${where}. Click to change it there.`;
+  button.onmousedown = (event) => event.preventDefault();
+  button.onclick = () => {
+    if (typeof value === 'boolean') return set(!value);
+    const input = document.createElement('input');
+    input.className = 'talk-value-input';
+    input.value = typeof value === 'string' ? value : toText(value);
+    input.size = Math.max(4, input.value.length + 2);
+    input.setAttribute('aria-label', `A new value for ${name}`);
+    input.spellcheck = false;
+    let done = false;
+    // Taking the box away makes it lose the caret, which must not close it a second time.
+    const close = (): void => { if (!done) { done = true; input.replaceWith(button); } };
+    const take = (stay: boolean): void => {
+      if (done) return;
+      const next = typeof value === 'string' ? input.value : literal(input.value.trim());
+      if (next === null || kindOf(next) !== kindOf(value)) {
+        // Enter on something that is not a number stays, marked; leaving the box gives up.
+        if (!stay) return close();
+        input.setAttribute('aria-invalid', 'true');
+        input.title = 'A number, as in 12 or 0.5';
+        return;
+      }
+      close();
+      set(next);
+    };
+    input.onkeydown = (event) => {
+      event.stopPropagation();
+      if (event.key === 'Enter') take(true);
+      else if (event.key === 'Escape') close();
+    };
+    input.onblur = () => take(false);
+    button.replaceWith(input);
+    input.focus();
+    input.select();
+  };
+  return button;
+}
+
+class ValueWidget extends WidgetType {
+  readonly name: string;
+  readonly value: Value;
+  readonly where: string;
+  readonly set: (name: string, value: Value) => void;
+  constructor(name: string, value: Value, where: string, set: (name: string, value: Value) => void) {
+    super();
+    this.name = name;
+    this.value = value;
+    this.where = where;
+    this.set = set;
+  }
+  eq(other: ValueWidget): boolean { return other.name === this.name && other.where === this.where && asLiteral(other.value) === asLiteral(this.value); }
+  toDOM(): HTMLElement {
+    const box = document.createElement('span');
+    box.className = 'talk-now';
+    box.append('now ', valueButton(this.name, this.value, this.where, (value) => this.set(this.name, value)));
+    return box;
+  }
+  ignoreEvent(): boolean { return true; }
+}
+
+const needsGame = Decoration.mark({ class: 'talk-game', attributes: { title: 'This asks the game, so the preview cannot work it out. Where the preview should take a side, add: or preview' } });
+/** The expression inside a piece of code as it is written in a line: {{ this }}, [if this], [show_if this]. */
+const inner = (code: string): string => code.replace(/^\{\{|\}\}$/g, '').replace(/^\[(?:show_if|if)\b|\]$/g, '');
+
 function decorate(view: EditorView): { all: DecorationSet; keys: DecorationSet } {
   const all: Range<Decoration>[] = [];
   const keys: Range<Decoration>[] = [];
+  const known = view.state.field(world, false) ?? { declared: new Map<string, Value>(), values: null };
   for (const { from, to } of view.visibleRanges) {
     for (let at = from; at <= to;) {
       const line = view.state.doc.lineAt(at);
@@ -34,7 +121,11 @@ function decorate(view: EditorView): { all: DecorationSet; keys: DecorationSet }
       for (const span of read.spans) {
         if (span.kind === 'key') { all.push(hidden.range(span.from, span.to)); keys.push(hidden.range(span.from, span.to)); }
         else all.push(marks.get(span.kind)!.range(span.from, span.to));
+        // A $> line is all the game's, and says so by itself. Anywhere else, what reaches into the game is marked.
+        if (span.kind === 'code' && read.kind !== 'mutation' && read.kind !== 'var' && gameNames(inner(line.text.slice(span.from - line.from, span.to - line.from)), known.declared).length > 0) all.push(needsGame.range(span.from, span.to));
       }
+      const now = read.kind === 'var' && read.name ? known.values?.of.get(read.name) : undefined;
+      if (now !== undefined) all.push(Decoration.widget({ widget: new ValueWidget(read.name!, now, known.values!.where, known.values!.set), side: 1 }).range(line.to));
       at = line.to + 1;
     }
   }
@@ -51,7 +142,7 @@ const plugin = ViewPlugin.fromClass(class {
   sets: { all: DecorationSet; keys: DecorationSet };
   constructor(view: EditorView) { this.sets = decorate(view); }
   update(update: ViewUpdate): void {
-    if (update.docChanged || update.viewportChanged || update.transactions.some((tr) => tr.effects.some((effect) => effect.is(gamesAt)))) this.sets = decorate(update.view);
+    if (update.docChanged || update.viewportChanged || update.transactions.some((tr) => tr.effects.some((effect) => effect.is(gamesAt) || effect.is(worldIs)))) this.sets = decorate(update.view);
     if (update.selectionSet || update.docChanged) this.left(update);
   }
   /**
@@ -131,7 +222,7 @@ const aroundKeys = Prec.high(keymap.of([
 
 /** Colours, hidden keys, and a clipboard that carries no keys either way. */
 export function talk(): Extension {
-  return [games, plugin, aroundKeys, EditorView.clipboardOutputFilter.of(withoutKeys), EditorView.clipboardInputFilter.of(withoutKeys), EditorState.languageData.of(() => [{ commentTokens: { line: '#' } }])];
+  return [games, world, plugin, aroundKeys, EditorView.clipboardOutputFilter.of(withoutKeys), EditorView.clipboardInputFilter.of(withoutKeys), EditorState.languageData.of(() => [{ commentTokens: { line: '#' } }])];
 }
 
 /** What is wrong with a dialogue file, as the editor's other checks report it. */

@@ -725,7 +725,7 @@ test('talk: variables declared in one file are used in another, shown to the edi
   await helpers.eventually(() => { assert.equal(client.games().mia?.back, true); });
   from = events.length;
   await ask({ back: true });
-  assert.equal((await seen('the first line again', talked('shown'), from)).text, 'You have 50.', 'a value set by hand stays when the conversation goes back');
+  assert.equal((await seen('the first line again', talked('shown'), from)).text, 'You have 50.', 'a value set while a line was showing is still there when the conversation comes back to it');
 
   // A new variable, declared while the game runs, is there at once.
   client.files.get('dialogue/flags.bdtalk')!.insert(0, 'var keys = 2\n');

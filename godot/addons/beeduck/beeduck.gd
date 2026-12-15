@@ -472,8 +472,7 @@ func _asked(ask: Dictionary) -> void:
 		# JSON has one kind of number: a variable that holds whole numbers gets a whole one.
 		if value is float and memory.value(name) is int and value == floorf(value):
 			value = int(value)
-		# Not recorded: a value set by hand stays when the conversation goes back.
-		memory.set_value(name, value, false)
+		memory.set_value(name, value)
 
 
 ## Give an open dialogue the file's current text. Text with a problem is not

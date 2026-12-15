@@ -60,9 +60,9 @@ test('preview: what is the game\'s is skipped, counted as false or left as writt
   assert.deepEqual(look(play.line), ['', '', ['(Pay.)', '(Steal.)']], 'a hidden choice is hidden, a choice that cannot be judged cannot be taken');
   assert.ok(play.advance(), 'with no choice to take, it goes on');
   assert.deepEqual(look(play.line), ['', 'Done 3.', []]);
-  assert.deepEqual(play.said.map((said) => [said.line, said.message.replace(/, so .*|: .*/s, ''), said.skipped ?? false]), [
+  assert.deepEqual(play.said.map((said) => [said.line, said.message.replace(/, so .*|: .*|(?<=^\$>) .*/s, ''), said.skipped ?? false]), [
     [1, '"purse" is the game\'s to know', false],
-    [2, 'The preview has no game', true],
+    [2, '$>', true],
     [3, '"purse" is the game\'s to know', false],
     [7, '"purse" is the game\'s to know', false],
     [10, '"purse" is the game\'s to know', false],
@@ -71,14 +71,15 @@ test('preview: what is the game\'s is skipped, counted as false or left as writt
   ]);
   assert.ok(play.advance());
   assert.deepEqual([play.finished, play.reason, play.line], [true, '', null]);
-  // A value set by hand stays when the conversation goes back; a set line's change does not.
+  // Back puts the variables as they were when the conversation left that line: a value set by hand
+  // while it was showing is kept, and what changed after is not.
   const again = start('var gold = 3\n[b2b2b2] One {{gold}}.\nset gold += 1\n[c3c3c3] Two {{gold}}.\n');
+  again.memory.set('gold', int(40));
   again.play.advance();
-  again.memory.set('gold', int(40), false);
-  again.play.refresh();
-  assert.equal(again.play.line?.plain, 'Two 40.');
+  assert.equal(again.play.line?.plain, 'Two 41.');
+  again.memory.set('gold', int(7));
   again.play.back();
-  assert.equal(again.play.line?.plain, 'One 3.');
+  assert.equal(again.play.line?.plain, 'One 40.');
   void memory;
 });
 

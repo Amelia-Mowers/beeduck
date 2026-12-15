@@ -141,6 +141,7 @@ func begin() -> void:
 func advance() -> bool:
 	if finished or waiting or _busy or line.is_empty() or line["choices"].any(func(choice: Dictionary) -> bool: return choice["allowed"]):
 		return false
+	_leave()
 	_go(_program["nodes"][_id]["next"])
 	return true
 
@@ -160,6 +161,7 @@ func choose(choice: Variant) -> bool:
 				index = i
 	if index < 0 or index >= _choice_firsts.size() or not line["choices"][index]["allowed"]:
 		return false
+	_leave()
 	_go(_choice_firsts[index])
 	return true
 
@@ -172,14 +174,22 @@ func jump_to(key: String) -> bool:
 	if finished or _busy or not _program["keys"].has(key):
 		return false
 	_begun = true
+	_leave()
 	_stack.clear()
 	_show(_program["keys"][key], false)
 	return true
 
 
-## Go back to the line shown before this one. Every change to a variable made
-## since then is taken back, whoever made it; what [code]$>[/code] lines did to the game is
-## not. False if there is no earlier line, or the run is waiting or over.
+## The conversation is leaving the line on screen: going back to it puts the variables
+## back as they are now, so what changed while it was showing is kept.
+func _leave() -> void:
+	if not _history.is_empty():
+		_history.back()["mark"] = BeeDuckTalk.memory.mark()
+
+
+## Go back to the line shown before this one, with the variables as they were when the
+## conversation left it: every change made since is taken back, whoever made it. What
+## [code]$>[/code] lines did to the game is not. False if there is no earlier line, or the run is waiting or over.
 func back() -> bool:
 	if finished or waiting or _busy or _history.size() < 2:
 		return false

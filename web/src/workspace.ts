@@ -11,8 +11,10 @@ import { indentWithTab } from '@codemirror/commands';
 import { forceLinting, linter, lintGutter, type Diagnostic } from '@codemirror/lint';
 import { cleanType, cleanTypes, DEFAULT_TYPES, typeFor, validPattern, validSchemaPath, type FileType, type Settings } from '../../shared/filetypes.ts';
 import { dataProblems } from './checks.ts';
-import { gamesAt, talk, talkProblems } from './talk.ts';
-import { readLine } from '../../shared/talk.ts';
+import { gamesAt, talk, talkProblems, valueButton, worldIs } from './talk.ts';
+import { parse as parseTalk, readLine, variableProblems, type Talk } from '../../shared/talk.ts';
+import { float, int, type Value } from '../../shared/talk-expr.ts';
+import { Memory, Play, type Part } from '../../shared/talk-play.ts';
 import { mountGrid, type Grid } from './grid.ts';
 import { fitsTable, MAX_TABLE_CELLS, readCsv } from '../../shared/csv.ts';
 import { loadGrammar, syntax, syntaxErrorsIn, type Reader } from './syntax.ts';
@@ -143,6 +145,11 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   let grid: Grid | null = null;
   let csvAsText = false;
   let previewing: HistoryEntry | null = null;
+  /** The preview of a dialogue file, while one is playing here, and the variables it plays with. */
+  let playing: Play | null = null;
+  const playMemory = new Memory();
+  let worldShown = '';
+  let worldView: EditorView | null = null;
   let tab: Tab | null = null;
   let edit: Edit | null = null;
   let rendering = false;
@@ -228,11 +235,21 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       csvAsText = name === 'Text';
       if (openPath) void open(openPath);
     } }, name)));
-  const filebar = h('div', { class: 'filebar', hidden: true }, crumb, h('span', { class: 'spacer' }), gamePill, saved, jumpButton, viewPick, typePick);
+  // In a dialogue file: send your own running game back to the line it showed before.
+  const backButton = h('button', { type: 'button', class: 'tool', hidden: true, title: 'Take your running game back to the line before. Changes to variables since then are taken back too; what $> lines did to the game is not.', onclick: () => void askGame({ back: true }) }, '◀ Back game');
+  async function askGame(body: { back: true } | { set: { name: string; value: boolean | number | string } }): Promise<void> {
+    try {
+      const { games } = await api<{ games: number }>('POST', `/projects/${info.project.id}/ask`, body);
+      if (games === 0) toast('No game of yours is listening any more.', { error: true });
+    } catch (error) { toast(error instanceof Error ? error.message : 'The game could not be reached.', { error: true }); }
+  }
+  const playButton = h('button', { type: 'button', class: 'tool', hidden: true, 'aria-pressed': 'false', title: 'Play this file here, without the game', onclick: () => { if (playing) stopPlay(); else startPlay(); } }, 'Preview');
+  const filebar = h('div', { class: 'filebar', hidden: true }, crumb, h('span', { class: 'spacer' }), gamePill, saved, playButton, backButton, jumpButton, viewPick, typePick);
   const banner = h('div', { class: 'notice', hidden: true });
   /** What the game said is wrong with the open file, in words, where a phone or a table can show it too. */
   const gameSays = h('div', { class: 'game-says', role: 'status', hidden: true });
   const stage = h('div', { class: 'stage' });
+  const playBox = h('section', { class: 'talk-play', 'aria-label': 'Preview', hidden: true });
   const panel = h('aside', { class: 'panel', hidden: true });
   const tabButtons = {} as Record<Tab, HTMLButtonElement>;
   const tabButton = (name: Tab, glyph: Parameters<typeof icon>[0], label: string): HTMLButtonElement =>
@@ -249,7 +266,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       accountMenu(user)),
     h('div', { class: 'scrim', onclick: () => shell.classList.remove('files-open') }),
     tree,
-    h('main', { class: 'main' }, offline, full, filebar, banner, gameSays, stage),
+    h('main', { class: 'main' }, offline, full, filebar, banner, gameSays, stage, playBox),
     panel);
 
   // ---- saving indicator ---------------------------------------------------
@@ -283,7 +300,8 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     grid = null;
     openPath = null;
     previewing = null;
-    filebar.hidden = banner.hidden = true;
+    playing = null;
+    filebar.hidden = banner.hidden = playBox.hidden = true;
     put(stage, h('div', { class: 'empty' }, ...content));
     renderTree();
     if (tab === 'history') void renderPanel();
@@ -311,6 +329,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     put(stage);
     view = new EditorView({ parent: stage, state: EditorState.create({ doc: text, extensions: [keymap.of([{ key: 'Mod-Enter', run: () => { if (jumpButton.hidden) return false; void jumpGame(); return true; } }]), basicSetup, keymap.of([indentWithTab]), editorTheme, EditorView.lineWrapping, ...extensions] }) });
     showGames();
+    showWorld();
   }
 
   async function open(path: string): Promise<void> {
@@ -323,6 +342,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     const type = typeFor(path, settings());
     const extensions = await languageFor(type, () => engineMarks, (content) => shapeProblems(path, content));
     if (turn !== opening) return;
+    if (playing && openPath !== path) { playing = null; playBox.hidden = true; playButton.setAttribute('aria-pressed', 'false'); }
     openPath = path;
     openType = JSON.stringify(type);
     engineMarks = [];
@@ -476,6 +496,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     if (types.some((entry) => entry.schema === path)) {
       try { JSON.parse(content); found.push(...schemaProblems(locateJson(content))); } catch { /* not JSON yet: the strict check says so */ }
     }
+    if (type.format === 'talk') found.push(...variableProblems(parseTalk(content), path, declarations()).map((problem) => ({ ...problem, to: Math.min(problem.to, content.length), severity: 'error' as const })));
     if ((type.format === 'json' || type.format === 'csv') && type.schema && type.schema !== path) found.push(...schemaCheck(type.format, content, type.schema, files.get(type.schema)?.toString() ?? null));
     return found;
   }
@@ -514,7 +535,9 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       ...types.map((type) => h('option', { value: type.id, selected: chosen === type.id }, type.name)));
     typePick.value = chosen;
     typePick.disabled = !info.canEdit;
-    jumpButton.hidden = typeFor(openPath, { types, overrides }).format !== 'talk';
+    jumpButton.hidden = playButton.hidden = typeFor(openPath, { types, overrides }).format !== 'talk';
+    if (playButton.hidden && playing) stopPlay();
+    showWorld();
   }
 
   /** Types or a file's choice changed, here or for a collaborator: bring the open editor in line. */
@@ -1029,6 +1052,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
         if (game.path === openPath && typeof game.key === 'string') here.push({ key: game.key, login });
       }
     }
+    if (playing?.line && !playing.line.key.startsWith('@')) here.push({ key: playing.line.key, login: 'preview' });
     // Only when a game has moved: most presence changes are carets, and say nothing about games.
     const now = JSON.stringify(here);
     if (!view || (view === gamesView && now === gamesShown)) return;
@@ -1036,10 +1060,145 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     gamesShown = now;
     view.dispatch({ effects: gamesAt.of(here) });
   }
+
+  // ---- dialogue: variables, and playing a file here -------------------------
+
+  /** Every variable the project's dialogue files declare, with the value it starts from and the file that says so. */
+  const parsed = new Map<string, { text: string; talk: Talk }>();
+  function declarations(): Map<string, { value: Value; path: string }> {
+    const found = new Map<string, { value: Value; path: string }>();
+    const config = settings();
+    for (const path of [...files.keys()].sort()) {
+      if (typeFor(path, config).format !== 'talk') continue;
+      const text = files.get(path)!.toString();
+      if (parsed.get(path)?.text !== text) parsed.set(path, { text, talk: parseTalk(text) });
+      for (const declared of parsed.get(path)!.talk.vars) if (!found.has(declared.name)) found.set(declared.name, { value: declared.value, path });
+    }
+    for (const path of [...parsed.keys()]) if (!files.has(path)) parsed.delete(path);
+    return found;
+  }
+  const startsNow = (): Map<string, Value> => new Map([...declarations()].map(([name, found]) => [name, found.value]));
+
+  /** This person's own running game, as the server says: where it is and what the variables hold. */
+  function myGame(): { path: string; key: string; vars?: Record<string, boolean | number | string>; back?: boolean } | null {
+    for (const state of provider.awareness.getStates().values()) {
+      const game = (state.games as Record<string, any> | undefined)?.[user.login];
+      if (game && typeof game.path === 'string') return game;
+    }
+    return null;
+  }
+
+  /** Tell the open editor what the variables hold: in the preview while one is playing here, otherwise in this person's running game. */
+  function showWorld(): void {
+    const isTalk = !!openPath && typeFor(openPath, settings()).format === 'talk';
+    const game = isTalk ? myGame() : null;
+    backButton.hidden = !isTalk || game?.back !== true;
+    if (!view || !isTalk) return;
+    const starts = startsNow();
+    let values: { where: string; of: Map<string, Value>; set: (name: string, value: Value) => void } | null = null;
+    if (playing) values = { where: 'the preview', of: new Map(playMemory.values), set: (name, value) => { playMemory.set(name, value); playing?.refresh(); renderPlay(); } };
+    else if (game?.vars) {
+      // The game says a number; whether it is whole is how the variable was declared.
+      const held = new Map<string, Value>();
+      for (const [name, value] of Object.entries(game.vars)) {
+        const start = starts.get(name);
+        held.set(name, typeof value !== 'number' ? value : (start !== undefined && typeof start === 'object' && !start.int) || !Number.isInteger(value) ? float(value) : int(value));
+      }
+      values = { where: 'your running game', of: held, set: (name, value) => void askGame({ set: { name, value: typeof value === 'object' ? value.n : value } }) };
+    }
+    const now = JSON.stringify([[...starts], values?.where, [...(values?.of ?? [])]]);
+    if (view === worldView && now === worldShown) return;
+    worldView = view;
+    worldShown = now;
+    view.dispatch({ effects: worldIs.of({ declared: starts, values }) });
+  }
+
+  function startPlay(fromCursor = false): void {
+    if (!view || !openPath) return;
+    playMemory.declare(startsNow());
+    if (!fromCursor) playMemory.reset();
+    playing = new Play(parseTalk(view.state.doc.toString()), playMemory);
+    let key: string | null = null;
+    if (fromCursor) {
+      for (let n = view.state.doc.lineAt(view.state.selection.main.head).number; n >= 1 && !key; n--) {
+        const line = view.state.doc.line(n);
+        key = readLine(line.text, n - 1, line.from).key;
+      }
+    }
+    if (!key || !playing.jumpTo(key)) playing.begin();
+    renderPlay();
+  }
+  function stopPlay(): void {
+    playing = null;
+    renderPlay();
+  }
+  /** The open file or another dialogue file changed: the preview takes the new text and keeps its place. */
+  let playTimer: ReturnType<typeof setTimeout> | undefined;
+  doc.on('update', () => {
+    clearTimeout(playTimer);
+    playTimer = setTimeout(() => {
+      if (playing && view && openPath && !previewing) {
+        playMemory.declare(startsNow());
+        playing.adopt(parseTalk(view.state.doc.toString()));
+        renderPlay();
+      } else showWorld();
+    }, 200);
+  });
+
+  /** Words with their properties: bold, italic and the like as they look, anything else underlined and named. */
+  function wordsOf(parts: Part[]): Node[] {
+    return parts.map((part) => {
+      const names = Object.keys(part.properties);
+      const plain = names.filter((name) => !['b', 'i', 'u', 's'].includes(name));
+      return h('span', { class: [...names.filter((name) => ['b', 'i', 'u', 's'].includes(name)).map((name) => `talk-${name}`), plain.length > 0 ? 'talk-prop' : ''].join(' ').trim(),
+        ...(plain.length > 0 ? { title: plain.map((name) => part.properties[name] === true ? name : `${name}=${part.properties[name]}`).join(', ') } : {}) }, part.text);
+    });
+  }
+  function goToLine(line: number): void {
+    if (!view || line + 1 > view.state.doc.lines) return;
+    const at = view.state.doc.line(line + 1);
+    view.dispatch({ selection: { anchor: at.to }, scrollIntoView: true });
+    view.focus();
+  }
+  function renderPlay(): void {
+    playBox.hidden = !playing;
+    playButton.setAttribute('aria-pressed', String(!!playing));
+    showWorld();
+    showGames();
+    if (!playing) return;
+    const play = playing;
+    const step = (act: () => unknown) => (): void => { act(); renderPlay(); };
+    const line = play.line;
+    const skipped = play.said.filter((said) => said.skipped);
+    const problems = play.said.filter((said) => !said.skipped);
+    const noteFor = (said: { line: number; message: string }): HTMLElement => h('button', { type: 'button', class: 'talk-note', onclick: () => goToLine(said.line) }, h('b', {}, `Line ${said.line + 1}`), said.message);
+    put(playBox,
+      h('div', { class: 'talk-play-bar' },
+        h('strong', {}, 'Preview'),
+        h('span', { class: 'talk-play-about' }, 'Played here with the project\'s variables and no game. Lines that talk to the game ($>) are skipped.'),
+        h('span', { class: 'spacer' }),
+        h('button', { type: 'button', class: 'tool', disabled: !play.canGoBack, title: 'The line before, with changes to variables since then taken back', onclick: step(() => play.back()) }, '◀ Back'),
+        h('button', { type: 'button', class: 'tool', title: 'From the start, with every variable at its starting value', onclick: () => startPlay() }, 'Restart'),
+        h('button', { type: 'button', class: 'tool', title: 'Start at the line the cursor is on, keeping the variables as they are', onclick: () => startPlay(true) }, 'From cursor'),
+        h('button', { type: 'button', class: 'tool', onclick: () => stopPlay() }, 'Close')),
+      line
+        ? h('div', { class: 'talk-play-line' },
+            line.speaker !== '' && h('div', { class: 'talk-play-speaker' }, line.speaker),
+            line.parts.length > 0 && h('p', { class: 'talk-play-text' }, ...wordsOf(line.parts)),
+            h('div', { class: 'talk-play-choices' },
+              ...line.choices.map((choice, index) => h('button', { type: 'button', disabled: !choice.allowed, title: choice.allowed ? '' : 'Its condition is not met', onclick: step(() => play.choose(index)) }, h('span', {}, ...wordsOf(choice.parts)))),
+              !line.choices.some((choice) => choice.allowed) && h('button', { type: 'button', class: 'primary', onclick: step(() => play.advance()) }, 'Continue')))
+        : h('p', { class: 'talk-play-end' }, play.reason || 'The conversation ended.'),
+      playMemory.values.size > 0 && h('div', { class: 'talk-play-vars' },
+        ...[...playMemory.values].sort(([a], [b]) => a.localeCompare(b)).map(([name, value]) => h('span', { class: 'talk-play-var' }, `${name} `, valueButton(name, value, 'the preview', (next) => { playMemory.set(name, next); play.refresh(); renderPlay(); })))),
+      problems.length > 0 && h('div', { class: 'talk-notes' }, h('div', { class: 'talk-notes-title' }, 'The preview could not do these as the game would:'), ...problems.slice(-8).map(noteFor)),
+      skipped.length > 0 && h('details', { class: 'talk-notes' }, h('summary', {}, `${skipped.length === 1 ? '1 line that talks to the game was' : `${skipped.length} lines that talk to the game were`} skipped`), ...skipped.slice(-20).map(noteFor)));
+  }
   provider.awareness.on('change', () => {
     // Not now: presence also changes from inside the editor's own update, when it shares this person's caret, and
     // an editor cannot be changed while it is updating. Doing so made it switch caret sharing off.
     queueMicrotask(showGames);
+    queueMicrotask(showWorld);
     const names = new Set<string>();
     for (const [clientId, state] of provider.awareness.getStates()) {
       if (clientId !== doc.clientID && state.user?.name) names.add(state.user.name);

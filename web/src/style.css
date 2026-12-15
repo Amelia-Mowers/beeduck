@@ -292,3 +292,29 @@ button.link { display: inline; min-height: 0; padding: 0; border: 0; background:
 .signin-google:hover { filter: none; background: #f2f2f2; }
 .signin:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .danger-zone { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line); }
+
+/* Dialogue: variables beside where they are declared, what asks the game, and the preview. */
+.talk-game { text-decoration: underline dotted color-mix(in srgb, var(--ink) 55%, transparent); text-underline-offset: 3px; }
+.talk-now { margin-left: 1.5em; font-size: 11.5px; color: var(--muted); user-select: none; }
+.talk-value { all: unset; cursor: pointer; padding: 0 6px; border-radius: 9px; font-family: var(--mono); font-size: 12px; color: var(--ink); background: var(--tint); border: 1px solid var(--line); }
+.talk-value:hover, .talk-value:focus-visible { border-color: var(--accent); }
+.talk-value-input { font: 12px var(--mono); padding: 0 5px; min-height: 0; height: 20px; border-radius: 4px; border: 1px solid var(--accent); background: var(--bg); color: var(--ink); }
+.talk-value-input[aria-invalid="true"] { border-color: var(--danger); }
+.talk-play { flex: 0 1 auto; max-height: 46%; overflow: auto; border-top: 1px solid var(--line); background: var(--bg); display: flex; flex-direction: column; }
+.talk-play-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 14px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.talk-play-about { color: var(--muted); font-size: 12px; }
+.talk-play-line, .talk-play-end { margin: 0; padding: 12px 14px 4px; max-width: 46rem; }
+.talk-play-end { color: var(--muted); padding-bottom: 12px; }
+.talk-play-speaker { font-weight: 700; font-size: 13px; margin-bottom: 2px; }
+.talk-play-text { margin: 0 0 10px; font-size: 15px; line-height: 1.5; white-space: pre-wrap; }
+.talk-play-choices { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding-bottom: 8px; }
+.talk-play-choices button { text-align: left; }
+.talk-b { font-weight: 700; } .talk-i { font-style: italic; } .talk-u { text-decoration: underline; } .talk-s { text-decoration: line-through; }
+.talk-prop { border-bottom: 1px dashed var(--accent); cursor: help; }
+.talk-play-vars { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 6px 14px 10px; font: 12px var(--mono); color: var(--muted); }
+.talk-notes { border-top: 1px solid var(--line); display: flex; flex-direction: column; font-size: 13px; }
+.talk-notes-title, .talk-notes > summary { padding: 6px 14px; color: var(--muted); font-size: 12px; }
+.talk-notes > summary { cursor: pointer; }
+.talk-note { all: unset; cursor: pointer; padding: 5px 14px; line-height: 1.35; }
+.talk-note b { margin-right: 8px; font-weight: 700; }
+.talk-note:hover, .talk-note:focus-visible { background: var(--tint); }

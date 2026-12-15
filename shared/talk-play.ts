@@ -135,11 +135,10 @@ export class Memory {
     if (start === undefined) return `There is no variable named "${name}". Declare it with: var ${name} = 0`;
     return kindOf(start) === kindOf(value) ? null : `"${name}" holds ${kindOf(start) === 'number' ? 'a number' : kindOf(start)}, and ${toText(value)} is not that.`;
   }
-  /** Change a variable. A change not recorded is one made by hand: it stays when the conversation goes back. */
-  set(name: string, value: Value, recorded = true): void {
+  set(name: string, value: Value): void {
     const old = this.values.get(name);
     if (old === undefined || same(old, value)) return;
-    if (recorded) this.journal.push([name, old]);
+    this.journal.push([name, old]);
     this.values.set(name, value);
   }
   mark(): number { return this.journal.length; }
@@ -185,11 +184,13 @@ export class Play {
   /** Go on. False if the line has a choice that can be taken, or it is over. */
   advance(): boolean {
     if (this.finished || !this.line || this.line.choices.some((choice) => choice.allowed)) return false;
+    this.leave();
     this.go(this.program.nodes[this.id].next);
     return true;
   }
   choose(index: number): boolean {
     if (this.finished || !this.line?.choices[index]?.allowed) return false;
+    this.leave();
     this.go(this.firsts[index]);
     return true;
   }
@@ -197,13 +198,18 @@ export class Play {
   jumpTo(key: string): boolean {
     const id = this.program.keys.get(key);
     if (id === undefined) return false;
+    this.leave();
     this.finished = false;
     this.reason = '';
     this.stack = [];
     this.show(id, true);
     return true;
   }
-  /** Back to the line shown before, taking back what set lines did since. */
+  /** Leaving the line on screen: going back to it puts the variables back as they are now. */
+  private leave(): void {
+    if (this.history.length > 0) this.history[this.history.length - 1].mark = this.memory.mark();
+  }
+  /** Back to the line shown before, with the variables as they were when the conversation left it. */
   back(): boolean {
     if (!this.canGoBack) return false;
     const here = this.history.pop()!;
@@ -238,7 +244,7 @@ export class Play {
   }
   private truth(code: string, line: number): boolean {
     const result = evaluate(code, this.memory.values);
-    if (!result.ok) this.say(line, `${result.why}, so this counts as false here: ${code}`);
+    if (!result.ok) this.say(line, `${result.why}. Counted as false: ${code}`);
     return result.ok && truthy(result.value);
   }
   private fill(text: string, line: number): string {
@@ -251,7 +257,7 @@ export class Play {
       if (close < 0) return out + text.slice(from);
       const code = text.slice(open + 2, close).trim();
       const result = evaluate(code, this.memory.values);
-      if (!result.ok) this.say(line, `${result.why}, so it is left as written: {{${code}}}`);
+      if (!result.ok) this.say(line, `${result.why}. Left as written: {{${code}}}`);
       // What is left as written is made plain text, so its brackets are not read as anything.
       out += text.slice(from, open) + (result.ok ? toText(result.value) : `\\{\\{${code}\\}\\}`);
       from = close + 2;
@@ -261,7 +267,7 @@ export class Play {
     const old = this.memory.values.get(step.name);
     if (old === undefined) return this.say(step.line, `There is no variable named "${step.name}". Declare it with: var ${step.name} = 0`);
     const result = evaluate(step.code, this.memory.values);
-    if (!result.ok) return this.say(step.line, `${result.why}: set ${step.name} ${step.op} ${step.code}`);
+    if (!result.ok) return this.say(step.line, `${result.why}. Not done: set ${step.name} ${step.op} ${step.code}`);
     const value = step.op === '=' ? result.value : operate(step.op[0], old, result.value);
     if (value instanceof Error) return this.say(step.line, `${value.message}.`);
     const why = this.memory.refusal(step.name, value);
@@ -288,7 +294,7 @@ export class Play {
         if (this.show(id, true)) return;
         id = step.next;
       } else if (step.kind === 'mutation') {
-        this.say(step.line, `The preview has no game, so this is skipped: $> ${step.code}`, true);
+        this.say(step.line, `$> ${step.code}`, true);
         id = step.next;
       } else if (step.kind === 'set') {
         this.set(step);
