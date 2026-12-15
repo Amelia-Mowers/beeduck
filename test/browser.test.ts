@@ -730,3 +730,24 @@ test('browser: a dialogue starter opens a playable conversation and file search 
   await mia.until(mia.find('.row-main', 'intro.bdtalk'), 'Escape to clear the filter');
   await clean();
 });
+
+test('browser: a GDScript file is coloured, and a line that does not parse is marked', { skip }, async () => {
+  const SCRIPT = '@tool\nclass_name Abilities extends RefCounted\n\nsignal hit(amount: int)\nconst MAX := 9\n@export var power: float = 1.5\n\n\nfunc damage(level: int, bonus := 0) -> int:\n\t# Twice the level, and whatever the sword adds.\n\tif level > MAX and not is_instance_valid(self):\n\t\treturn 0\n\tvar move := &"slash"\n\tprint("hit %s" % move, $Sprite.position.x)\n\treturn level * 2 + bonus\n';
+  const made = await project('Scripted', { 'scripts/abilities.gd': SCRIPT });
+  const mia = await person('mia');
+  await mia.goto(`/app#/p/${made.id}/scripts/abilities.gd`);
+  const text = (selector: string): Promise<string[]> => mia.js(`[...document.querySelectorAll(${JSON.stringify(selector)})].map((e) => e.textContent)`);
+  await mia.until(`document.querySelector('.cm-content .ts-keyword')`, 'the script to be coloured');
+  const has = async (selector: string, words: string[]): Promise<void> => { const found = await text(`.cm-content ${selector}`); for (const word of words) assert.ok(found.includes(word), `${word} as ${selector}, among ${found.join(' ')}`); };
+  await has('.ts-keyword', ['func', 'var', 'return', 'if', 'and', 'extends', 'signal']);
+  await has('.ts-function', ['damage', 'print', 'hit']);
+  await has('.ts-type', ['Abilities', 'RefCounted', 'int', 'float']);
+  await has('.ts-parameter', ['level', 'bonus']);
+  await has('.ts-comment', ['# Twice the level, and whatever the sword adds.']);
+  await has('.ts-number', ['9', '1.5', '2']);
+  assert.equal(await mia.js(`document.querySelectorAll('.cm-lintRange-error').length`), 0);
+  if (process.env.BEEDUCK_SHOT_GD) writeFileSync(process.env.BEEDUCK_SHOT_GD, Buffer.from((await mia.send('Page.captureScreenshot')).data, 'base64'));
+  made.link.write('scripts/abilities.gd', SCRIPT.replace('return 0', 'return (0'));
+  await mia.until(`document.querySelector('.cm-lintRange-error, .cm-lint-marker-error')`, 'the unclosed bracket to be marked');
+  await mia.close();
+});

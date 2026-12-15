@@ -13,10 +13,11 @@ export async function buildGrammars(out) {
   await mkdir(out, { recursive: true });
   const index = [];
   for (const grammar of PACKAGED) {
-    await cp(join(modules, grammar.wasm), join(out, `${grammar.id}.wasm`));
-    const queries = await Promise.all(grammar.queries.map((file) => readFile(join(modules, file), 'utf8')));
+    const from = grammar.local ? join(web, 'grammars') : modules;
+    await cp(join(from, grammar.wasm), join(out, `${grammar.id}.wasm`));
+    const queries = await Promise.all(grammar.queries.map((file) => readFile(join(from, file), 'utf8')));
     await writeFile(join(out, `${grammar.id}.scm`), queries.join('\n'));
-    const injections = await Promise.all((grammar.injections ?? []).map((file) => readFile(join(modules, file), 'utf8')));
+    const injections = await Promise.all((grammar.injections ?? []).map((file) => readFile(join(from, file), 'utf8')));
     await writeFile(join(out, `${grammar.id}.injections.scm`), injections.join('\n'));
     index.push({ id: grammar.id, name: grammar.name });
   }

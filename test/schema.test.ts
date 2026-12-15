@@ -126,7 +126,7 @@ test('schema: positions survive escapes, nesting and odd spacing', () => {
 });
 
 test('schema: a type keeps its schema path only when it holds data and the path is a project path', () => {
-  const base = { id: 'enemy', name: 'Enemy', patterns: ['*.enemy'], grammar: 'json', live: true };
+  const base = { id: 'enemy', name: 'Enemy', patterns: ['*.enemy'], grammar: 'json' };
   assert.equal(cleanType({ ...base, format: 'json', schema: 'schemas/enemy.schema.json' })?.schema, 'schemas/enemy.schema.json');
   assert.equal(cleanType({ ...base, format: 'csv', schema: 'a.json' })?.schema, 'a.json');
   for (const bad of ['', '../outside.json', '/etc/passwd', 'a//b', 'a\\b', 'x'.repeat(201), 7, null]) assert.equal('schema' in cleanType({ ...base, format: 'json', schema: bad })!, false, String(bad));

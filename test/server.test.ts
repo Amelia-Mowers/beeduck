@@ -166,19 +166,19 @@ test('file types are a project setting, versioned, and travel in the manifest', 
   await served('data/stats.json', '{}');
   const before = (await call('GET', `/api/projects/${projectId}`, { cookie: mia })).data.project.version;
   assert.deepEqual(await kinds(), {
-    'bosses/final.enemy': ['', '', false], // nothing matches: plain text, not live
+    'bosses/final.enemy': ['', '', true], // nothing matches: plain text
     'data/stats.json': ['json', 'json', true],
     'dialogue/intro.txt': ['text', '', true],
-    'scripts/player.gd': ['gdscript', '', false],
+    'scripts/player.gd': ['gdscript', '', true],
   });
 
   // A custom type: JSON underneath, whatever the file is called.
   const { DEFAULT_TYPES } = await import('../shared/filetypes.ts');
-  client.setTypes([{ id: 'enemy', name: 'Enemy stats', patterns: ['*.enemy'], grammar: 'json', format: 'json', live: true }, ...DEFAULT_TYPES]);
+  client.setTypes([{ id: 'enemy', name: 'Enemy stats', patterns: ['*.enemy'], grammar: 'json', format: 'json' }, ...DEFAULT_TYPES]);
   await eventually(async () => assert.deepEqual((await kinds())['bosses/final.enemy'], ['enemy', 'json', true]));
   const after = (await call('GET', `/api/projects/${projectId}`, { cookie: mia })).data.project.version;
   assert.equal(after, before + 1, 'changing types makes a new version');
-  assert.deepEqual((await kinds(`?version=${before}`))['bosses/final.enemy'], ['', '', false], 'old versions keep their types');
+  assert.deepEqual((await kinds(`?version=${before}`))['bosses/final.enemy'], ['', '', true], 'old versions keep their types');
 
   // One file can be given a type that its name does not suggest.
   client.setFileType('dialogue/intro.txt', 'markdown');
@@ -188,8 +188,8 @@ test('file types are a project setting, versioned, and travel in the manifest', 
   assert.deepEqual((await kinds())['data/stats.json'], ['json', 'json', true], 'a choice of an unknown type is ignored');
 
   // A table that does not validate counts as the defaults.
-  client.setTypes([{ id: 'Bad Id', name: 'x', patterns: ['*'], grammar: '', format: 'json', live: true }]);
-  await eventually(async () => assert.deepEqual((await kinds())['bosses/final.enemy'], ['', '', false]));
+  client.setTypes([{ id: 'Bad Id', name: 'x', patterns: ['*'], grammar: '', format: 'json' }]);
+  await eventually(async () => assert.deepEqual((await kinds())['bosses/final.enemy'], ['', '', true]));
   assert.deepEqual((await kinds())['data/stats.json'], ['json', 'json', true]);
   client.doc.getMap('settings').delete('types');
   client.setFileType('dialogue/intro.txt', null);
@@ -575,4 +575,10 @@ test('raw requests are rate limited per token', async () => {
   const auth = { authorization: `Bearer ${token}` };
   const statuses = await Promise.all(Array.from({ length: 180 }, () => call('GET', `/raw/${projectId}/manifest`, { headers: auth }).then((r) => r.status)));
   assert.ok(statuses.includes(429));
+});
+
+test('a game takes every file live but the ones the engine loads itself', async () => {
+  const { takenLive } = await import('../shared/filetypes.ts');
+  assert.deepEqual(['notes', 'a/b.gd', 'x.weird', 'data/items.csv'].map(takenLive), [true, true, true, true]);
+  assert.deepEqual(['main.tscn', 'a/Player.cs', 'fx/glow.gdshader', 'theme.TRES', 'a.b/c.res'].map(takenLive), [false, false, false, false, false]);
 });

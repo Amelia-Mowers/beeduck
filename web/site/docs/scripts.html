@@ -44,16 +44,14 @@ func attack(enemy: Node) -&gt; void:
     enemy.health -= abilities.damage(7, level)</code></pre>
     <p>Change <code>level * 2</code> to <code>level * 3</code> in the browser. The next attack in the running game uses the new line. Nothing is restarted, and <code>abilities</code> is the same object as before.</p>
 
-    <h2 id="live">Turning live scripts on</h2>
-    <p>Out of the box, <code>load_script()</code> gives the copy in your game folder, as Godot would load any script. It gives the project’s text, changing as it is edited, when both of these hold:</p>
-    <ul>
-      <li>The project marks its GDScript type <b>live</b>, in the app’s File types panel.</li>
-      <li>The game is run from the Godot editor, connected, with a cloud source.</li>
-    </ul>
+    <p>The editor colours GDScript and marks a line that does not parse as you type. What only Godot can tell, such as a name that does not exist, comes from the running game: see <a href="#edits">what an edit does</a>.</p>
+
+    <h2 id="live">When a script is live</h2>
+    <p>There is nothing to turn on. <code>load_script()</code> gives the project’s text, changing as it is edited, whenever the game is run from the Godot editor, connected, with a cloud source. Otherwise it gives the copy in your game folder, as Godot would load any script.</p>
     <p>An exported game, debug or release, always reads the local copy. <code>BeeDuck.scripts_are_live()</code> says which it is in this run.</p>
 
     <h2 id="trust">Who you are trusting</h2>
-    <p>Marking scripts live is the decision you make when you give someone push access to your repository: everyone who can edit the project can then change code that runs on teammates’ computers when they play the game. The app says so where editors are added.</p>
+    <p>Adding someone who can edit the project is the decision you make when you give someone push access to your repository: everyone who can edit the project can change code that runs on teammates’ computers when they play the game. The app says so where editors are added.</p>
     <table>
       <tr><th>To turn live scripts off</th><th>Set</th></tr>
       <tr><td>On one computer</td><td><code>BEEDUCK_SCRIPTS=off</code> in its environment.</td></tr>

@@ -176,8 +176,9 @@ The first admin is named from outside the site: on Cloudflare with the
 - A project is a folder tree of text files, synced live between everyone who
   has it open, with shared cursors.
 - File types are a project setting, not something read off the file name. A
-  type says which grammar highlights a file, whether its contents are data
-  (JSON or CSV) and whether a running game takes changes to it. Types match
+  type says which grammar highlights a file and whether its contents are data
+  (JSON or CSV). A game in development takes changes to every file but the
+  ones the engine loads itself (scenes, resources, shaders, C#). Types match
   files by pattern (`*.enemy`), and one file can be given a type directly. So a
   `.enemy` file can be JSON underneath, and the game reads it as properties.
   See [File types and grammars](#file-types-and-grammars).
@@ -220,11 +221,13 @@ whatever its name. The table is synced and versioned with the project, and
 `/raw/<project>/manifest` reports each file's `type`, `format` and `live`, so
 the command-line tool and the Godot addon never guess from a file name.
 
-Grammars shipped: C#, CSS, HTML, JavaScript, JSON, Lua, Python, TOML,
-TypeScript and YAML. A grammar is two files, a compiled Tree-sitter parser
-(`.wasm`) and a highlight query (`.scm`). Each one here is taken unchanged
-from an npm package that publishes both; to add a language, add a line to
-`web/grammars.mjs` and run `npm run build`. `npm test` loads every grammar,
+Grammars shipped: C#, CSS, GDScript, HTML, JavaScript, JSON, Lua, Python,
+TOML, TypeScript and YAML. A grammar is two files, a compiled Tree-sitter parser
+(`.wasm`) and a highlight query (`.scm`). Each one but GDScript is taken
+unchanged from an npm package that publishes both; to add such a language,
+add a line to `web/grammars.mjs` and run `npm run build`. GDScript's package
+publishes only the parser's source, so `web/grammars/gdscript/` holds that
+source compiled as it is (`build.sh`) and a highlight query written here. `npm test` loads every grammar,
 compiles its query and parses a sample.
 
 A language embedded in another is highlighted too, and gets error marks:
@@ -544,19 +547,15 @@ The full description is on the site: `web/site/docs/dialogue.html`.
 ### Scripts from the project (addon 0.2.0)
 
 `BeeDuck.load_script("scripts/abilities.gd")` returns a GDScript file of the
-project. It is the cloud's text, swapped in while the game runs, when both
-of these hold; otherwise it is the committed copy, loaded as Godot loads any
-script:
-
-- the project marks the GDScript type live (File types panel);
-- the game is a debug build.
+project. It is the cloud's text, swapped in while the game runs, in a debug
+build; otherwise it is the committed copy, loaded as Godot loads any script.
 
 The trust asked for is the trust a repository asks for: whoever can edit the
 project can change code that runs on teammates' computers, as whoever can push
-can. The app says so where editors are added and where a script type is marked
-live. A computer opts out with `BEEDUCK_SCRIPTS=off`, a game with the project
+can. The app says so where editors are added. A computer opts out with `BEEDUCK_SCRIPTS=off`, a game with the project
 setting `beeduck/live_scripts = false`. (Addon 0.2.0 instead asked each
-computer to allow scripts; 0.3.0 removed that switch.)
+computer to allow scripts; 0.3.0 removed that switch. Until December 2026 a
+project also had to mark its GDScript type live; now every type is.)
 
 Where scripts are not live they are never downloaded. When a
 live script changes, the new text is compiled on its own first. If it compiles,
