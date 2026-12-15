@@ -19,13 +19,14 @@ test('talk in Godot: the same cases, and conversations that keep their place thr
   const lines = ran.stdout.split('\n').filter((l) => l.startsWith('BD|')).map((l) => JSON.parse(l.slice(3)));
   assert.doesNotMatch(ran.stderr, /SCRIPT ERROR|Parse Error/, ran.stderr);
 
-  const cases = JSON.parse(readFileSync(casesPath, 'utf8')) as { name: string; sections?: unknown; problems: number; says?: string }[];
-  const parsed = lines.find((l) => l.kind === 'cases')?.parsed as { sections: unknown; problems: string[] }[];
+  const cases = JSON.parse(readFileSync(casesPath, 'utf8')) as { name: string; sections?: unknown; vars?: unknown; problems: number; says?: string }[];
+  const parsed = lines.find((l) => l.kind === 'cases')?.parsed as { sections: unknown; vars: unknown; problems: string[] }[];
   assert.ok(parsed, `the probe said nothing:\n${ran.stdout}\n${ran.stderr}`);
   cases.forEach((entry, i) => {
     assert.equal(parsed[i].problems.length, entry.problems, `${entry.name}: ${JSON.stringify(parsed[i].problems)}`);
     if (entry.says) assert.ok(parsed[i].problems.some((message) => message.includes(entry.says!)), `${entry.name}: ${JSON.stringify(parsed[i].problems)}`);
     if (entry.sections) assert.deepEqual(parsed[i].sections, entry.sections, entry.name);
+    if (entry.vars) assert.deepEqual(parsed[i].vars, entry.vars, entry.name);
   });
 
   // The example box: a line with choices (its BBCode rendered), a choice taken, the accept key, and the end.
@@ -40,7 +41,7 @@ test('talk in Godot: the same cases, and conversations that keep their place thr
     // ...then pressing on shows the rest, reaching the marks left, and stays on the line.
     { kind: 'box', what: 'whole', text: 'One two. Three four.', shown: -1, reached: ['wait', 'ping', 'late'], writing: false, buttons: true, on: 'One [wave]two[/wave]. Three four.' },
     // A styled property draws as its BBCode; an unknown one shows as written; a save holds the file and the place.
-    { kind: 'box', what: 'styled', text: 'psst x [nope]y[/nope] [z]', place: ['path', 'position'], resumed: false, button: 'Go.' },
+    { kind: 'box', what: 'styled', text: 'psst x [nope]y[/nope] [z]', place: ['memory', 'path', 'position'], resumed: false, button: 'Go.' },
     { kind: 'box', what: 'freed', problem: ['this dialogue line 1: "main" was given to this conversation, but the object has since been freed. Register it again when it is made, or call BeeDuck.unregister_name("main").'] },
   ], boxed.stdout + boxed.stderr);
 

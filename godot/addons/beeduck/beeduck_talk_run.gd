@@ -54,20 +54,37 @@ var _start_keys: Array
 var _id: int = -1
 var _choice_firsts: Array = []
 var _busy: bool = false
+var _history: Array = []   # the lines shown, oldest first: { key, stack, mark }, mark being the point in memory's record
+var _backing: bool = false
+## True when [method back] has an earlier line to go to.
+var can_go_back: bool:
+	get:
+		return not finished and _history.size() >= 2
 var _stale: bool = false
 var _begun: bool = false
 
 
 ## Resolves the names an expression uses: this conversation's own, then the
-## registered ones, then autoloads.
+## project's variables, then the registered ones, then autoloads.
 class Lookup extends RefCounted:
 	var locals: Dictionary = {}
+	## For a set line: variables and nothing else.
+	var variables_only: bool = false
 	var missing: Array = []
 	## Names that were given, but for an object that has since been freed.
 	var gone: Array = []
 
 	func _get(property: StringName) -> Variant:
 		var name := String(property)
+		# True in the editor's preview, false here: for a condition the preview cannot judge by itself.
+		if name == "preview":
+			return false
+		if (variables_only or not locals.has(name)) and BeeDuckTalk.memory.has(name):
+			return BeeDuckTalk.memory.value(name)
+		if variables_only:
+			if name != "script":
+				missing.append(name)
+			return null
 		for given: Dictionary in [locals, BeeDuckTalk.registered]:
 			if given.has(name):
 				if typeof(given[name]) == TYPE_OBJECT and not is_instance_valid(given[name]):
@@ -101,6 +118,7 @@ func begin() -> void:
 		return
 	_begun = true
 	talk._runs.append(weakref(self))
+	BeeDuckTalk.memory.changed.connect(_on_memory)
 	if not _start_keys.is_empty():
 		var keys: Array = _start_keys.duplicate()
 		var key: String = keys.pop_back()
@@ -159,6 +177,31 @@ func jump_to(key: String) -> bool:
 	return true
 
 
+## Go back to the line shown before this one. Every change to a variable made
+## since then is taken back, whoever made it; what [code]$>[/code] lines did to the game is
+## not. False if there is no earlier line, or the run is waiting or over.
+func back() -> bool:
+	if finished or waiting or _busy or _history.size() < 2:
+		return false
+	_busy = true
+	var here: Dictionary = _history.pop_back()
+	# An earlier line that was deleted since is passed over.
+	while _history.size() > 1 and not _program["keys"].has(_history.back()["key"]):
+		_history.pop_back()
+	var to: Dictionary = _history.back()
+	if not _program["keys"].has(to["key"]):
+		_history.append(here)
+		_busy = false
+		return false
+	BeeDuckTalk.memory.undo_to(to["mark"])
+	_stack = to["stack"].duplicate()
+	_busy = false
+	_backing = true
+	_show(_program["keys"][to["key"]], false)
+	_backing = false
+	return true
+
+
 ## End the conversation now.
 func stop(reason: String = "") -> void:
 	_end(reason)
@@ -189,6 +232,8 @@ func _end(reason: String) -> void:
 	_set_waiting(false)
 	if talk.changed.is_connected(_on_changed):
 		talk.changed.disconnect(_on_changed)
+	if BeeDuckTalk.memory.changed.is_connected(_on_memory):
+		BeeDuckTalk.memory.changed.disconnect(_on_memory)
 	if _begun:
 		talk.run_moved.emit("")
 	ended.emit(reason)
@@ -215,6 +260,9 @@ func _go(id: int) -> void:
 				id = node["next"]  # choices that are all hidden: nothing to stop for
 			"mutation":
 				await _mutate(node["code"], node["line"])
+				id = node["next"]
+			"set":
+				_set_variable(node)
 				id = node["next"]
 			"if":
 				var chosen: int = node["next"]
@@ -269,6 +317,10 @@ func _show(id: int, again: bool) -> bool:
 		if not same:
 			line_changed.emit(line)
 	else:
+		if not _backing:
+			_history.append({ "key": line["key"], "stack": _stack.duplicate(), "mark": BeeDuckTalk.memory.mark() })
+			if _history.size() > 500:
+				_history.pop_front()
 		line_shown.emit(line)
 		talk.run_moved.emit(line["key"])
 	return true
@@ -339,11 +391,58 @@ func _eval(code: String, at: int) -> Array:
 		if not _names.gone.is_empty():
 			_fail("\"%s\" was given to this conversation, but the object has since been freed. Register it again when it is made, or call BeeDuck.unregister_name(\"%s\")." % [_names.gone[0], _names.gone[0]], at)
 		elif not _names.missing.is_empty():
-			_fail("\"%s\" is not a name this conversation knows. Pass it to start(), register it with BeeDuck.register_name(\"%s\", ...), or make it an autoload." % [_names.missing[0], _names.missing[0]], at)
+			if _names.variables_only:
+				_fail("A set line works with variables only, and \"%s\" is not one. To change the game, use $>." % _names.missing[0], at)
+			else:
+				_fail("\"%s\" is not a name this conversation knows. Declare it as a variable (var %s = 0), pass it to start(), register it with BeeDuck.register_name(\"%s\", ...), or make it an autoload." % [_names.missing[0], _names.missing[0], _names.missing[0]], at)
 		else:
 			_fail("\"%s\" failed: %s" % [code, expression.get_error_text()], at)
 		return [false, null]
 	return [true, value]
+
+
+## Carry out a set line: a change to one of the project's variables, worked out from variables alone.
+func _set_variable(node: Dictionary) -> void:
+	var memory: BeeDuckMemory = BeeDuckTalk.memory
+	var name: String = node["name"]
+	if not memory.has(name):
+		_fail(memory.refusal(name, null), node["line"])
+		return
+	_names.variables_only = true
+	var result: Array = _eval(node["code"], node["line"])
+	_names.variables_only = false
+	if not result[0]:
+		return
+	if not _names.missing.is_empty():
+		_fail("A set line works with variables only, and \"%s\" is not one. To change the game, use $>." % _names.missing[0], node["line"])
+		return
+	var value: Variant = result[1]
+	if node["op"] != "=":
+		var old: Variant = memory.value(name)
+		if not ((old is String and value is String and node["op"] == "+=") or ((old is int or old is float) and (value is int or value is float))):
+			_fail("%s does not work between %s and %s." % [node["op"], str(old), str(value)], node["line"])
+			return
+		if (node["op"] == "/=" or node["op"] == "%=") and value is int and old is int and value == 0:
+			_fail("Division by zero.", node["line"])
+			return
+		match node["op"]:
+			"+=": value = old + value
+			"-=": value = old - value
+			"*=": value = old * value
+			"/=": value = old / value
+			"%=": value = old % value
+	var why: String = memory.refusal(name, value)
+	if why != "":
+		_fail(why, node["line"])
+		return
+	memory.set_value(name, value)
+
+
+## A variable changed, by the game or the editor: what is on screen may read differently now.
+func _on_memory(_name: String, _value: Variant) -> void:
+	if finished or _busy or line.is_empty() or _id < 0:
+		return
+	_show(_id, true)
 
 
 ## Wait for a value that is a function still running, holding the conversation meanwhile.
@@ -381,7 +480,10 @@ func _mutate(code: String, at: int) -> void:
 				return
 			key = index[1]
 	elif not _names.locals.has(key):
-		_fail("\"%s\" cannot be set here. Set something inside an object, as in guard.trust = 1, or pass \"%s\" to start()." % [key, key], at)
+		if BeeDuckTalk.memory.has(key):
+			_fail("\"%s\" is a variable: change it with \"set %s\", so the change can be undone." % [key, code], at)
+		else:
+			_fail("\"%s\" cannot be set here. Declare it as a variable (var %s = 0) and change it with set, set something inside an object, as in guard.trust = 1, or pass \"%s\" to start()." % [key, key, key], at)
 		return
 	if owner == null or (owner is Object and not is_instance_valid(owner)):
 		_fail("\"%s\" is nothing, so nothing in it can be set." % target.get("owner", ""), at)
@@ -425,8 +527,11 @@ func _adopt() -> void:
 	if _program["keys"].has(key):
 		_show(_program["keys"][key], true)
 		return
-	# The line on screen was deleted: back to the nearest line before it that is still there,
-	# or on to the next one if it was the first of its section.
+	# The line on screen was deleted. If the line shown before it is still there, go back to that,
+	# taking back the changes to variables made since: they happen again on the way forward.
+	if _history.size() >= 2 and _program["keys"].has(_history[-2]["key"]) and back():
+		return
+	# Otherwise the nearest line before it in the file that is still there, or the next one if it was the first of its section.
 	var order: Array = old["order"]
 	var at: int = -1
 	for i: int in order.size():

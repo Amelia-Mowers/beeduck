@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { applyEdits, keyEdits, keysIn, newKey, parse, validKey, withoutKeys, type Node } from '../shared/talk.ts';
 
-type Case = { name: string; text: string; sections?: unknown; problems: number; says?: string };
+type Case = { name: string; text: string; sections?: unknown; vars?: unknown; problems: number; says?: string };
 const cases = JSON.parse(readFileSync(new URL('./talk-cases.json', import.meta.url), 'utf8')) as Case[];
 
 /** The tree without line numbers, which the cases leave out. */
@@ -21,6 +21,7 @@ for (const entry of cases) {
     assert.equal(talk.problems.length, entry.problems, JSON.stringify(talk.problems));
     if (entry.says) assert.ok(talk.problems.some((problem) => problem.message.includes(entry.says!)), JSON.stringify(talk.problems));
     if (entry.sections) assert.deepEqual(bare(talk.sections), entry.sections);
+    if (entry.vars) assert.deepEqual(talk.vars.map((found) => ({ name: found.name, value: typeof found.value === 'object' ? found.value.n : found.value })), entry.vars);
     for (const problem of talk.problems) assert.ok(problem.from >= 0 && problem.to > problem.from && problem.from <= entry.text.length);
   });
 }

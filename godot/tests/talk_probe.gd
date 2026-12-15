@@ -45,7 +45,7 @@ func _ready() -> void:
 	var parsed: Array = []
 	for case: Dictionary in cases:
 		var result: Dictionary = Parser.parse(case["text"])
-		parsed.append({ "sections": _strip(result["sections"]), "problems": result["problems"].map(func(p: Dictionary) -> String: return p["message"]) })
+		parsed.append({ "vars": _strip(result["vars"]), "sections": _strip(result["sections"]), "problems": result["problems"].map(func(p: Dictionary) -> String: return p["message"]) })
 	print("BD|", JSON.stringify({ "kind": "cases", "parsed": parsed }))
 
 	var plays: Array = JSON.parse_string(FileAccess.get_file_as_string(OS.get_environment("TALK_PLAYS")))
@@ -59,6 +59,7 @@ func _play(play: Dictionary) -> void:
 	said = []
 	choice_tags = []
 	var guard := Guard.new()
+	BeeDuckTalk.memory = BeeDuckMemory.new()
 	var talk := BeeDuckTalk.from_text(play["text"])
 	BeeDuckTalk.registered = { "world": guard } if play.get("register", false) else {}
 	var names: Dictionary = { "guard": guard, "seen": 0 } if play.get("names", true) else {}
@@ -84,6 +85,12 @@ func _play(play: Dictionary) -> void:
 	for step: Variant in play.get("steps", []):
 		if step is String and step == "advance":
 			said.append(["advance", run.advance()])
+		elif step is String and step == "back":
+			said.append(["back", run.back()])
+		elif step is Dictionary and step.has("memory"):
+			# The game changes a variable itself.
+			for name: String in step["memory"]:
+				BeeDuckTalk.memory.set(name, int(step["memory"][name]) if step["memory"][name] is float else step["memory"][name])
 		elif step is String and step == "position":
 			said.append(["position", run.position])
 		elif step is String and step == "settle":
@@ -95,4 +102,4 @@ func _play(play: Dictionary) -> void:
 			said.append(["edit", talk.set_text(step["edit"])])
 		elif step is Dictionary and step.has("wait"):
 			await get_tree().create_timer(step["wait"]).timeout
-	print("BD|", JSON.stringify({ "kind": "play", "name": play["name"], "said": said, "trust": guard.trust, "gold": guard.gold, "flags": guard.flags, "log": guard.log, "seen": names.get("seen"), "choice_tags": choice_tags, "expression_problems": talk.expression_problems() }))
+	print("BD|", JSON.stringify({ "kind": "play", "name": play["name"], "said": said, "trust": guard.trust, "gold": guard.gold, "flags": guard.flags, "log": guard.log, "seen": names.get("seen"), "choice_tags": choice_tags, "memory": BeeDuckTalk.memory.save(), "expression_problems": talk.expression_problems() }))

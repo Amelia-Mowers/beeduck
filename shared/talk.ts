@@ -24,6 +24,8 @@
 // the server (writing keys). The game has its own parser, held to the same
 // cases in test/talk-cases.json.
 
+import { evaluate, gameNames, literal, type Value } from './talk-expr.ts';
+
 const LETTERS = 'bcdfghjkmnpqrstvwxz';
 const DIGITS = '23456789';
 const ALPHABET = LETTERS + DIGITS;
@@ -53,7 +55,7 @@ export type SpanKind = 'key' | 'comment' | 'section' | 'speaker' | 'tag' | 'code
 /** A stretch of a line to colour, in offsets from the start of the text. */
 export type Span = { from: number; to: number; kind: SpanKind };
 export type Problem = { from: number; to: number; message: string };
-export type LineKind = 'blank' | 'comment' | 'section' | 'line' | 'choice' | 'jump' | 'if' | 'elif' | 'else' | 'mutation';
+export type LineKind = 'blank' | 'comment' | 'section' | 'line' | 'choice' | 'jump' | 'if' | 'elif' | 'else' | 'mutation' | 'var' | 'set';
 
 /** One line of the file as written. Offsets count from the start of the text. */
 export type TalkLine = {
@@ -76,6 +78,10 @@ export type TalkLine = {
   text?: string;
   tags?: string[];
   code?: string;
+  /** On a var: the value it starts from. */
+  value?: Value;
+  /** On a set: =, +=, -=, *=, /= or %=. */
+  op?: string;
   /** On a choice: the condition for it to be there at all. */
   show?: string;
   target?: string;
@@ -91,9 +97,12 @@ export type Node =
   | { kind: 'choices'; choices: Choice[]; line: number }
   | { kind: 'if'; branches: { code: string | null; body: Node[]; line: number }[]; line: number }
   | { kind: 'mutation'; code: string; line: number }
+  | { kind: 'set'; name: string; op: string; code: string; line: number }
   | ({ kind: 'jump' } & Jump);
 export type Section = { name: string; line: number; body: Node[] };
-export type Talk = { sections: Section[]; problems: Problem[]; lines: TalkLine[] };
+/** A variable a file declares: `var gold = 10`. Variables belong to the whole project. */
+export type Var = { name: string; value: Value; line: number };
+export type Talk = { sections: Section[]; vars: Var[]; problems: Problem[]; lines: TalkLine[] };
 
 /** Read one line. `from` is where it starts in the whole text. */
 export function readLine(raw: string, number: number, from: number, problems: Problem[] = []): TalkLine {
@@ -197,6 +206,28 @@ export function readLine(raw: string, number: number, from: number, problems: Pr
     span(0, 2, 'keyword');
     span(body.length - found[1].length, found[1].length, 'code');
     if (line.code === '') problem('This $> has nothing after it to do');
+  } else if ((found = /^var\s+([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)\s*(.*)$/.exec(body))) {
+    // A variable of the project, and the plain value it starts from.
+    line.kind = 'var';
+    line.name = found[1];
+    line.code = found[2];
+    span(0, 3, 'keyword');
+    span(body.indexOf(found[1], 3), found[1].length, 'target');
+    span(body.length - found[2].length, found[2].length, 'code');
+    const value = literal(found[2]);
+    if (found[1] === 'preview') problem('"preview" is taken: it is true in the editor\'s preview and false in the game');
+    else if (value === null) problem('A variable starts from a plain value: a number, true, false or "text"', body.length - found[2].length, found[2].length);
+    else line.value = value;
+  } else if ((found = /^set\s+([A-Za-z_][A-Za-z0-9_]*)\s*(=(?!=)|[-+*/%]=)\s*(.*)$/.exec(body))) {
+    // A change to a variable. Unlike $>, it can be undone, and the preview can do it too.
+    line.kind = 'set';
+    line.name = found[1];
+    line.op = found[2];
+    line.code = found[3];
+    span(0, 3, 'keyword');
+    span(body.indexOf(found[1], 3), found[1].length, 'target');
+    span(body.length - found[3].length, found[3].length, 'code');
+    if (line.code === '') problem('This set has no value after it');
   } else if (body === '-' || body.startsWith('- ')) {
     line.kind = 'choice';
     span(0, 1, 'keyword');
@@ -286,8 +317,15 @@ export function parse(text: string): Talk {
   const inlineJumps: [Choice, Jump][] = [];
   const at = (line: TalkLine, message: string): void => { problems.push({ from: line.keyTo, to: Math.max(line.to, line.keyTo + 1), message }); };
 
+  const vars: Var[] = [];
   for (const line of lines) {
     if (line.kind === 'blank' || line.kind === 'comment') continue;
+    if (line.kind === 'var') {
+      // Wherever it is written, a variable is declared for the whole project: it is not a step of the conversation.
+      if (vars.some((other) => other.name === line.name)) at(line, `There is already a variable named ${line.name}`);
+      else if (line.value !== undefined) vars.push({ name: line.name!, value: line.value, line: line.number });
+      continue;
+    }
     if (line.kind === 'section') {
       if (line.indent > 0) at(line, 'A section starts at the left edge, with no indentation');
       section = { name: line.name ?? '', line: line.number, body: [] };
@@ -332,6 +370,9 @@ export function parse(text: string): Talk {
       case 'mutation':
         body.push({ kind: 'mutation', code: line.code ?? '', line: line.number });
         break;
+      case 'set':
+        body.push({ kind: 'set', name: line.name ?? '', op: line.op ?? '=', code: line.code ?? '', line: line.number });
+        break;
       case 'if': {
         const branch = { code: line.code ?? '', body: [] as Node[], line: line.number };
         body.push({ kind: 'if', branches: [branch], line: line.number });
@@ -363,7 +404,7 @@ export function parse(text: string): Talk {
     problems.push({ from: span.from, to: span.to, message: `There is no section named ${line.target} in this file` });
   }
   problems.sort((a, b) => a.from - b.from);
-  return { sections, problems, lines };
+  return { sections, vars, problems, lines };
 }
 
 /** Whether a line of this kind is something a conversation can be stopped on or come back to, and so carries a key. */
@@ -436,4 +477,29 @@ export function applyEdits(text: string, edits: Edit[]): string {
 export function withoutKeys(text: string): string {
   return text.split('\n').map((raw) => raw.replace(/^([ \t]*)\[([bcdfghjkmnpqrstvwxz2-9]{6})\] ?/, (whole, indent: string, key: string) => (validKey(key) ? indent : whole))
     .replace(KEY_ANYWHERE, (whole, key: string) => (validKey(key) ? '' : whole))).join('\n');
+}
+
+/**
+ * What is wrong with how a file uses variables, which takes knowing the whole project's:
+ * `declared` is every variable of the project with the file that declares it.
+ */
+export function variableProblems(talk: Talk, path: string, declared: ReadonlyMap<string, { value: Value; path: string }>): Problem[] {
+  const problems: Problem[] = [];
+  const starts = new Map([...declared].map(([name, found]) => [name, found.value]));
+  const at = (line: TalkLine, message: string): void => { problems.push({ from: line.keyTo, to: Math.max(line.to, line.keyTo + 1), message }); };
+  for (const line of talk.lines) {
+    const name = line.name ?? '';
+    if (line.kind === 'var' && declared.has(name) && declared.get(name)!.path !== path) at(line, `${name} is already declared in ${declared.get(name)!.path}. A variable belongs to the whole project, so it is declared once.`);
+    else if (line.kind === 'set') {
+      if (!declared.has(name)) at(line, `There is no variable named ${name}. Declare it with: var ${name} = 0`);
+      const games = gameNames(line.code ?? '', starts);
+      const read = evaluate(line.code ?? '', starts);
+      if (games.length > 0) at(line, `A set line works with variables only, and "${games[0]}" is not one. To change the game, use $>.`);
+      else if (!read.ok && /not expected|missing|never closed|cannot read|needs an "else"/.test(read.why)) at(line, read.why);
+    } else if (line.kind === 'mutation') {
+      const set = /^([A-Za-z_][A-Za-z0-9_]*)\s*(?:=(?!=)|[-+*/%]=)/.exec(line.code ?? '');
+      if (set && declared.has(set[1])) at(line, `${set[1]} is a variable: change it with "set ${line.code}", so the change can be undone.`);
+    }
+  }
+  return problems;
 }

@@ -30,12 +30,16 @@ var letters_per_second: float = 40.0
 ## [code]box.styles["whisper"] = "[i][color=gray]"[/code] draws [code][whisper]psst[/whisper][/code] grey and slanted.
 ## A property that is neither here nor BBCode shows in the box as written, brackets and all.
 var styles: Dictionary = {}
+## Show a Back button, to step back through the lines while trying a conversation out.
+## On in debug builds. Variables go back with it; what [code]$>[/code] lines did to the game does not.
+var allow_back: bool = OS.is_debug_build()
 
 var _panel: PanelContainer
 var _speaker: Label
 var _text: RichTextLabel
 var _choices: VBoxContainer
 var _hint: Label
+var _back: Button
 var _can_choose: bool = false
 var _writing: bool = false
 var _written: float = 0.0
@@ -75,10 +79,22 @@ func _init() -> void:
 	column.add_child(_text)
 	_choices = VBoxContainer.new()
 	column.add_child(_choices)
+	var foot := HBoxContainer.new()
+	column.add_child(foot)
+	_back = Button.new()
+	_back.text = "◀ Back"
+	_back.flat = true
+	_back.focus_mode = Control.FOCUS_NONE
+	_back.modulate = Color(1, 1, 1, 0.6)
+	_back.pressed.connect(func() -> void:
+		if run != null:
+			run.back())
+	foot.add_child(_back)
 	_hint = Label.new()
+	_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_hint.modulate = Color(1, 1, 1, 0.5)
-	column.add_child(_hint)
+	foot.add_child(_hint)
 
 
 ## Show a conversation, from its first line to its end.
@@ -112,16 +128,21 @@ func _bbcode(parts: Array) -> String:
 	return out
 
 
-## Where the conversation is, to keep in a save file: the file and the place in it. Empty when nothing is playing.
+## What to keep in a save file: the project's variables, and where the conversation is (the
+## file and the place in it) when one is playing.
 func save_place() -> Dictionary:
-	if run == null or run.finished or run.line.is_empty():
-		return {}
-	return { "path": run.talk.path, "position": run.position }
+	var saved: Dictionary = { "memory": BeeDuckTalk.memory.save() }
+	if run != null and not run.finished and not run.line.is_empty():
+		saved.merge({ "path": run.talk.path, "position": run.position })
+	return saved
 
 
 ## Pick a conversation up from what [method save_place] gave. [param names] as for [method BeeDuckTalk.start].
-## False if nothing was saved, or it was a dialogue made from text and not a file.
+## The variables are put back first. False if no conversation was playing when it was saved,
+## or it was a dialogue made from text and not a file.
 func resume(saved: Dictionary, names: Dictionary = {}) -> bool:
+	if saved.get("memory") is Dictionary:
+		BeeDuckTalk.memory.restore(saved["memory"])
 	if str(saved.get("path", "")) == "" or not saved.get("position") is Array or saved["position"].is_empty():
 		return false
 	play(BeeDuck.open_dialogue(saved["path"]).start_at(saved["position"], names))
@@ -157,6 +178,7 @@ func _show(line: Dictionary, write: bool) -> void:
 			button.grab_focus.call_deferred()
 			break
 	_panel.visible = true
+	_back.visible = allow_back and run.can_go_back
 	if not _writing:
 		_stops = [] if not write else _stops
 		_finish()

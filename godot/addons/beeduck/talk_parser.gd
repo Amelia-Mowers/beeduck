@@ -22,6 +22,11 @@ const DIGITS := "23456789"
 static var _name: RegEx = RegEx.create_from_string("^[A-Za-z_][A-Za-z0-9_]*$")
 static var _jump: RegEx = RegEx.create_from_string("^=>(<?)\\s*(.*)$")
 static var _condition: RegEx = RegEx.create_from_string("^(if|elif)(?:\\s+(.*))?$")
+static var _var: RegEx = RegEx.create_from_string("^var\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*=(?!=)\\s*(.*)$")
+static var _set: RegEx = RegEx.create_from_string("^set\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(=(?!=)|[-+*/%]=)\\s*(.*)$")
+static var _whole: RegEx = RegEx.create_from_string("^-?\\d+$")
+static var _fraction: RegEx = RegEx.create_from_string("^-?\\d+\\.\\d+$")
+static var _quoted: RegEx = RegEx.create_from_string("^\"(?:[^\"\\\\]|\\\\.)*\"$")
 static var _mutation: RegEx = RegEx.create_from_string("^\\$>\\s*(.*)$")
 static var _inline_jump: RegEx = RegEx.create_from_string("\\s=>(<?)\\s*(\\S*)\\s*$")
 static var _inline_if: RegEx = RegEx.create_from_string("\\s*\\[(if|show_if)(?:\\s+([^\\]]*))?\\]\\s*$")
@@ -102,6 +107,29 @@ static func read_line(raw: String, number: int, problems: Array) -> Dictionary:
 		if line["code"] == "":
 			problem.call("This $> has nothing after it to do")
 		return line
+	found = _var.search(body)
+	if found:
+		# A variable of the project, and the plain value it starts from.
+		line["kind"] = "var"
+		line["name"] = found.get_string(1)
+		var value: Variant = literal(found.get_string(2))
+		if line["name"] == "preview":
+			problem.call("\"preview\" is taken: it is true in the editor's preview and false in the game")
+		elif value == null:
+			problem.call("A variable starts from a plain value: a number, true, false or \"text\"")
+		else:
+			line["value"] = value
+		return line
+	found = _set.search(body)
+	if found:
+		# A change to a variable. Unlike $>, it can be undone, and the preview can do it too.
+		line["kind"] = "set"
+		line["name"] = found.get_string(1)
+		line["op"] = found.get_string(2)
+		line["code"] = found.get_string(3)
+		if line["code"] == "":
+			problem.call("This set has no value after it")
+		return line
 	if body == "-" or body.begins_with("- "):
 		line["kind"] = "choice"
 		var text: String = body.substr(1)
@@ -161,6 +189,22 @@ static func read_line(raw: String, number: int, problems: Array) -> Dictionary:
 	line["text"] = said
 	_check_values(said, problem)
 	return line
+
+
+## A plain value as written after [code]var name =[/code]: a number, true, false or "text". Null if it is anything else.
+static func literal(text: String) -> Variant:
+	var code: String = text.strip_edges()
+	if code == "true" or code == "false":
+		return code == "true"
+	if _whole.search(code):
+		return int(code)
+	if _fraction.search(code):
+		return float(code)
+	if _quoted.search(code):
+		var json := JSON.new()
+		if json.parse(code) == OK and json.data is String:
+			return json.data
+	return null
 
 
 static func _read_jump(line: Dictionary, target: String, returns: bool, problem: Callable) -> void:
@@ -238,9 +282,17 @@ static func parse(text: String) -> Dictionary:
 	var say := func(line: Dictionary, message: String) -> void:
 		problems.append({ "line": line["number"], "message": message })
 
+	var vars: Array = []
 	for line: Dictionary in lines:
 		var kind: String = line["kind"]
 		if kind == "blank" or kind == "comment":
+			continue
+		if kind == "var":
+			# Wherever it is written, a variable is declared for the whole project: it is not a step of the conversation.
+			if vars.any(func(other: Dictionary) -> bool: return other["name"] == line["name"]):
+				say.call(line, "There is already a variable named %s" % line["name"])
+			elif line.has("value"):
+				vars.append({ "name": line["name"], "value": line["value"], "line": line["number"] })
 			continue
 		if kind == "section":
 			if line["indent"] > 0:
@@ -289,6 +341,8 @@ static func parse(text: String) -> Dictionary:
 				body.append({ "kind": "jump", "target": line["target"], "returns": line["returns"], "all": line["all"], "key": line["key"] if line["returns"] else null, "line": line["number"] })
 			"mutation":
 				body.append({ "kind": "mutation", "code": line["code"], "line": line["number"] })
+			"set":
+				body.append({ "kind": "set", "name": line["name"], "op": line["op"], "code": line["code"], "line": line["number"] })
 			"if":
 				var branch: Dictionary = { "code": line["code"], "body": [], "line": line["number"] }
 				body.append({ "kind": "if", "branches": [branch], "line": line["number"] })
@@ -314,4 +368,4 @@ static func parse(text: String) -> Dictionary:
 			continue
 		problems.append({ "line": line["number"], "message": "There is no section named %s in this file" % target })
 	problems.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["line"] < b["line"])
-	return { "sections": sections, "problems": problems }
+	return { "sections": sections, "vars": vars, "problems": problems }

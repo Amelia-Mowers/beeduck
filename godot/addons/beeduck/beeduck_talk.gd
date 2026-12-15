@@ -28,6 +28,8 @@ const Parser := preload("res://addons/beeduck/talk_parser.gd")
 ## Objects every conversation can name in its expressions. Use
 ## [code]BeeDuck.register_name()[/code]; autoloads need no registering.
 static var registered: Dictionary = {}
+## The project's variables: what dialogue files declare with [code]var[/code]. Use [code]BeeDuck.memory[/code].
+static var memory: BeeDuckMemory = BeeDuckMemory.new()
 
 ## Path of the file in the project, or "" for one made with [method from_text].
 var path: String = ""
@@ -37,9 +39,12 @@ var path: String = ""
 var sections: Array = []
 ## What is wrong with the newest text: [code]{ "line", "message" }[/code], the line counted from 0.
 var problems: Array = []
+## The variables this file declares: [code]{ "name", "value", "line" }[/code].
+var vars: Array = []
 
 var _program: Dictionary = { "nodes": [], "keys": {}, "returns": {}, "starts": {}, "order": [], "first": "" }
 var _expressions: Dictionary = {}
+var _source: String = ""  # what its variables are declared under: the path, or a name of its own
 var _runs: Array = []  # WeakRef to each conversation begun and not yet over
 
 
@@ -57,9 +62,21 @@ func set_text(text: String) -> bool:
 	if not problems.is_empty() and not _program["nodes"].is_empty():
 		return false
 	sections = parsed["sections"]
+	vars = parsed["vars"]
+	var starts: Dictionary = {}
+	for found: Dictionary in vars:
+		starts[found["name"]] = found["value"]
+	_source = path if path != "" else "@%d" % get_instance_id()
+	memory.declare(_source, starts)
 	_program = _compile(sections)
 	changed.emit()
 	return problems.is_empty()
+
+
+func _notification(what: int) -> void:
+	# A dialogue made from text takes its variables with it when it goes.
+	if what == NOTIFICATION_PREDELETE and _source.begins_with("@"):
+		memory.declare(_source, {})
 
 
 ## The names of the sections, in the order written. Lines before the first section are in one named "".
@@ -121,6 +138,8 @@ func expression_problems() -> Array:
 				for branch: Dictionary in node["branches"]:
 					if branch["code"] != null:
 						_note(found, [branch["code"]], branch["line"])
+			"set":
+				codes.append(node["code"])
 			"mutation":
 				var parts: Dictionary = split_assignment(node["code"])
 				if parts.is_empty():
@@ -371,6 +390,10 @@ func _compile_body(program: Dictionary, body: Array, after: int, section: String
 					branches.append({ "code": branch["code"], "line": branch["line"], "first": _compile_body(program, branch["body"], next, section) })
 				node["branches"] = branches
 			"mutation":
+				node["code"] = from["code"]
+			"set":
+				node["name"] = from["name"]
+				node["op"] = from["op"]
 				node["code"] = from["code"]
 			"jump":
 				node["target"] = from["target"]
