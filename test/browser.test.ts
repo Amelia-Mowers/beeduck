@@ -751,3 +751,58 @@ test('browser: a GDScript file is coloured, and a line that does not parse is ma
   await mia.until(`document.querySelector('.cm-lintRange-error, .cm-lint-marker-error')`, 'the unclosed bracket to be marked');
   await mia.close();
 });
+
+const GDD: Record<string, string> = {
+  'docs/GDD.md': '---\nitem: maul\ntier: 2\ntags: [design, core]\n---\n# Lantern Coast\n\nA game about **ferries**, *fog* and ~~sharks~~ `tide.gd`. See [[Combat]] and [[Combat#Damage|how damage works]], the [item table](../data/items.csv#maul), [the site](https://example.com) and [[Nowhere]]. #design\n\n## The maul\n\nThe {{items[item].name}} does {{items[item].damage}} damage, or {{items[item].damage * tier}} at tier {{tier}}. Missing: {{items.axe.damage}}\n\n- [ ] tune the maul\n- [x] write this page\n- a plain point\n\n> [!warning] Not final\n> Numbers will move.\n\n| Enemy | Health |\n| --- | --- |\n| Slime | 30 |\n| Bat | {{tier * 6}} |\n\n```query\nfrom data/items.csv\nwhere damage > 5\nsort damage desc\nshow name, damage\ncount\n```\n\n![[item-card | item=sword]]\n\n---\n\nThe end.\n',
+  'docs/Combat.md': '# Combat\n\n## Damage\n\nHits take health.\n',
+  'docs/item-card.md': '---\nitem: maul\n---\n**{{items[item].name}}**: {{items[item].damage}} damage\n',
+  'data/items.csv': 'id,name,damage,two_handed\nsword,Sword,7,false\nmaul,Maul,12.5,true\ndagger,Dagger,3,false\n',
+  'dialogue/names.bdtalk': 'data items = "data/items.csv"\n',
+};
+
+test('browser: a document is drawn without its markup, shows live values, and its links lead somewhere', { skip }, async () => {
+  const made = await project('Design', GDD);
+  const mia = await person('mia');
+  await mia.goto(`/app#/p/${made.id}/docs/GDD.md`);
+  const text = (selector: string): Promise<string[]> => mia.js(`[...document.querySelectorAll(${JSON.stringify(selector)})].map((e) => e.textContent)`);
+  await mia.until(`document.querySelector('.cm-editor.md-visual .md-h1')`, 'the document to be drawn');
+  // Markup is drawn as what it means: the heading has no #, the bold no stars, and the properties are a small table.
+  await eventually(async () => assert.deepEqual(await text('.md-h1'), ['Lantern Coast']));
+  assert.deepEqual(await text('.md-strong'), ['ferries']);
+  assert.deepEqual(await text('.md-prop-name'), ['item', 'tier', 'tags']);
+  // Values come from the table the project's dialogue named, and from the document's own properties.
+  await eventually(async () => assert.deepEqual(await text('.cm-line .md-value'), ['Maul', '12.5', '25.0', '2', '{{items.axe.damage}}']));
+  assert.deepEqual(await text('.md-block .md-table td'), ['Slime', '30', 'Bat', '12', 'Maul', '12.5', 'Sword', '7']);
+  assert.deepEqual(await text('.md-query .md-footer'), ['2 rows']);
+  // The embedded card is the same document with another item handed to it.
+  assert.deepEqual(await text('.md-embed .md-page'), ['Sword: 7 damage']);
+  assert.deepEqual(await text('.cm-content .md-link'), ['Combat', 'how damage works', 'item table', 'the site', 'Nowhere']);
+  assert.deepEqual(await text('.cm-content .md-broken'), ['Nowhere']);
+  if (process.env.BEEDUCK_SHOT_MD_AT) { await mia.js(`document.querySelector('.cm-scroller').scrollTop = ${Number(process.env.BEEDUCK_SHOT_MD_AT)}`); await new Promise((done) => setTimeout(done, 300)); }
+  if (process.env.BEEDUCK_SHOT_MD) writeFileSync(process.env.BEEDUCK_SHOT_MD, Buffer.from((await mia.send('Page.captureScreenshot', { captureBeyondViewport: true })).data, 'base64'));
+
+  // The table changes, and the document says the new number without being touched.
+  made.link.write('data/items.csv', GDD['data/items.csv'].replace('12.5', '20'));
+  await eventually(async () => assert.deepEqual((await text('.cm-line .md-value')).slice(0, 3), ['Maul', '20', '40']));
+
+  // A checkbox is ticked in place, and the text says so.
+  await mia.click('.md-check');
+  await eventually(async () => assert.match(await made.text('docs/GDD.md') ?? '', /- \[x\] tune the maul/));
+
+  // As written: the same text with nothing hidden. The choice is the reader's own and is kept.
+  await mia.click('.seg button', 'Text');
+  await mia.until(`document.querySelector('.cm-editor.md-source') && !document.querySelector('.md-h1') && document.querySelector('.cm-content').textContent.includes('# Lantern Coast')`, 'the document as written');
+  // Written out, the link that leads nowhere is marked where it stands.
+  await eventually(async () => assert.deepEqual(await text('.cm-lintRange-error'), ['[[Nowhere]]']));
+  await mia.click('.seg button', 'Visual');
+  await mia.until(`document.querySelector('.cm-editor.md-visual .md-h1')`, 'the document drawn again');
+
+  // A link goes to the file, and to the place in it.
+  await mia.click('.cm-content .md-link', 'how damage works');
+  await mia.until(`location.hash.endsWith('/docs/Combat.md') && document.querySelector('.crumb .leaf')?.textContent === 'Combat.md'`, 'the linked document to open');
+  await mia.goto(`/app#/p/${made.id}/docs/GDD.md`);
+  await mia.until(`document.querySelector('.md-query .md-row')`, 'the document again');
+  await mia.click('.md-query .md-row td', 'Sword');
+  await mia.until(`location.hash.endsWith('/data/items.csv')`, 'the row\'s table to open');
+  await mia.close();
+});
