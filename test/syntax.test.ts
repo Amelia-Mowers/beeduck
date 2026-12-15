@@ -29,6 +29,7 @@ const SAMPLES: Record<string, string> = {
   typescript: 'export function hit(enemy: Enemy, n: number = 1): number {\n  return enemy.health - n;\n}\n',
   csharp: 'public partial class Player : Node {\n  [Export] public int Health = 40;\n  public override void _Ready() { GD.Print("hi"); }\n}\n',
   html: '<!doctype html>\n<p class="note">Hello <b>there</b></p>\n',
+  gdscript: '@tool\nclass_name Abilities extends RefCounted\n\nsignal hit(amount: int)\nconst MAX := 9\n@export var power: float = 1.5\n\nfunc damage(level: int, bonus := 0) -> int:\n\t# twice the level\n\tif level > MAX and not is_instance_valid(self):\n\t\treturn 0\n\tvar name := &"slash"\n\tprint("hit %s" % name, $Sprite.position.x)\n\treturn level * 2 + bonus\n',
   css: '.note > b { color: #d79921; margin: 0 4px; }\n',
 };
 

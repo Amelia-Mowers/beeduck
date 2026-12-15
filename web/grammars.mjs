@@ -1,7 +1,11 @@
 // The Tree-sitter grammars the editor ships. A grammar is two files: the
-// compiled parser (.wasm) and its highlight query (.scm). Every one here comes
-// unchanged from an npm package that publishes both; nothing is written or
-// adjusted in this repo. To add a language, add a line.
+// compiled parser (.wasm) and its highlight query (.scm). Every one but
+// GDScript comes unchanged from an npm package that publishes both. To add
+// such a language, add a line.
+//
+// `local: true` reads the files from web/grammars/ instead: GDScript's package
+// publishes neither file, so its parser is compiled from the unchanged source
+// and its query is written here. See web/grammars/gdscript/README.md.
 //
 // `injections` is the package's query for other languages embedded in this
 // one (a script inside HTML); the editor follows it when it has that language.
@@ -19,5 +23,6 @@ export const PACKAGED = [
   { id: 'typescript', name: 'TypeScript', wasm: 'tree-sitter-typescript/tree-sitter-typescript.wasm', queries: ['tree-sitter-javascript/queries/highlights.scm', 'tree-sitter-typescript/queries/highlights.scm'], injections: ['tree-sitter-javascript/queries/injections.scm'] },
   { id: 'csharp', name: 'C#', wasm: 'tree-sitter-c-sharp/tree-sitter-c_sharp.wasm', queries: ['tree-sitter-c-sharp/queries/highlights.scm'] },
   { id: 'html', name: 'HTML', wasm: 'tree-sitter-html/tree-sitter-html.wasm', queries: ['tree-sitter-html/queries/highlights.scm'], injections: ['tree-sitter-html/queries/injections.scm'] },
+  { id: 'gdscript', name: 'GDScript', local: true, wasm: 'gdscript/tree-sitter-gdscript.wasm', queries: ['gdscript/highlights.scm'] },
   { id: 'css', name: 'CSS', wasm: 'tree-sitter-css/tree-sitter-css.wasm', queries: ['tree-sitter-css/queries/highlights.scm'] },
 ];

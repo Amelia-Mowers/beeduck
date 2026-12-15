@@ -221,11 +221,13 @@ whatever its name. The table is synced and versioned with the project, and
 `/raw/<project>/manifest` reports each file's `type`, `format` and `live`, so
 the command-line tool and the Godot addon never guess from a file name.
 
-Grammars shipped: C#, CSS, HTML, JavaScript, JSON, Lua, Python, TOML,
-TypeScript and YAML. A grammar is two files, a compiled Tree-sitter parser
-(`.wasm`) and a highlight query (`.scm`). Each one here is taken unchanged
-from an npm package that publishes both; to add a language, add a line to
-`web/grammars.mjs` and run `npm run build`. `npm test` loads every grammar,
+Grammars shipped: C#, CSS, GDScript, HTML, JavaScript, JSON, Lua, Python,
+TOML, TypeScript and YAML. A grammar is two files, a compiled Tree-sitter parser
+(`.wasm`) and a highlight query (`.scm`). Each one but GDScript is taken
+unchanged from an npm package that publishes both; to add such a language,
+add a line to `web/grammars.mjs` and run `npm run build`. GDScript's package
+publishes only the parser's source, so `web/grammars/gdscript/` holds that
+source compiled as it is (`build.sh`) and a highlight query written here. `npm test` loads every grammar,
 compiles its query and parses a sample.
 
 A language embedded in another is highlighted too, and gets error marks:

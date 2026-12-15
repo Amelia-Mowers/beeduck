@@ -53,7 +53,7 @@ export const DEFAULT_TYPES: FileType[] = [
   type('markdown', 'Markdown', ['*.md'], '', ''),
   type('text', 'Text', ['*.txt'], '', ''),
   type('talk', 'BeeDuck Talk', ['*.bdtalk'], '', 'talk'),
-  type('gdscript', 'GDScript', ['*.gd'], '', ''),
+  type('gdscript', 'GDScript', ['*.gd'], 'gdscript', ''),
   type('csharp', 'C#', ['*.cs'], 'csharp', ''),
   type('lua', 'Lua', ['*.lua'], 'lua', ''),
   type('python', 'Python', ['*.py'], 'python', ''),
@@ -102,6 +102,8 @@ export function cleanTypes(value: unknown): FileType[] {
     const cleaned = cleanType(entry);
     if (!cleaned || seen.has(cleaned.id)) return DEFAULT_TYPES;
     seen.add(cleaned.id);
+    // GDScript had no grammar until December 2026, so a table saved before then says "none" for it without anyone having chosen that.
+    if (cleaned.id === 'gdscript' && cleaned.grammar === '') cleaned.grammar = 'gdscript';
     types.push(cleaned);
   }
   return types;
