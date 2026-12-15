@@ -48,6 +48,23 @@ func _ready() -> void:
 		parsed.append({ "vars": _strip(result["vars"]), "sections": _strip(result["sections"]), "problems": result["problems"].map(func(p: Dictionary) -> String: return p["message"]) })
 	print("BD|", JSON.stringify({ "kind": "cases", "parsed": parsed }))
 
+	# Expressions on variables alone, as Godot works them out: the editor's preview is held to the same answers.
+	var expressions: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(OS.get_environment("TALK_EXPRESSIONS")))
+	var starts: Dictionary = {}
+	for name: String in expressions["vars"]:
+		var value: Variant = expressions["vars"][name]
+		starts[name] = int(value) if value is float and value == floorf(value) else value
+	BeeDuckTalk.memory = BeeDuckMemory.new()
+	BeeDuckTalk.memory.declare("cases", starts)
+	var lookup := BeeDuckTalkRun.Lookup.new()
+	lookup.variables_only = true
+	var answers: Array = []
+	for case: Array in expressions["both"]:
+		var expression := Expression.new()
+		var value: Variant = expression.execute([], lookup, false) if expression.parse(case[0]) == OK else null
+		answers.append(null if value == null or expression.has_execute_failed() else str(value))
+	print("BD|", JSON.stringify({ "kind": "expressions", "answers": answers }))
+
 	var plays: Array = JSON.parse_string(FileAccess.get_file_as_string(OS.get_environment("TALK_PLAYS")))
 	for play: Dictionary in plays:
 		await _play(play)

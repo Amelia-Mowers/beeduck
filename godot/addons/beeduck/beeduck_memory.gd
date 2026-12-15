@@ -87,7 +87,9 @@ static func _kind(value: Variant) -> String:
 
 
 ## Change a variable. False, with an error, if it is not declared or the value is the wrong kind.
-func set_value(name: String, value: Variant) -> bool:
+## A change made with [param recorded] false is not taken back by [method undo_to]: for a value
+## put in by hand while trying things out, which should stay when the conversation goes back.
+func set_value(name: String, value: Variant, recorded: bool = true) -> bool:
 	var why: String = refusal(name, value)
 	if why != "":
 		push_error("BeeDuck: " + why)
@@ -96,7 +98,8 @@ func set_value(name: String, value: Variant) -> bool:
 		value = String(value)
 	if _same(_values[name], value):
 		return true
-	_journal.append([name, _values[name]])
+	if recorded:
+		_journal.append([name, _values[name]])
 	if _journal.size() > JOURNAL_MAX:
 		_journal = _journal.slice(JOURNAL_MAX / 2)
 		_dropped += JOURNAL_MAX / 2

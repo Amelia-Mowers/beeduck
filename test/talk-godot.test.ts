@@ -15,7 +15,7 @@ type Play = { name: string; expect: { said: unknown[]; state?: Record<string, un
 
 test('talk in Godot: the same cases, and conversations that keep their place through edits', { skip: !hasGodot }, () => {
   assert.equal(spawnSync('godot', ['--headless', '--path', project, '--import'], { timeout: 120_000 }).status, 0, 'godot --import');
-  const ran = spawnSync('godot', ['--headless', '--path', project, 'res://tests/talk_probe.tscn'], { env: { ...process.env, TALK_CASES: casesPath, TALK_PLAYS: playsPath }, encoding: 'utf8', timeout: 90_000 });
+  const ran = spawnSync('godot', ['--headless', '--path', project, 'res://tests/talk_probe.tscn'], { env: { ...process.env, TALK_CASES: casesPath, TALK_PLAYS: playsPath, TALK_EXPRESSIONS: join(import.meta.dirname, 'talk-expr-cases.json') }, encoding: 'utf8', timeout: 90_000 });
   const lines = ran.stdout.split('\n').filter((l) => l.startsWith('BD|')).map((l) => JSON.parse(l.slice(3)));
   assert.doesNotMatch(ran.stderr, /SCRIPT ERROR|Parse Error/, ran.stderr);
 
@@ -28,6 +28,10 @@ test('talk in Godot: the same cases, and conversations that keep their place thr
     if (entry.sections) assert.deepEqual(parsed[i].sections, entry.sections, entry.name);
     if (entry.vars) assert.deepEqual(parsed[i].vars, entry.vars, entry.name);
   });
+
+  // Expressions on variables: Godot's answers are the ones the editor's preview is held to.
+  const expressions = JSON.parse(readFileSync(join(import.meta.dirname, 'talk-expr-cases.json'), 'utf8')) as { both: [string, string | null][] };
+  assert.deepEqual(lines.find((l) => l.kind === 'expressions')?.answers, expressions.both.map(([, answer]) => answer), JSON.stringify(expressions.both.map(([code]) => code)));
 
   // The example box: a line with choices (its BBCode rendered), a choice taken, the accept key, and the end.
   const boxed = spawnSync('godot', ['--headless', '--path', project, 'res://tests/talk_box_probe.tscn'], { encoding: 'utf8', timeout: 60_000 });

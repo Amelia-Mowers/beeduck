@@ -74,3 +74,41 @@ test('position: a game says which line it is on, and everyone with the project o
   // Nobody can say it for the server: a person's own presence carries no games.
   await watcher.close(); await late.close();
 });
+
+test('ask: going back and setting a variable reach the asker\'s own game, in order, once, and only a game that asks for them', async () => {
+  // Jumps asked for in the tests above are counted as taken.
+  const taken = `&jump=${Date.now() * 2}`;
+  const waiting = { olive: wait(tokens.olive, `${taken}&ask=0`), ed: wait(tokens.ed, `${taken}&ask=0`) };
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const began = Date.now();
+  assert.deepEqual((await call('POST', `/api/projects/${id}/ask`, { cookie: owner, body: { set: { name: 'gold', value: 12 } } })).data, { games: 1 });
+  const first = await waiting.olive;
+  assert.ok(Date.now() - began < 300, 'answered when asked');
+  assert.deepEqual(first.asks.map((ask: any) => ask.set), [{ name: 'gold', value: 12 }]);
+  assert.equal((await waiting.ed).asks, undefined, 'nobody else\'s game hears it');
+  // Two more before the game asks again: it gets both, in the order asked, and not the one it has taken.
+  await call('POST', `/api/projects/${id}/ask`, { cookie: owner, body: { set: { name: 'met', value: true } } });
+  await call('POST', `/api/projects/${id}/ask`, { cookie: owner, body: { back: true } });
+  const next = await wait(tokens.olive, `${taken}&ask=${first.asks[0].seq}`);
+  assert.deepEqual(next.asks.map((ask: any) => ask.back ?? ask.set), [{ name: 'met', value: true }, true]);
+  assert.equal((await wait(tokens.olive, `${taken}&ask=${next.asks[1].seq}`)).asks, undefined);
+  // An addon from before this, which does not say what it has taken, is never sent one.
+  assert.equal((await wait(tokens.olive, taken)).asks, undefined);
+  for (const body of [{}, { back: false }, { set: { name: 'a b', value: 1 } }, { set: { name: 'gold', value: [1] } }, { set: { name: 'gold' } }]) {
+    assert.equal((await call('POST', `/api/projects/${id}/ask`, { cookie: owner, body })).status, 400, JSON.stringify(body));
+  }
+  assert.equal((await call('POST', `/api/projects/${id}/ask`, { cookie: stranger, body: { back: true } })).status, 404);
+});
+
+test('position: a game also says what the project\'s variables hold and whether it can go back, in a conversation or out of one', async () => {
+  const say = (body: unknown) => fetch(`${server.base}/raw/${id}/position`, { method: 'POST', headers: { authorization: `Bearer ${tokens.olive}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const watcher = await helpers.connect(server.base, id, editor);
+  await say({ path: 'a.bdtalk', key: 'b2b2b2', vars: { gold: 7, met: false, name: 'Ash', 'not a name': 1, list: [1] }, back: true });
+  await helpers.eventually(() => { assert.deepEqual(watcher.games().olive, { path: 'a.bdtalk', key: 'b2b2b2', vars: { gold: 7, met: false, name: 'Ash' }, back: true }); });
+  // The conversation ends; the game is still running and its variables are still shown.
+  await say({ path: '', key: null, vars: { gold: 9 } });
+  await helpers.eventually(() => { assert.deepEqual(watcher.games().olive, { path: '', key: '', vars: { gold: 9 } }); });
+  await say({ path: '', key: null });
+  await helpers.eventually(() => { assert.equal(watcher.games().olive, undefined); });
+  await watcher.close();
+});

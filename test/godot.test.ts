@@ -695,6 +695,44 @@ test('talk: a conversation in the game keeps its place while the dialogue file i
   await quit();
 });
 
+test('talk: variables declared in one file are used in another, shown to the editor, and set and stepped back from it', { skip: !hasGodot }, async () => {
+  await quit();
+  const path = 'dialogue/shop.bdtalk';
+  client.write('dialogue/flags.bdtalk', 'var gold = 10\nvar met = false\n');
+  client.write(path, 'Keeper: You have {{gold}}.\nset gold -= 3\nKeeper: Now {{gold}}.\n');
+  const text = (): string => client.files.get(path)!.toString();
+  await helpers.eventually(() => { assert.match(text(), /\[[a-z0-9]{6}\] Keeper: Now/); });
+  const keyOf = (line: string): string => new RegExp(`\\[([a-z0-9]{6})\\] ${line}`).exec(text())![1];
+  launch({ PROBE_TALK: path });
+  const talked = (what: string, check: (event: any) => boolean = () => true) => (event: any) => event.kind === 'talk' && event.what === what && check(event);
+  const first = await seen('the first line, with a variable another file declared', talked('shown'));
+  assert.equal(first.text, 'You have 10.');
+  // The editor is told what the variables hold.
+  await helpers.eventually(() => { assert.deepEqual(client.games().mia, { path, key: keyOf('Keeper: You'), vars: { gold: 10, met: false } }); });
+
+  // Set from the editor: the game's memory changes, and the line on screen with it.
+  let from = events.length;
+  const ask = (body: unknown) => helpers.call(server.base, 'POST', `/api/projects/${projectId}/ask`, { cookie, body });
+  assert.equal((await ask({ set: { name: 'gold', value: 50 } })).data.games, 1);
+  const changed = await seen('the line with the new value', talked('changed'), from);
+  assert.equal(changed.text, 'You have 50.');
+  await helpers.eventually(() => { assert.equal(client.games().mia?.vars?.gold, 50); });
+
+  // On to another line, then Back from the editor.
+  from = events.length;
+  await helpers.call(server.base, 'POST', `/api/projects/${projectId}/jump`, { cookie, body: { path, key: keyOf('Keeper: Now') } });
+  assert.equal((await seen('the second line', talked('shown'), from)).text, 'Now 50.');
+  await helpers.eventually(() => { assert.equal(client.games().mia?.back, true); });
+  from = events.length;
+  await ask({ back: true });
+  assert.equal((await seen('the first line again', talked('shown'), from)).text, 'You have 50.', 'a value set by hand stays when the conversation goes back');
+
+  // A new variable, declared while the game runs, is there at once.
+  client.files.get('dialogue/flags.bdtalk')!.insert(0, 'var keys = 2\n');
+  await helpers.eventually(() => { assert.equal(client.games().mia?.vars?.keys, 2); });
+  await quit();
+});
+
 /** Run the addon's check scene once, as a build machine would, and collect what it said and how it ended. */
 function checkOnce(settings: Record<string, string>): Promise<{ code: number | null; out: string }> {
   const env: Record<string, string | undefined> = { ...process.env, BEEDUCK_CACHE_DIR: mkdtempSync(join(tmpdir(), 'beeduck-check-')) };

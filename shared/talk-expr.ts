@@ -76,7 +76,6 @@ const FUNCTIONS: Record<string, (args: Value[]) => Value | Error> = {
   abs: ([a]) => (a !== undefined && isNum(a) ? { n: Math.abs(a.n), int: a.int } : new Error('abs() needs a number')),
   min: (args) => (args.length > 0 && args.every(isNum) ? args.reduce((a, b) => (b.n < a.n ? b : a)) : new Error('min() needs numbers')),
   max: (args) => (args.length > 0 && args.every(isNum) ? args.reduce((a, b) => (b.n > a.n ? b : a)) : new Error('max() needs numbers')),
-  len: ([a]) => (typeof a === 'string' ? int([...a].length) : new Error('len() needs text')),
 };
 
 /** One operation on two values, as GDScript does it: set and the operators share this. */

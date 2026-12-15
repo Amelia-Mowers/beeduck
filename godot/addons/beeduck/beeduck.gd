@@ -89,6 +89,9 @@ var _data: Dictionary = {}       # path -> last good parsed value, updated in pl
 var _relays: Dictionary = {}     # path -> BeeDuckData
 var _talks: Dictionary = {}      # path -> BeeDuckTalk
 var _jump_seen: int = 0          # the last jump request taken, so it is taken once
+var _ask_seen: int = 0           # the last other request from the editor taken: go back a line, set a variable
+var _declared: bool = false      # whether every dialogue file's variables have been read
+var _last_run: WeakRef           # the conversation that last showed a line, for the editor's Back
 var _place: Array = []           # [path, key] of the conversation line last told to the editor
 var _place_told: Array = []      # what the server was last sent
 var _place_busy: bool = false
@@ -304,6 +307,7 @@ func add_check(path: String, check: Callable) -> void:
 ## see [BeeDuckTalk]. A conversation started from it keeps its place while the
 ## file is edited.
 func open_dialogue(path: String) -> BeeDuckTalk:
+	_declare_variables()
 	if not _talks.has(path):
 		var talk := BeeDuckTalk.new()
 		talk.path = path
@@ -311,6 +315,64 @@ func open_dialogue(path: String) -> BeeDuckTalk:
 		talk.run_moved.connect(_tell_position.bind(path))
 		_refresh_talk(path)
 	return _talks[path]
+
+
+## The project's variables: what dialogue files declare with [code]var gold = 10[/code] and
+## change with [code]set gold -= 3[/code]. Read and write them as properties, and hear of
+## changes: [code]BeeDuck.memory.gold += 5[/code], [code]BeeDuck.memory.changed.connect(...)[/code].
+## [code]save()[/code] gives them all for a save file and [code]restore()[/code] takes them back.
+var memory: BeeDuckMemory:
+	get:
+		_declare_variables()
+		return BeeDuckTalk.memory
+
+
+## Read the variables every dialogue file declares, once: a variable belongs to the whole
+## project, so one file can test what another declared, whether or not the game has opened it.
+func _declare_variables() -> void:
+	if _declared:
+		return
+	_declared = true
+	_load_before_first_frame()
+	BeeDuckTalk.memory.changed.connect(func(_name: String, _value: Variant) -> void: _tell_memory.call_deferred())
+	var paths: Array = _files.keys() if _remote_ready else _local_files(_dir, "")
+	for path: String in paths:
+		_declare_from(path)
+	_tell_memory()
+
+
+## The files of the local copy, as paths within it.
+func _local_files(folder: String, within: String) -> Array:
+	var found: Array = []
+	var dir := DirAccess.open("res://" + folder)
+	if dir == null:
+		return found
+	for name: String in dir.get_files():
+		found.append(within + name)
+	for name: String in dir.get_directories():
+		found.append_array(_local_files(folder + "/" + name, within + name + "/"))
+	return found
+
+
+## Take the variables one dialogue file declares. A file the game has open does this itself.
+func _declare_from(path: String) -> void:
+	if path.get_extension() != "bdtalk" or _talks.has(path) or not _declared:
+		return
+	var starts: Dictionary = {}
+	if has_file(path):
+		for found: Dictionary in BeeDuckTalk.Parser.parse(get_text(path))["vars"]:
+			starts[found["name"]] = found["value"]
+	BeeDuckTalk.memory.declare(path, starts)
+
+
+## A variable changed: the editor shows values beside where they are declared.
+func _tell_memory() -> void:
+	if source != "cloud" or good != "" or not _on("BEEDUCK_REPORT", "beeduck/report") or BeeDuckTalk.memory.names().is_empty():
+		return
+	if _place.is_empty():
+		_place = ["", ""]
+	_start_place_timer()
+	_send_position()
 
 
 ## Let every conversation's expressions use [param object] by this name, as in
@@ -338,29 +400,45 @@ func _tell_position(key: String, path: String) -> void:
 	if key.begins_with("@"):
 		return  # a line with no key of its own: nothing the editor could find
 	_place = [path, key]
-	if _place_timer == null:
-		_place_timer = Timer.new()
-		_place_timer.wait_time = 20.0
-		_place_timer.timeout.connect(func() -> void:
-			if not _place.is_empty() and _place[1] != "":
-				_place_told = []
-				_send_position())
-		add_child(_place_timer)
-		_place_timer.start()
+	if key != "":
+		for run: BeeDuckTalkRun in (_talks[path] as BeeDuckTalk).runs():
+			if not run.line.is_empty() and run.line["key"] == key:
+				_last_run = weakref(run)
+	_start_place_timer()
 	_send_position()
 
 
+## Say it again now and then, so the editor knows the game is still there.
+func _start_place_timer() -> void:
+	if _place_timer != null:
+		return
+	_place_timer = Timer.new()
+	_place_timer.wait_time = 20.0
+	_place_timer.timeout.connect(func() -> void:
+		if not _place.is_empty() and (_place[1] != "" or not BeeDuckTalk.memory.names().is_empty()):
+			_place_told = []
+			_send_position())
+	add_child(_place_timer)
+	_place_timer.start()
+
+
+## What the editor is told: the line, the variables, and whether the conversation can go back.
+func _place_now() -> Array:
+	var run: Variant = _last_run.get_ref() if _last_run != null else null
+	return [_place[0], _place[1], JSON.stringify(BeeDuckTalk.memory.save()), run != null and run.can_go_back]
+
+
 func _send_position() -> void:
-	if _place_busy or _place == _place_told:
+	if _place_busy or _place.is_empty() or _place_now() == _place_told:
 		return
 	_place_busy = true
-	while _place != _place_told:
-		var sending: Array = _place.duplicate()
+	while _place_now() != _place_told:
+		var sending: Array = _place_now()
 		var request := HTTPRequest.new()
 		request.max_redirects = 0
 		request.timeout = 10.0
 		add_child(request)
-		var body: String = JSON.stringify({ "path": sending[0], "key": sending[1] if sending[1] != "" else null })
+		var body: String = JSON.stringify({ "path": sending[0] if sending[1] != "" else "", "key": sending[1] if sending[1] != "" else null, "vars": JSON.parse_string(sending[2]), "back": sending[3] })
 		if request.request("%s/raw/%s/position" % [_server, _project.uri_encode()], ["Authorization: Bearer " + _token, "Content-Type: application/json"], HTTPClient.METHOD_POST, body) == OK:
 			await request.request_completed
 		request.queue_free()
@@ -379,6 +457,23 @@ func _jump(path: String, key: String, newer_first: bool) -> void:
 		for run: BeeDuckTalkRun in (_talks[path] as BeeDuckTalk).runs():
 			run.jump_to(key)
 	jump_requested.emit(path, key)
+
+
+## Something asked of this game from the editor, by the person whose token it reads with:
+## go back a line, or set a variable.
+func _asked(ask: Dictionary) -> void:
+	if ask.get("back") == true:
+		var run: Variant = _last_run.get_ref() if _last_run != null else null
+		if run != null:
+			run.back()
+	elif ask.get("set") is Dictionary and ask["set"].get("name") is String:
+		var name: String = ask["set"]["name"]
+		var value: Variant = ask["set"].get("value")
+		# JSON has one kind of number: a variable that holds whole numbers gets a whole one.
+		if value is float and memory.value(name) is int and value == floorf(value):
+			value = int(value)
+		# Not recorded: a value set by hand stays when the conversation goes back.
+		memory.set_value(name, value, false)
 
 
 ## Give an open dialogue the file's current text. Text with a problem is not
@@ -749,7 +844,7 @@ func _wait_for_change() -> void:
 		return
 	_waiting = true
 	var asked_at: int = version
-	var url: String = "%s/raw/%s/wait?after=%d&jump=%d" % [_server, _project.uri_encode(), asked_at, _jump_seen]
+	var url: String = "%s/raw/%s/wait?after=%d&jump=%d&ask=%d" % [_server, _project.uri_encode(), asked_at, _jump_seen, _ask_seen]
 	var heard: bool = false
 	if _waiter.request(url, ["Authorization: Bearer " + _token]) == OK:
 		var result: Array = await _waiter.request_completed
@@ -761,6 +856,11 @@ func _wait_for_change() -> void:
 				if jump is Dictionary and jump.get("path") is String and jump.get("key") is String and (jump.get("seq") is float or jump.get("seq") is int):
 					_jump_seen = int(jump["seq"])
 					_jump(jump["path"], jump["key"], int(answer["version"]) > version)
+				if answer.get("asks") is Array:
+					for ask: Variant in answer["asks"]:
+						if ask is Dictionary and (ask.get("seq") is float or ask.get("seq") is int):
+							_ask_seen = maxi(_ask_seen, int(ask["seq"]))
+							_asked(ask)
 				if int(answer["version"]) > version:
 					await _poll()
 					if version == asked_at:
@@ -940,6 +1040,8 @@ func _sync() -> String:
 			_refresh_data(path)
 		elif _talks.has(path):
 			_refresh_talk(path)
+		else:
+			_declare_from(path)
 		file_changed.emit(path)
 	if changed_version or first:
 		status_changed.emit()
