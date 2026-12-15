@@ -16,6 +16,8 @@ import { gamesAt, talk, talkProblems, valueButton, worldIs } from './talk.ts';
 import { markdownEditor, mdProblems, projectChanged, setVisual, type Host as MarkdownHost } from './markdown.ts';
 import { changeSize, lineChanges } from '../../shared/diff.ts';
 import { shownChanges } from './changes.ts';
+import { mountBoard } from './board.ts';
+import { STARTER as BOARD_STARTER } from '../../shared/board.ts';
 import { backlinks, headingsIn, linksIn, placeOf, resolve as resolveLink, retarget, search, tagsOf, type Project as MarkdownProject } from '../../shared/md.ts';
 import { parse as parseTalk, readLine, variableProblems, type NamedData, type Talk } from '../../shared/talk.ts';
 import { type Data, float, int, readData, type Value } from '../../shared/talk-expr.ts';
@@ -193,6 +195,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   /** The table view of a CSV file, when that is what is showing instead of `view`. */
   let grid: Grid | null = null;
   let csvAsText = false;
+  let boardAsText = false;
   /** Markdown as written, not drawn. Each person's own choice, kept between visits. */
   let mdAsText = localStorage.getItem('beeduck-md-view') === 'text';
   /** A place in a file to go to once that file is open: a heading, a dialogue key, a row. */
@@ -303,7 +306,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     } catch (error) { toast(error instanceof Error ? error.message : 'The game could not be reached.', { error: true }); }
   }
   const viewPick = h('div', { class: 'seg', role: 'group', 'aria-label': 'View', hidden: true },
-    ...(['Table', 'Visual', 'Text'] as const).map((name) => h('button', { type: 'button', 'data-view': name, onclick: () => {
+    ...(['Table', 'Visual', 'Board', 'Text'] as const).map((name) => h('button', { type: 'button', 'data-view': name, onclick: () => {
       if (openPath && typeFor(openPath, settings()).format === 'markdown') {
         mdAsText = name === 'Text';
         localStorage.setItem('beeduck-md-view', mdAsText ? 'text' : 'visual');
@@ -312,13 +315,14 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
         view?.focus();
         return;
       }
-      csvAsText = name === 'Text';
+      if (openPath && typeFor(openPath, settings()).format === 'board') boardAsText = name === 'Text';
+      else csvAsText = name === 'Text';
       if (openPath) void open(openPath);
     } }, name)));
   /** The view buttons a kind of file has, and which is pressed. */
   function showViewPick(format: string, asTable: boolean): void {
-    const shown = format === 'markdown' ? ['Visual', 'Text'] : ['Table', 'Text'];
-    const pressed = format === 'markdown' ? (mdAsText ? 'Text' : 'Visual') : asTable ? 'Table' : 'Text';
+    const shown = format === 'markdown' ? ['Visual', 'Text'] : format === 'board' ? ['Board', 'Text'] : ['Table', 'Text'];
+    const pressed = format === 'markdown' ? (mdAsText ? 'Text' : 'Visual') : format === 'board' ? (boardAsText ? 'Text' : 'Board') : asTable ? 'Table' : 'Text';
     for (const button of viewPick.querySelectorAll('button')) {
       button.hidden = !shown.includes(button.dataset.view!);
       button.setAttribute('aria-pressed', String(button.dataset.view === pressed));
@@ -490,14 +494,20 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     showSaved();
     // A table is drawn only while it is small enough to draw; past that the file is shown as text.
     const tooLarge = type.format === 'csv' && !fitsTable(readCsv(text.toString()));
-    viewPick.hidden = type.format === 'markdown' ? false : type.format !== 'csv' || tooLarge;
+    viewPick.hidden = type.format === 'markdown' || type.format === 'board' ? false : type.format !== 'csv' || tooLarge;
     if (tooLarge && !csvAsText) {
       banner.hidden = false;
       put(banner, h('span', {}, `This file has more than ${MAX_TABLE_CELLS.toLocaleString('en')} cells, which is too many to show as a table. It is shown as text.`));
     }
     const asTable = type.format === 'csv' && !csvAsText && !tooLarge;
     showViewPick(type.format, asTable);
-    if (asTable) {
+    if (type.format === 'board' && !boardAsText) {
+      view?.destroy();
+      view = null;
+      grid?.destroy();
+      put(stage);
+      grid = mountBoard(stage, text, !info.canEdit, { page: { path, project: asProject, open: (target, anchor) => openAt(target, anchor) }, people: info.members.map((member) => member.login) });
+    } else if (asTable) {
       view?.destroy();
       view = null;
       grid?.destroy();
@@ -854,6 +864,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     { name: 'Table', ending: 'csv', starter: 'id,name\n' },
     { name: 'Data', ending: 'json', starter: '{\n}\n' },
     { name: 'Document', ending: 'md', starter: '# Title\n\n' },
+    { name: 'Board', ending: 'board', starter: BOARD_STARTER },
     { name: 'Script', ending: 'gd', starter: 'extends RefCounted\n\n' },
     { name: 'Text', ending: 'txt', starter: '' },
   ];
@@ -1167,7 +1178,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
           type.grammar && !available.some((entry) => entry.id === type.grammar) && h('option', { value: type.grammar }, `${type.grammar} (not installed)`));
         grammar.value = type.grammar;
         const format = h('select', { id: 'type-format', 'data-field': 'format', onchange: () => change(type.id, { format: format.value as FileType['format'] }) },
-          h('option', { value: '' }, 'Text (not data)'), h('option', { value: 'json' }, 'JSON'), h('option', { value: 'csv' }, 'CSV'), h('option', { value: 'talk' }, 'BeeDuck Talk (dialogue)'), h('option', { value: 'markdown' }, 'Markdown (a document)'));
+          h('option', { value: '' }, 'Text (not data)'), h('option', { value: 'json' }, 'JSON'), h('option', { value: 'csv' }, 'CSV'), h('option', { value: 'talk' }, 'BeeDuck Talk (dialogue)'), h('option', { value: 'markdown' }, 'Markdown (a document)'), h('option', { value: 'board' }, 'Board (columns of cards)'));
         format.value = type.format;
         const schema = h('input', { id: 'type-schema', 'data-field': 'schema', value: type.schema ?? '', placeholder: 'schemas/enemy.schema.json', autocomplete: 'off', spellcheck: 'false', disabled: !type.format || type.format === 'talk', onchange: () => {
           const value = schema.value.trim();

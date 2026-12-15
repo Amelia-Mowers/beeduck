@@ -184,7 +184,7 @@ test('file types are a project setting, versioned, and travel in the manifest', 
   client.setFileType('dialogue/intro.txt', 'markdown');
   client.setFileType('nope.txt', 'json');
   client.setFileType('data/stats.json', 'no-such-type');
-  await eventually(async () => assert.deepEqual((await kinds())['dialogue/intro.txt'], ['markdown', 'markdown', true]));
+  await eventually(async () => assert.deepEqual((await kinds())['dialogue/intro.txt'], ['markdown', '', true]));
   assert.deepEqual((await kinds())['data/stats.json'], ['json', 'json', true], 'a choice of an unknown type is ignored');
 
   // A table that does not validate counts as the defaults.

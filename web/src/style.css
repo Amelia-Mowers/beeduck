@@ -643,3 +643,44 @@ span.md-block { display: inline-block; vertical-align: top; margin: 0; }
 .kind-pick { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 2px 6px; }
 .kind-pick .chip { font-size: 11.5px; padding: 2px 8px; cursor: pointer; }
 .kind-pick .chip[aria-pressed="true"] { background: var(--tint); border-color: var(--accent); color: var(--ink); }
+.board { height: 100%; display: flex; flex-direction: column; min-height: 0; outline: none; }
+.board-bar { display: flex; align-items: center; gap: 10px; padding: 10px 16px 4px; }
+.board-order { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+.board-order select { font-size: 13px; }
+.board-problem { margin: 4px 16px; padding: 6px 10px; border-radius: 8px; background: color-mix(in srgb, var(--danger) 14%, transparent); font-size: 13px; }
+.board-lanes { flex: 1; min-height: 0; display: flex; align-items: flex-start; gap: 12px; padding: 10px 16px 24px; overflow: auto; }
+.board-lane { flex: 0 0 280px; max-height: 100%; display: flex; flex-direction: column; gap: 8px; padding: 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+.board-lane.unsorted { border-style: dashed; border-color: var(--danger); }
+.board-lane > header { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+.board-lane h3 { margin: 0; font-size: 14px; font-weight: 800; cursor: text; overflow-wrap: anywhere; }
+.board-lane-input { font: inherit; font-size: 14px; font-weight: 800; width: 100%; padding: 2px 6px; }
+.board-count { font-size: 12px; color: var(--muted); font-family: var(--mono); }
+.board-cards { display: grid; gap: 8px; overflow: auto; min-height: 12px; padding: 2px; border-radius: 8px; }
+.board-cards.drop-end { box-shadow: inset 0 -3px var(--accent); }
+.board-card { display: grid; gap: 6px; padding: 10px 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; cursor: pointer; text-align: left; }
+.board-card:hover { border-color: var(--muted); }
+.board-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.board-card.dragging { opacity: .4; }
+.board-card.drop-before { box-shadow: 0 -3px var(--accent); }
+.board-card h4 { margin: 0; font-size: 14px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
+.board-notes { font-size: 13px; color: var(--muted); line-height: 1.45; max-height: 6.6em; overflow: hidden; }
+.board-notes > :first-child { margin-top: 0; } .board-notes > :last-child { margin-bottom: 0; }
+.board-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.board-meta:empty, .board-meta:not(:has(> :not(.spacer))) { display: none; }
+.board-meta .chip { font-size: 11px; min-height: 20px; padding: 0 7px; }
+.board-value-0 { background: color-mix(in srgb, var(--danger) 22%, transparent); }
+.board-value-1 { background: color-mix(in srgb, var(--accent) 26%, transparent); }
+.board-owner { font-size: 12px; font-weight: 700; color: var(--muted); }
+.board-card.editing { cursor: default; border-color: var(--accent); }
+.board-title-input { font: inherit; font-size: 14px; font-weight: 700; width: 100%; }
+.board-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 8px; }
+.board-field { display: grid; gap: 2px; font-size: 11.5px; color: var(--muted); min-width: 0; }
+.board-field input, .board-field select, .board-field textarea { font: inherit; font-size: 13px; width: 100%; min-width: 0; color: var(--ink); }
+.board-field textarea { resize: vertical; font-family: var(--mono); font-size: 12.5px; }
+.board-form-actions { display: flex; gap: 6px; align-items: center; }
+.board-form-actions button { font-size: 12.5px; padding: 4px 10px; min-height: 30px; }
+.board-add { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 8px; font-size: 13px; color: var(--muted); cursor: pointer; }
+.board-add:hover { background: var(--hover); color: var(--ink); }
+.board-add:focus-visible { outline: 2px solid var(--accent); }
+.board-empty { padding: 40px 24px; max-width: 40rem; margin: auto; }
+@media (max-width: 760px) { .board-lane { flex-basis: 82vw; } .board-fields { grid-template-columns: 1fr; } }

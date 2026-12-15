@@ -7,6 +7,9 @@ import { createHash, randomBytes } from 'node:crypto';
 import { validKey } from '../shared/talk.ts';
 import { type Db, fileAt, filesAt, settingsAt, transaction, validPath } from './db.ts';
 import { takenLive, typeFor } from '../shared/filetypes.ts';
+
+/** The formats a game reads as data. A document or a board is plain text to it, whatever the editor draws. */
+const GAME_FORMATS = ['json', 'csv', 'talk'];
 import { contentVersion, fileStatus, goodFileVersion, goodProjectVersion, recordReport, ReportError } from './reports.ts';
 import { MAX_CONNECTIONS, MAX_PROJECT_BYTES, Rooms, type Socket, type Who } from './sync.ts';
 import { megabytes, PLANS, type Limits, type PlanName } from '../shared/plans.ts';
@@ -1107,7 +1110,7 @@ export function createCore(db: Db, options: Options) {
         const fileVersion = (good === 'file' ? goodFileVersion(db, project.id, path, version) : contentVersion(db, project.id, path, version)) ?? version;
         const content = good === 'file' ? fileAt(db, project.id, path, fileVersion) ?? newest : newest;
         const type = typeFor(path, settings);
-        files.push({ path, size: Buffer.byteLength(content), sha256: sha256(content), version: fileVersion, type: type.id, format: type.format, live: takenLive(path), ...(type.schema ? { schema: type.schema } : {}) });
+        files.push({ path, size: Buffer.byteLength(content), sha256: sha256(content), version: fileVersion, type: type.id, format: GAME_FORMATS.includes(type.format) ? type.format : '', live: takenLive(path), ...(type.schema ? { schema: type.schema } : {}) });
       }
       return json(200, { project: project.id, version, files });
     }

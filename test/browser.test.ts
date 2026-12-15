@@ -970,7 +970,7 @@ test('browser: a new file can be given its kind by choosing it, without knowing 
   const mia = await person('mia');
   await mia.goto(`/app#/p/${made.id}/notes.txt`);
   await mia.click('.tree-head button', 'New file');
-  await mia.until(`document.activeElement?.matches('.tree input') && document.querySelectorAll('.kind-pick .chip').length === 6`, 'the name and the kinds');
+  await mia.until(`document.activeElement?.matches('.tree input') && document.querySelectorAll('.kind-pick .chip').length === 7`, 'the name and the kinds');
   await mia.type('docs/plan');
   await mia.click('.kind-pick .chip', 'Document');
   await mia.until(`document.activeElement?.matches('.tree input') && document.activeElement.value === 'docs/plan.md' && document.querySelector('.kind-pick .chip[aria-pressed="true"]')?.textContent === 'Document'`, 'the ending to be written, and the name still being typed');
@@ -989,5 +989,68 @@ test('browser: a new file can be given its kind by choosing it, without knowing 
   await mia.until(`document.querySelector('.kind-pick .chip[aria-pressed="true"]')?.textContent === 'Data'`, 'the kind the ending means');
   await mia.press('Enter');
   await eventually(async () => assert.equal(await made.text('data/raw.json'), ''));
+  await mia.close();
+});
+
+test('browser: a board is columns of cards, and moving a card rewrites only what moved', { skip }, async () => {
+  const BOARD = `{
+  "version": 1,
+  "columns": [
+    { "id": "todo", "name": "To do" },
+    { "id": "doing", "name": "Doing" },
+    { "id": "done", "name": "Done" }
+  ],
+  "fields": { "priority": ["high", "medium", "low"] },
+  "cards": [
+    { "id": "c1", "title": "Write the gate scene", "column": "todo", "order": "V", "priority": "low", "notes": "See [[Combat]]" },
+    { "id": "c2", "title": "Price the pears", "column": "todo", "order": "k", "owner": "dana", "priority": "high" },
+    { "id": "c3", "title": "Lost card", "column": "doingdone", "order": "V" }
+  ]
+}
+`;
+  const made = await project('Sprint', { ...GDD, 'sprint.board': BOARD }, { dana: 'editor' });
+  const mia = await person('mia');
+  await mia.goto(`/app#/p/${made.id}/sprint.board`);
+  const titles = (column: string): Promise<string[]> => mia.js(`[...document.querySelectorAll('.board-lane[data-column="${column}"] .board-card h4')].map((e) => e.textContent)`);
+  await mia.until(`document.querySelectorAll('.board-lane').length === 4`, 'the three columns, and the one for a card that names none of them');
+  assert.deepEqual(await titles('todo'), ['Write the gate scene', 'Price the pears']);
+  assert.deepEqual(await titles(''), ['Lost card']);
+  const text = async (): Promise<string> => (await made.text('sprint.board')) ?? '';
+
+  // Dragged to another column: the card's column and its key change, and not another character of the file.
+  const drag = (card: string, column: string, before: string | null): Promise<void> => mia.js(`(() => {
+    const data = new DataTransfer();
+    const face = document.querySelector('.board-card[data-card="${card}"]');
+    face.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: data }));
+    const lane = document.querySelector('.board-lane[data-column="${column}"]');
+    const over = ${before ? `document.querySelector('.board-card[data-card="${before}"]')` : 'null'};
+    const y = over ? over.getBoundingClientRect().top + 2 : lane.getBoundingClientRect().bottom - 2;
+    lane.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: data, clientY: y }));
+    lane.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data, clientY: y }));
+    face.dispatchEvent(new DragEvent('dragend', { bubbles: true }));
+  })()`);
+  await drag('c3', 'doing', null);
+  await eventually(async () => assert.match(await text(), /"id": "c3", "title": "Lost card", "column": "doing", "order": "V" \}/));
+  await mia.until(`document.querySelectorAll('.board-lane').length === 3`, 'the unsorted column to go');
+  await drag('c2', 'todo', 'c1');
+  await eventually(async () => assert.deepEqual(await titles('todo'), ['Price the pears', 'Write the gate scene']));
+  const after = await text();
+  assert.equal(after.replace(/"order": "[^"]+"/g, '"order": ""').replace('"column": "doing", "order": ""', '"column": "doingdone", "order": ""'), BOARD.replace(/"order": "[^"]+"/g, '"order": ""'), 'nothing else in the file changed');
+
+  // A card is added, named and given an owner where it stands; a note's link leads into the project.
+  await mia.click('.board-lane[data-column="doing"] .board-add');
+  await mia.until(`document.activeElement?.matches('.board-card.editing .board-title-input')`, 'the new card, open');
+  await mia.type('Record the keeper');
+  await mia.press('Enter');
+  await eventually(async () => assert.match(await text(), /\{ "id": "c[a-z]{6}", "title": "Record the keeper", "column": "doing", "order": "W" \}\n  \]/));
+  assert.deepEqual(await titles('doing'), ['Lost card', 'Record the keeper']);
+
+  // Ordered by priority, the same column reads high first, and the file's keys are left as they were.
+  await mia.js(`(() => { const pick = document.querySelector('.board-order select'); pick.value = 'priority'; pick.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await eventually(async () => assert.match(await text(), /"sort": \{"by":"priority"\}/));
+  assert.deepEqual(await titles('todo'), ['Price the pears', 'Write the gate scene']);
+  if (process.env.BEEDUCK_SHOT_BOARD) writeFileSync(process.env.BEEDUCK_SHOT_BOARD, Buffer.from((await mia.send('Page.captureScreenshot')).data, 'base64'));
+  await mia.click('.board-notes a', 'Combat');
+  await mia.until(`location.hash.endsWith('/docs/Combat.md')`, 'the link in the notes of a card to be followed');
   await mia.close();
 });

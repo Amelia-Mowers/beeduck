@@ -268,7 +268,7 @@ export function tagsOf(text: string): string[] {
 
 // ---- places inside a file that a link can name ---------------------------------
 
-export type Format = '' | 'json' | 'csv' | 'talk' | 'markdown';
+export type Format = '' | 'json' | 'csv' | 'talk' | 'markdown' | 'board';
 export type Place = { name: string; at: number; kind: 'heading' | 'line' | 'label' | 'row' | 'key' };
 
 const sameHeading = (a: string, b: string): boolean => a.trim().toLowerCase().replace(/\s+/g, ' ') === b.trim().toLowerCase().replace(/\s+/g, ' ');
@@ -328,7 +328,7 @@ export function linkProblems(path: string, text: string, project: Project): Link
     } else if (link.anchor !== '' && !link.anchor.startsWith('^')) {
       const target = project.text(found[0]) ?? '';
       if (!placeOf(target, project.format(found[0]), link.anchor)) {
-        const what = { markdown: 'heading', talk: 'line key or label', csv: 'row', json: 'name at the top', '': 'place' }[project.format(found[0])];
+        const what = { markdown: 'heading', talk: 'line key or label', csv: 'row', json: 'name at the top', board: 'place', '': 'place' }[project.format(found[0])];
         problems.push({ from: link.from, to: link.to, link, message: `${found[0]} has no ${what} "${link.anchor}".` });
       }
     }

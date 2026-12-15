@@ -275,8 +275,14 @@ user-facing account is the Documents chapter of the docs; how it is built:
 - **A rename rewrites links** in the same Yjs transaction as the move
   (`renameFile` in `web/src/workspace.ts`), so collaborators never see the
   links broken.
-- Not built: pictures and other binary files, a graph, boards, and the game
-  reading a document's properties.
+- **A `.board` file is a board** (`format: 'board'`): columns of cards in one
+  JSON file, drawn by `web/src/board.ts`. `shared/board.ts` holds the format
+  and makes every change as the smallest text edit that says it: a move
+  rewrites a card's `column` and `order` and nothing else, and `order` is a
+  key that sorts between its neighbours' (`orderBetween`), so no other card
+  is touched. The file is never rewritten whole.
+- Not built: pictures and other binary files, a graph, boards made from a
+  query, and the game reading a document's properties.
 
 ## Schemas
 
