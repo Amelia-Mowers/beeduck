@@ -79,8 +79,8 @@ func _notification(what: int) -> void:
 		memory.declare(_source, {})
 
 
-## The names of the sections, in the order written. Lines before the first section are in one named "".
-func section_names() -> PackedStringArray:
+## The names of the labels, in the order written. Lines before the first label are under one named "".
+func label_names() -> PackedStringArray:
 	var names: PackedStringArray = []
 	for section: Dictionary in sections:
 		names.append(section["name"])
@@ -346,7 +346,21 @@ static func _key_of(node: Dictionary) -> String:
 ## Turn the tree into steps that each know what comes after them, so a
 ## conversation is a walk from one step to the next.
 func _compile(tree: Array) -> Dictionary:
-	var program: Dictionary = { "nodes": [], "keys": {}, "returns": {}, "starts": {}, "order": [], "first": "" }
+	var program: Dictionary = { "nodes": [], "keys": {}, "returns": {}, "starts": {}, "order": [], "first": "", "regions": [] }
+	# Sections: each from the line that opens it to the line that closes it, outer ones first.
+	var unclosed: Array = []
+	for label: Dictionary in tree:
+		for from: Dictionary in label["body"]:
+			if from["kind"] == "open":
+				var region: Dictionary = { "name": from["name"], "tags": from["tags"], "from": from["line"], "to": 1 << 30 }
+				program["regions"].append(region)
+				unclosed.append(region)
+			elif from["kind"] == "close":
+				for i: int in range(unclosed.size() - 1, -1, -1):
+					if unclosed[i]["name"] == from["name"]:
+						unclosed[i]["to"] = from["line"]
+						unclosed.remove_at(i)
+						break
 	# A section is a marker, not a room: a conversation that reaches the end of one walks on
 	# into the next. So the last is compiled first, and each is told where the next begins.
 	var after: int = -1
@@ -369,9 +383,19 @@ func _compile_body(program: Dictionary, body: Array, after: int, section: String
 	for i: int in range(body.size() - 1, -1, -1):
 		var from: Dictionary = body[i]
 		var id: int = nodes.size()
-		var node: Dictionary = { "kind": from["kind"], "line": from["line"], "next": next, "section": section }
+		var node: Dictionary = { "kind": from["kind"], "line": from["line"], "next": next, "section": section, "sections": [], "inherited": [] }
+		for region: Dictionary in program["regions"]:
+			if region["from"] < from["line"] and from["line"] < region["to"]:
+				node["sections"].append(region["name"])
+				node["inherited"].append_array(region["tags"])
 		nodes.append(node)
 		match from["kind"]:
+			"open":
+				# A section can be jumped to by name: the conversation starts at its first line.
+				node["name"] = from["name"]
+				program["starts"][from["name"]] = id
+			"close":
+				node["name"] = from["name"]
 			"line", "choices":
 				node["speaker"] = from.get("speaker", "")
 				node["text"] = from.get("text", "")

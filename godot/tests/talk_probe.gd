@@ -88,13 +88,19 @@ func _play(play: Dictionary) -> void:
 			shown.append({ "properties": line["properties"], "marks": line["marks"] })
 		if line["plain"] != line["text"]:
 			shown.append({ "plain": line["plain"], "parts": line["parts"] })
+		if not line["sections"].is_empty():
+			shown.append({ "sections": line["sections"], "label": line["label"], "all": line["properties"] })
 		said.append(shown)
 		if not line["choices"].is_empty():
 			choice_tags = [line["choices"][0]["tags"], line["choices"][0]["properties"]]
 		# A game that goes straight on from a line, inside the handler that was told of it.
 		if play.get("auto", false) and line["text"] == "(skip)":
 			said.append(["auto", run.advance()]))
-	run.line_changed.connect(func(line: Dictionary) -> void: said.append(["changed", line["speaker"], line["text"], line["choices"].map(func(c: Dictionary) -> String: return c["text"])]))
+	run.line_changed.connect(func(line: Dictionary) -> void:
+		var changed: Array = ["changed", line["speaker"], line["text"], line["choices"].map(func(c: Dictionary) -> String: return c["text"])]
+		if not line["sections"].is_empty():
+			changed.append({ "sections": line["sections"], "label": line["label"], "all": line["properties"] })
+		said.append(changed))
 	run.waiting_changed.connect(func(waiting: bool) -> void: said.append(["waiting", waiting]))
 	run.ended.connect(func(reason: String) -> void: said.append(["ended", reason]))
 	run.problem.connect(func(message: String) -> void: said.append(["problem", message]))

@@ -318,3 +318,5 @@ button.link { display: inline; min-height: 0; padding: 0; border: 0; background:
 .talk-note { all: unset; cursor: pointer; padding: 5px 14px; line-height: 1.35; }
 .talk-note b { margin-right: 8px; font-weight: 700; }
 .talk-note:hover, .talk-note:focus-visible { background: var(--tint); }
+.talk-play-props { display: flex; flex-wrap: wrap; gap: 4px 8px; margin: -4px 0 10px; font: 11.5px var(--mono); color: var(--muted); }
+.talk-play-props span { padding: 0 6px; border: 1px solid var(--line); border-radius: 9px; }

@@ -668,9 +668,9 @@ test('talk: a conversation in the game keeps its place while the dialogue file i
   await helpers.eventually(async () => {
     const found = await report();
     assert.equal(found?.ok, false);
-    assert.deepEqual(found.diagnostics.map((d: any) => [d.range.start.line, d.message.replace(/:.*/, '')]), [[5, 'There is no section named nowhere in this file'], [6, 'Godot cannot read "purse.gold +"']]);
+    assert.deepEqual(found.diagnostics.map((d: any) => [d.range.start.line, d.message.replace(/:.*/, '')]), [[5, 'There is no label or section named nowhere in this file'], [6, 'Godot cannot read "purse.gold +"']]);
   });
-  await seen('the problem as the game has it', status((e) => /line 6: There is no section named nowhere/.test(e.errors[path] ?? '')), from);
+  await seen('the problem as the game has it', status((e) => /line 6: There is no label or section named nowhere/.test(e.errors[path] ?? '')), from);
 
   // Jump to line: asked for in the editor by the person whose token the game reads with.
   from = events.length;

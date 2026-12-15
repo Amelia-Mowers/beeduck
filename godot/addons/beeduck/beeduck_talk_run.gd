@@ -9,7 +9,7 @@ class_name BeeDuckTalkRun extends RefCounted
 ## screen is edited, [signal line_changed] says so. If it is deleted, the run
 ## goes back to the line before it and shows that again.
 
-## A line to show: [code]{ "key", "speaker", "text", "plain", "parts", "marks", "tags", "properties", "choices", "section" }[/code].
+## A line to show: [code]{ "key", "speaker", "text", "plain", "parts", "marks", "tags", "properties", "choices", "label", "sections", "repeated" }[/code].
 ## The words come in three forms (see [method BeeDuckTalk.read_text]): [code]text[/code] is BBCode for a
 ## RichTextLabel, [code]plain[/code] the words alone, and [code]parts[/code] each run of words with the
 ## properties written around it: [code][wavy]so[/code] gives [code]{ "text": "so", "properties": { "wavy": true } }[/code].
@@ -130,7 +130,7 @@ func begin() -> void:
 		_show(_program["keys"][key], false)
 		return
 	if not _program["starts"].has(_start_section):
-		_end("There is no section named %s in %s." % [_start_section, _where()])
+		_end("There is no label or section named %s in %s." % [_start_section, _where()])
 		return
 	_go(_program["starts"][_start_section])
 
@@ -277,6 +277,15 @@ func _go(id: int) -> void:
 					break
 				_busy = true
 				id = node["next"]  # choices that are all hidden: nothing to stop for
+			"open":
+				id = node["next"]
+			"close":
+				# The end of a section that was jumped to with =>< : back to the line after that jump.
+				var came: Variant = _program["returns"].get(_stack.back()) if not _stack.is_empty() else null
+				if came != null and _program["nodes"][came]["target"] == node["name"]:
+					id = _return()
+				else:
+					id = node["next"]
 			"mutation":
 				await _mutate(node["code"], node["line"])
 				id = node["next"]
@@ -296,7 +305,7 @@ func _go(id: int) -> void:
 						_stack.clear()
 					id = -1
 				elif not _program["starts"].has(node["target"]):
-					_end("There is no section named %s in %s." % [node["target"], _where()])
+					_end("There is no label or section named %s in %s." % [node["target"], _where()])
 				else:
 					if node["returns"]:
 						_stack.append(node["key"])
@@ -366,8 +375,9 @@ func _render(node: Dictionary) -> Dictionary:
 	var shown: Dictionary = BeeDuckTalk.read_text(_fill(words["text"], words["line"]))
 	shown.merge({
 		"key": node["key"], "speaker": BeeDuckTalk.read_text(_fill(words["speaker"], words["line"]))["plain"],
-		"tags": words["tags"].duplicate(), "properties": _properties(words["tags"]), "repeated": repeated,
-		"choices": choices, "section": node["section"], "_firsts": firsts,
+		# A line has the properties of the sections it is in, the innermost winning, and then its own.
+		"tags": words["tags"].duplicate(), "properties": _properties(words["inherited"] + words["tags"]), "repeated": repeated,
+		"choices": choices, "label": node["section"], "sections": node["sections"].duplicate(), "_firsts": firsts,
 	})
 	return shown
 

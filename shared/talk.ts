@@ -55,7 +55,8 @@ export type SpanKind = 'key' | 'comment' | 'section' | 'speaker' | 'tag' | 'code
 /** A stretch of a line to colour, in offsets from the start of the text. */
 export type Span = { from: number; to: number; kind: SpanKind };
 export type Problem = { from: number; to: number; message: string };
-export type LineKind = 'blank' | 'comment' | 'section' | 'line' | 'choice' | 'jump' | 'if' | 'elif' | 'else' | 'mutation' | 'var' | 'set';
+/** `section` is a label line (~ name); `region` and `region_end` open and close a section (@name, @end name). */
+export type LineKind = 'blank' | 'comment' | 'section' | 'region' | 'region_end' | 'line' | 'choice' | 'jump' | 'if' | 'elif' | 'else' | 'mutation' | 'var' | 'set';
 
 /** One line of the file as written. Offsets count from the start of the text. */
 export type TalkLine = {
@@ -98,6 +99,9 @@ export type Node =
   | { kind: 'if'; branches: { code: string | null; body: Node[]; line: number }[]; line: number }
   | { kind: 'mutation'; code: string; line: number }
   | { kind: 'set'; name: string; op: string; code: string; line: number }
+  /** Where a section opens, with the properties its lines get, and where it closes. */
+  | { kind: 'open'; name: string; tags: string[]; line: number }
+  | { kind: 'close'; name: string; line: number }
   | ({ kind: 'jump' } & Jump);
 export type Section = { name: string; line: number; body: Node[] };
 /** A variable a file declares: `var gold = 10`. Variables belong to the whole project. */
@@ -186,8 +190,32 @@ export function readLine(raw: string, number: number, from: number, problems: Pr
     line.kind = 'section';
     line.name = body.slice(1).trim();
     span(0, body.length, 'section');
-    if (!NAME.test(line.name)) problem(line.name === '' ? 'A section needs a name after the ~' : 'A section name is letters, digits and _ only, and does not start with a digit');
-    else if (line.name === 'END') problem('END is how a conversation ends, so a section cannot have that name');
+    if (!NAME.test(line.name)) problem(line.name === '' ? 'A label needs a name after the ~' : 'A label name is letters, digits and _ only, and does not start with a digit');
+    else if (line.name === 'END') problem('END is how a conversation ends, so a label cannot have that name');
+  } else if ((found = /^@end(?:\s+(.*))?$/.exec(body))) {
+    // The end of a section: closed by name, so a missing or misspelt one is found.
+    line.kind = 'region_end';
+    line.name = (found[1] ?? '').trim();
+    span(0, body.length, 'section');
+    if (!NAME.test(line.name)) problem(line.name === '' ? 'Say which section ends here: @end and its name' : 'A section name is letters, digits and _ only, and does not start with a digit');
+  } else if ((found = /^@([^\s[]*)\s*(.*)$/.exec(body))) {
+    // A section: a stretch of the file with properties every line in it gets, written like a line's tags.
+    line.kind = 'region';
+    line.name = found[1];
+    line.tags = [];
+    span(0, 1 + found[1].length, 'section');
+    let rest = found[2];
+    let at = body.length - rest.length;
+    let tagged: RegExpExecArray | null;
+    while ((tagged = /^\[#([^\]]*)\]\s*/.exec(rest))) {
+      for (const tag of tagged[1].split(',')) { const name = tag.trim().replace(/^#/, ''); if (name) line.tags.push(name); }
+      span(at, tagged[0].trimEnd().length, 'tag');
+      at += tagged[0].length;
+      rest = rest.slice(tagged[0].length);
+    }
+    if (!NAME.test(line.name)) problem(line.name === '' ? 'A section needs a name after the @' : 'A section name is letters, digits and _ only, and does not start with a digit');
+    else if (line.name === 'END' || line.name === 'end') problem(`${line.name} is taken, so a section cannot have that name`);
+    else if (rest !== '') problem('After a section\'s name come its properties and nothing else, as in: @cellar [#location=cellar, #dark]', at, rest.length);
   } else if ((found = /^=>(<?)\s*(.*)$/.exec(body))) {
     line.kind = 'jump';
     jump(found[2], found[1] === '<', 0, body.length - found[2].length, body.length - found[2].length);
@@ -291,7 +319,7 @@ export function readLine(raw: string, number: number, from: number, problems: Pr
     line.all = target === 'END!';
     line.target = line.all ? 'END' : target;
     if (target === '') problem('This jump does not say where to', arrowAt, 3);
-    else if (line.target !== 'END' && !NAME.test(target)) problem('A jump goes to a section by its name: letters, digits and _', targetAt, target.length);
+    else if (line.target !== 'END' && !NAME.test(target)) problem('A jump goes to a label or a section by its name: letters, digits and _', targetAt, target.length);
     else if (returns && line.target === 'END') problem('=>< comes back afterwards, so it cannot go to END', arrowAt, 3);
   }
 }
@@ -318,6 +346,9 @@ export function parse(text: string): Talk {
   const at = (line: TalkLine, message: string): void => { problems.push({ from: line.keyTo, to: Math.max(line.to, line.keyTo + 1), message }); };
 
   const vars: Var[] = [];
+  /** Every section opened, and the ones not closed yet, outermost first. */
+  const regions: { name: string; line: number }[] = [];
+  const unclosed: string[] = [];
   for (const line of lines) {
     if (line.kind === 'blank' || line.kind === 'comment') continue;
     if (line.kind === 'var') {
@@ -327,7 +358,7 @@ export function parse(text: string): Talk {
       continue;
     }
     if (line.kind === 'section') {
-      if (line.indent > 0) at(line, 'A section starts at the left edge, with no indentation');
+      if (line.indent > 0) at(line, 'A label starts at the left edge, with no indentation');
       section = { name: line.name ?? '', line: line.number, body: [] };
       sections.push(section);
       open = [{ indent: 0, body: section.body }];
@@ -338,6 +369,27 @@ export function parse(text: string): Talk {
       section = { name: '', line: line.number, body: [] };
       sections.push(section);
       open = [{ indent: line.indent, body: section.body }];
+    }
+    if (line.kind === 'region' || line.kind === 'region_end') {
+      // Sections are marked at the left edge, like labels, so one never cuts a choice or a condition in two.
+      const name = line.name ?? '';
+      if (line.indent > 0) { at(line, 'A section opens and closes at the left edge, with no indentation'); continue; }
+      if (!NAME.test(name) || name === 'END' || name === 'end') continue;
+      open = [open[0]];
+      awaiting = null;
+      if (line.kind === 'region') {
+        if (regions.some((other) => other.name === name)) { at(line, `There is already a section named ${name}`); continue; }
+        regions.push({ name, line: line.number });
+        unclosed.push(name);
+        section.body.push({ kind: 'open', name, tags: line.tags ?? [], line: line.number });
+      } else if (!unclosed.includes(name)) at(line, `@end ${name} closes nothing: there is no @${name} open above it`);
+      else {
+        const inner = unclosed[unclosed.length - 1];
+        if (inner !== name) at(line, `@end ${name} comes before @end ${inner}: close ${inner} first`);
+        unclosed.splice(unclosed.lastIndexOf(name), 1);
+        section.body.push({ kind: 'close', name, line: line.number });
+      }
+      continue;
     }
     let top = open[open.length - 1];
     if (line.indent > top.indent) {
@@ -393,15 +445,21 @@ export function parse(text: string): Talk {
   }
   for (const [choice, jump] of inlineJumps) choice.body.push({ kind: 'jump', ...jump });
 
+  for (const name of unclosed) at(lines[regions.find((found) => found.name === name)!.line], `@${name} is never closed: write @end ${name} where the section ends`);
   const names = new Set<string>();
   for (const found of sections) {
-    if (found.name !== '' && names.has(found.name)) at(lines[found.line], `There is already a section named ${found.name}`);
+    if (found.name !== '' && names.has(found.name)) at(lines[found.line], `There is already a label named ${found.name}`);
+    names.add(found.name);
+  }
+  // Labels and sections are jumped to by name, so they share their names.
+  for (const found of regions) {
+    if (names.has(found.name)) at(lines[found.line], `There is already a label named ${found.name}, and a jump could not tell the two apart`);
     names.add(found.name);
   }
   for (const line of lines) {
     if (line.target === undefined || line.target === '' || line.target === 'END' || !NAME.test(line.target) || names.has(line.target)) continue;
     const span = line.spans.findLast((candidate) => candidate.kind === 'target')!;
-    problems.push({ from: span.from, to: span.to, message: `There is no section named ${line.target} in this file` });
+    problems.push({ from: span.from, to: span.to, message: `There is no label or section named ${line.target} in this file` });
   }
   problems.sort((a, b) => a.from - b.from);
   return { sections, vars, problems, lines };

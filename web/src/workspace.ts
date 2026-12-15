@@ -1185,6 +1185,8 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
         ? h('div', { class: 'talk-play-line' },
             line.speaker !== '' && h('div', { class: 'talk-play-speaker' }, line.speaker),
             line.parts.length > 0 && h('p', { class: 'talk-play-text' }, ...wordsOf(line.parts)),
+            Object.keys(line.properties).length > 0 && h('div', { class: 'talk-play-props', title: line.sections.length > 0 ? `The line's properties, with those of the sections it is in: ${line.sections.join(', ')}` : 'The line\'s properties' },
+              ...Object.entries(line.properties).map(([name, value]) => h('span', {}, value === true ? name : `${name}=${value}`))),
             h('div', { class: 'talk-play-choices' },
               ...line.choices.map((choice, index) => h('button', { type: 'button', disabled: !choice.allowed, title: choice.allowed ? '' : 'Its condition is not met', onclick: step(() => play.choose(index)) }, h('span', {}, ...wordsOf(choice.parts)))),
               !line.choices.some((choice) => choice.allowed) && h('button', { type: 'button', class: 'primary', onclick: step(() => play.advance()) }, 'Continue')))

@@ -11,7 +11,13 @@ export type Mark = { at: number; name: string; value: string | true };
 export type Words = { plain: string; parts: Part[]; marks: Mark[] };
 export type ShownChoice = Words & { key: string; tags: string[]; allowed: boolean };
 /** `repeated`: the words were on screen already, and only the choices under them are new. */
-export type Shown = Words & { key: string; speaker: string; tags: string[]; choices: ShownChoice[]; section: string; line: number; repeated: boolean };
+export type Shown = Words & {
+  key: string; speaker: string; tags: string[]; choices: ShownChoice[]; line: number; repeated: boolean;
+  /** The label the line is under, and the sections it is in, outermost first. */
+  label: string; sections: string[];
+  /** The properties of those sections, the innermost winning, and then the line's own tags. */
+  properties: Record<string, string | true>;
+};
 /** Something the preview could not do as the game would, or did not do at all. `skipped` is a $> line passed over. */
 export type Said = { line: number; message: string; skipped?: boolean };
 
@@ -76,17 +82,30 @@ export function readText(source: string): Words {
 
 type Step = { kind: Node['kind'] | 'choices'; line: number; next: number; section: string } & Record<string, any>;
 type Program = { nodes: Step[]; keys: Map<string, number>; returns: Map<string, number>; starts: Map<string, number>; first: string };
+const properties = (tags: string[]): Record<string, string | true> => Object.fromEntries(tags.map(splitTag).filter(([name]) => name !== ''));
 
 const keyOf = (node: { key: string | null; line: number }): string => node.key ?? `@${node.line}`;
 
 function compile(talk: Talk): Program {
   const program: Program = { nodes: [], keys: new Map(), returns: new Map(), starts: new Map(), first: talk.sections[0]?.name ?? '' };
+  // Sections: each from the line that opens it to the line that closes it, outer ones first.
+  const regions: { name: string; tags: string[]; from: number; to: number }[] = [];
+  const unclosed: typeof regions = [];
+  for (const from of talk.sections.flatMap((label) => label.body)) {
+    if (from.kind === 'open') { regions.push({ name: from.name, tags: from.tags, from: from.line, to: Infinity }); unclosed.push(regions[regions.length - 1]); }
+    else if (from.kind === 'close') {
+      const at = unclosed.findLastIndex((region) => region.name === from.name);
+      if (at >= 0) unclosed.splice(at, 1)[0].to = from.line;
+    }
+  }
   const body = (nodes: Node[], after: number, section: string): number => {
     let next = after;
     for (const from of [...nodes].reverse()) {
       const id = program.nodes.length;
-      const step: Step = { kind: from.kind, line: from.line, next, section };
+      const inside = regions.filter((region) => region.from < from.line && from.line < region.to);
+      const step: Step = { kind: from.kind, line: from.line, next, section, sections: inside.map((region) => region.name), inherited: inside.flatMap((region) => region.tags) };
       program.nodes.push(step);
+      if (from.kind === 'open') program.starts.set(from.name, id);
       if (from.kind === 'line' || from.kind === 'choices') {
         step.speaker = from.kind === 'line' ? from.speaker : '';
         step.text = from.kind === 'line' ? from.text : '';
@@ -181,12 +200,12 @@ export class Play {
   }
 
   get canGoBack(): boolean { return !this.finished && this.history.length >= 2; }
-  get sections(): string[] { return this.talk.sections.map((section) => section.name); }
+  get labels(): string[] { return this.talk.sections.map((section) => section.name); }
 
   /** Show the first line of a section: the first one, if none is named. */
   begin(section = this.program.first): void {
     const start = this.program.starts.get(section);
-    if (start === undefined) return this.end(this.talk.sections.length === 0 ? 'There is nothing here to play yet.' : `There is no section named ${section}.`);
+    if (start === undefined) return this.end(this.talk.sections.length === 0 ? 'There is nothing here to play yet.' : `There is no label or section named ${section}.`);
     this.go(start);
   }
   /** Go on. False if the line has a choice that can be taken, or it is over. */
@@ -311,13 +330,19 @@ export class Play {
       } else if (step.kind === 'set') {
         this.set(step);
         id = step.next;
+      } else if (step.kind === 'open') id = step.next;
+      else if (step.kind === 'close') {
+        // The end of a section that was jumped to with =>< : back to the line after that jump.
+        const came = this.program.returns.get(this.stack[this.stack.length - 1] ?? '');
+        if (came !== undefined && this.program.nodes[came].target === step.name) { this.stack.pop(); id = this.program.nodes[came].next; }
+        else id = step.next;
       } else if (step.kind === 'if') {
         const branch = (step.branches as { code: string | null; line: number; first: number }[]).find((found) => found.code === null || this.truth(found.code, found.line));
         id = branch ? branch.first : step.next;
       } else if (step.target === 'END') {
         if (step.all) this.stack = [];
         id = -1;
-      } else if (!this.program.starts.has(step.target)) return this.end(`There is no section named ${step.target}.`);
+      } else if (!this.program.starts.has(step.target)) return this.end(`There is no label or section named ${step.target}.`);
       else {
         if (step.returns) this.stack.push(step.key);
         id = this.program.starts.get(step.target)!;
@@ -342,7 +367,7 @@ export class Play {
     // Choices standing alone have no words of their own: they show those of the line before, if it is still there.
     const before = step.kind === 'choices' && this.carried !== '' ? this.program.nodes[this.program.keys.get(this.carried) ?? -1] : undefined;
     const words = before?.kind === 'line' ? before : step;
-    this.line = { ...readText(this.fill(words.text, words.line)), key: step.key, speaker: readText(this.fill(words.speaker, words.line)).plain, tags: words.tags, choices, section: step.section, line: step.line, repeated: words !== step };
+    this.line = { ...readText(this.fill(words.text, words.line)), key: step.key, speaker: readText(this.fill(words.speaker, words.line)).plain, tags: words.tags, properties: properties([...words.inherited, ...words.tags]), choices, label: step.section, sections: step.sections, line: step.line, repeated: words !== step };
     if (remember) {
       this.history.push({ key: step.key, stack: [...this.stack], mark: this.memory.mark(), carried: this.carried });
       if (this.history.length > 500) this.history.shift();

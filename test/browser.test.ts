@@ -183,7 +183,7 @@ test('browser: the line a game is on is marked, and carets are still shared whil
 });
 
 test('browser: a dialogue file is played in the editor with the project\'s variables, which can be set there; a running game\'s are shown and set too', { skip }, async () => {
-  const SHOP = 'var gold = 10\nKeeper: You have {{gold}} of {{purse.max}}.\n$> purse.open()\nset gold -= 3\n- Pay [b]now[/b]. [if gold >= 5]\n    set met = true\n    Keeper: Paid, {{gold}} left. {{met}}\n- Leave.\n    Keeper: Bye.\n';
+  const SHOP = 'var gold = 10\n@shop [#location=shop]\nKeeper: [#calm] You have {{gold}} of {{purse.max}}.\n@end shop\n$> purse.open()\nset gold -= 3\n- Pay [b]now[/b]. [if gold >= 5]\n    set met = true\n    Keeper: Paid, {{gold}} left. {{met}}\n- Leave.\n    Keeper: Bye.\n';
   const made = await project('Played', { 'dialogue/flags.bdtalk': 'var met = false\n', 'dialogue/shop.bdtalk': SHOP });
   const mia = await person('mia');
   await open(mia, made.id, 'dialogue/shop.bdtalk');
@@ -198,7 +198,8 @@ test('browser: a dialogue file is played in the editor with the project\'s varia
   await mia.click('.filebar .tool', 'Preview');
   await mia.until(`document.querySelector('.talk-play-text')?.textContent === 'You have 10 of {{purse.max}}.'`, 'the first line in the preview');
   assert.deepEqual([await text('.talk-play-speaker'), await text('.talk-now'), await text('.talk-play-var')], [['Keeper'], ['now 10'], ['gold 10', 'met false']]);
-  assert.match((await text('.talk-note')).join('\n'), /^Line 2"purse" is the game's to know/);
+  assert.deepEqual(await text('.talk-play-props span'), ['location=shop', 'calm'], 'the section\'s properties and the line\'s own');
+  assert.match((await text('.talk-note')).join('\n'), /^Line 3"purse" is the game's to know/);
   assert.deepEqual(await mia.js(`[...document.querySelectorAll('.cm-line.talk-here')].map((l) => l.dataset.game)`), ['▶ preview']);
   // On: the $> line is skipped and said, set takes three, and the choices are offered with their words' properties.
   await mia.click('.talk-play-choices button', 'Continue');
@@ -235,7 +236,7 @@ test('browser: a dialogue file is played in the editor with the project\'s varia
 
   // A running game of mia's: its values are shown in the same place, and setting one or going back is asked of it.
   const token = await made.token();
-  const key = /\[([a-z0-9]{6})\] Keeper: You have/.exec(made.text('dialogue/shop.bdtalk')!)![1];
+  const key = /\[([a-z0-9]{6})\] Keeper: \[#calm\] You have/.exec(made.text('dialogue/shop.bdtalk')!)![1];
   const headers = { authorization: `Bearer ${token}` };
   await call('POST', `/raw/${made.id}/position`, { headers, body: { path: 'dialogue/shop.bdtalk', key, vars: { gold: 4, met: true }, back: true } });
   await eventually(async () => assert.deepEqual(await text('.talk-now'), ['now 4']));

@@ -8,27 +8,28 @@ import { parse } from '../shared/talk.ts';
 import { Memory, Play, readText, type Shown } from '../shared/talk-play.ts';
 
 type Step = 'advance' | 'back' | { choose: number } | { edit: string } | { memory: Record<string, number> };
-const plays = JSON.parse(readFileSync(new URL('./talk-plays.json', import.meta.url), 'utf8')) as { name: string; text: string; steps: Step[]; expect: { said: unknown[][]; state?: { memory?: Record<string, unknown> } } }[];
+const plays = JSON.parse(readFileSync(new URL('./talk-plays.json', import.meta.url), 'utf8')) as { name: string; text: string; section?: string; steps: Step[]; expect: { said: unknown[][]; state?: { memory?: Record<string, unknown> } } }[];
 
 const declared = (text: string): Map<string, Value> => new Map(parse(text).vars.map((found) => [found.name, found.value]));
-function start(text: string): { play: Play; memory: Memory } {
+function start(text: string, at?: string): { play: Play; memory: Memory } {
   const memory = new Memory();
   memory.declare(declared(text));
   const play = new Play(parse(text), memory);
-  play.begin();
+  play.begin(at);
   return { play, memory };
 }
-const look = (line: Shown | null): unknown[] => line ? [line.speaker, line.plain, line.choices.map((choice) => choice.allowed ? choice.plain : `(${choice.plain})`)] : [];
+/** What the game's record says of a line: who, the words, the choices, and where it is when it is inside a section. */
+const look = (line: Shown | null): unknown[] => line ? [line.speaker, line.plain, line.choices.map((choice) => choice.allowed ? choice.plain : `(${choice.plain})`), ...(line.sections.length > 0 ? [{ all: line.properties, label: line.label, sections: line.sections }] : [])] : [];
 
-for (const entry of plays.filter((play) => /^(variables: declared|back:|choices after a condition)/.test(play.name))) {
+for (const entry of plays.filter((play) => /^(variables: declared|back:|choices after a condition|sections:)/.test(play.name))) {
   test(`preview, as in the game: ${entry.name}`, () => {
-    const { play, memory } = start(entry.text);
+    const { play, memory } = start(entry.text, entry.section);
     const said: unknown[][] = [['shown', ...look(play.line)]];
     for (const step of entry.steps) {
       const before = play.line;
       // What the game says: a line shown when the conversation moves, changed when the one on screen reads differently.
       const differs = (): boolean => JSON.stringify(look(play.line)) !== JSON.stringify(look(before));
-      const move = (name: string, done: boolean): void => { if (done && play.line) said.push(['shown', ...look(play.line)]); said.push([name, done]); };
+      const move = (name: string, done: boolean): void => { if (done && play.line) said.push(['shown', ...look(play.line)]); else if (done && play.finished) said.push(['ended', play.reason]); said.push([name, done]); };
       if (step === 'advance') move('advance', play.advance());
       else if (step === 'back') move('back', play.back());
       else if ('choose' in step) move('choose', play.choose(step.choose));
@@ -45,7 +46,7 @@ for (const entry of plays.filter((play) => /^(variables: declared|back:|choices 
       }
     }
     // The game's record also holds the tags of each line shown, and its problems: neither is compared here.
-    const expected = entry.expect.said.filter((line) => line[0] !== 'problem').map((line) => line[0] === 'shown' ? line.slice(0, 4) : line);
+    const expected = entry.expect.said.filter((line) => line[0] !== 'problem').map((line) => line[0] === 'shown' || line[0] === 'changed' ? [...line.slice(0, 4), ...line.slice(4).filter((more) => typeof more === 'object' && more !== null && 'sections' in more)] : line);
     assert.deepEqual(said, expected);
     if (entry.expect.state?.memory) assert.deepEqual(Object.fromEntries([...memory.values].map(([name, value]) => [name, typeof value === 'object' ? value.n : value])), entry.expect.state.memory);
   });
@@ -86,9 +87,9 @@ test('preview: what is the game\'s is skipped, counted as false or left as writt
 test('preview: jumps, returns, sections, a set that cannot be done, and a line jumped to by key', () => {
   const { play, memory } = start('var gold = 3\nvar name = "Ash"\n~ start\n[b2b2b2] Start.\n=> aside\n[c3c3c3] After the aside.\nset gold = "lots"\nset gold /= 0\nset name += 1\nset gold = purse.gold\nset gold *= 2.5\n=> END\n~ aside\n[d4d4d4] Aside.\n=> nowhere\n');
   play.advance();
-  assert.deepEqual([play.line?.plain, play.line?.section], ['Aside.', 'aside']);
+  assert.deepEqual([play.line?.plain, play.line?.label], ['Aside.', 'aside']);
   play.advance();
-  assert.match(play.reason, /no section named nowhere/);
+  assert.match(play.reason, /no label or section named nowhere/);
   assert.ok(play.jumpTo('c3c3c3'));
   assert.ok(!play.jumpTo('zzzzzz'));
   play.advance();

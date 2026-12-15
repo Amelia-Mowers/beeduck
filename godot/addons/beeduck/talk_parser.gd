@@ -32,6 +32,8 @@ static var _inline_jump: RegEx = RegEx.create_from_string("\\s=>(<?)\\s*(\\S*)\\
 static var _inline_if: RegEx = RegEx.create_from_string("\\s*\\[(if|show_if)(?:\\s+([^\\]]*))?\\]\\s*$")
 static var _speaker: RegEx = RegEx.create_from_string("^((?:[^:\\[\\]{}]|\\{\\{[^}]*\\}\\}){1,60}):(?:\\s+|$)")
 static var _tags: RegEx = RegEx.create_from_string("^\\[#([^\\]]*)\\]\\s*")
+static var _region: RegEx = RegEx.create_from_string("^@([^\\s\\[]*)\\s*(.*)$")
+static var _region_end: RegEx = RegEx.create_from_string("^@end(?:\\s+(.*))?$")
 
 
 ## True for a key the server could have written: six characters, no vowels, a letter and a digit.
@@ -81,9 +83,39 @@ static func read_line(raw: String, number: int, problems: Array) -> Dictionary:
 		line["kind"] = "section"
 		line["name"] = body.substr(1).strip_edges()
 		if _name.search(line["name"]) == null:
-			problem.call("A section needs a name after the ~" if line["name"] == "" else "A section name is letters, digits and _ only, and does not start with a digit")
+			problem.call("A label needs a name after the ~" if line["name"] == "" else "A label name is letters, digits and _ only, and does not start with a digit")
 		elif line["name"] == "END":
-			problem.call("END is how a conversation ends, so a section cannot have that name")
+			problem.call("END is how a conversation ends, so a label cannot have that name")
+		return line
+	found = _region_end.search(body)
+	if found:
+		# The end of a section: closed by name, so a missing or misspelt one is found.
+		line["kind"] = "region_end"
+		line["name"] = found.get_string(1).strip_edges()
+		if _name.search(line["name"]) == null:
+			problem.call("Say which section ends here: @end and its name" if line["name"] == "" else "A section name is letters, digits and _ only, and does not start with a digit")
+		return line
+	found = _region.search(body)
+	if found:
+		# A section: a stretch of the file with properties every line in it gets, written like a line's tags.
+		line["kind"] = "region"
+		line["name"] = found.get_string(1)
+		line["tags"] = []
+		var after: String = found.get_string(2)
+		var tagged: RegExMatch = _tags.search(after)
+		while tagged:
+			for tag: String in tagged.get_string(1).split(","):
+				var named: String = tag.strip_edges().trim_prefix("#")
+				if named != "":
+					line["tags"].append(named)
+			after = after.substr(tagged.get_string(0).length())
+			tagged = _tags.search(after)
+		if _name.search(line["name"]) == null:
+			problem.call("A section needs a name after the @" if line["name"] == "" else "A section name is letters, digits and _ only, and does not start with a digit")
+		elif line["name"] == "END" or line["name"] == "end":
+			problem.call("%s is taken, so a section cannot have that name" % line["name"])
+		elif after != "":
+			problem.call("After a section's name come its properties and nothing else, as in: @cellar [#location=cellar, #dark]")
 		return line
 	found = _jump.search(body)
 	if found:
@@ -214,7 +246,7 @@ static func _read_jump(line: Dictionary, target: String, returns: bool, problem:
 	if target == "":
 		problem.call("This jump does not say where to")
 	elif line["target"] != "END" and _name.search(target) == null:
-		problem.call("A jump goes to a section by its name: letters, digits and _")
+		problem.call("A jump goes to a label or a section by its name: letters, digits and _")
 	elif returns and line["target"] == "END":
 		problem.call("=>< comes back afterwards, so it cannot go to END")
 
@@ -283,6 +315,8 @@ static func parse(text: String) -> Dictionary:
 		problems.append({ "line": line["number"], "message": message })
 
 	var vars: Array = []
+	var regions: Dictionary = {}  # every section opened: name -> its line
+	var unclosed: Array = []      # the ones not closed yet, outermost first
 	for line: Dictionary in lines:
 		var kind: String = line["kind"]
 		if kind == "blank" or kind == "comment":
@@ -296,7 +330,7 @@ static func parse(text: String) -> Dictionary:
 			continue
 		if kind == "section":
 			if line["indent"] > 0:
-				say.call(line, "A section starts at the left edge, with no indentation")
+				say.call(line, "A label starts at the left edge, with no indentation")
 			section = { "name": line["name"], "line": line["number"], "body": [] }
 			sections.append(section)
 			open = [{ "indent": 0, "body": section["body"] }]
@@ -307,6 +341,31 @@ static func parse(text: String) -> Dictionary:
 			section = { "name": "", "line": line["number"], "body": [] }
 			sections.append(section)
 			open = [{ "indent": line["indent"], "body": section["body"] }]
+		if kind == "region" or kind == "region_end":
+			# Sections are marked at the left edge, like labels, so one never cuts a choice or a condition in two.
+			var name: String = line["name"]
+			if line["indent"] > 0:
+				say.call(line, "A section opens and closes at the left edge, with no indentation")
+				continue
+			if _name.search(name) == null or name == "END" or name == "end":
+				continue
+			open = [open[0]]
+			awaiting = null
+			if kind == "region":
+				if regions.has(name):
+					say.call(line, "There is already a section named %s" % name)
+					continue
+				regions[name] = line["number"]
+				unclosed.append(name)
+				section["body"].append({ "kind": "open", "name": name, "tags": line["tags"], "line": line["number"] })
+			elif not unclosed.has(name):
+				say.call(line, "@end %s closes nothing: there is no @%s open above it" % [name, name])
+			else:
+				if unclosed[-1] != name:
+					say.call(line, "@end %s comes before @end %s: close %s first" % [name, unclosed[-1], unclosed[-1]])
+				unclosed.remove_at(unclosed.rfind(name))
+				section["body"].append({ "kind": "close", "name": name, "line": line["number"] })
+			continue
 		var top: Dictionary = open[-1]
 		if line["indent"] > top["indent"]:
 			if awaiting != null:
@@ -357,15 +416,22 @@ static func parse(text: String) -> Dictionary:
 	for pair: Array in inline_jumps:
 		pair[0]["body"].append(pair[1])
 
+	for name: String in unclosed:
+		problems.append({ "line": regions[name], "message": "@%s is never closed: write @end %s where the section ends" % [name, name] })
 	var names: Dictionary = {}
 	for found: Dictionary in sections:
 		if found["name"] != "" and names.has(found["name"]):
-			problems.append({ "line": found["line"], "message": "There is already a section named %s" % found["name"] })
+			problems.append({ "line": found["line"], "message": "There is already a label named %s" % found["name"] })
 		names[found["name"]] = true
+	# Labels and sections are jumped to by name, so they share their names.
+	for name: String in regions:
+		if names.has(name):
+			problems.append({ "line": regions[name], "message": "There is already a label named %s, and a jump could not tell the two apart" % name })
+		names[name] = true
 	for line: Dictionary in lines:
 		var target: String = line.get("target", "")
 		if target == "" or target == "END" or _name.search(target) == null or names.has(target):
 			continue
-		problems.append({ "line": line["number"], "message": "There is no section named %s in this file" % target })
+		problems.append({ "line": line["number"], "message": "There is no label or section named %s in this file" % target })
 	problems.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["line"] < b["line"])
 	return { "sections": sections, "vars": vars, "problems": problems }
