@@ -5,7 +5,8 @@ import { openWorkspace, type SampleProject } from './workspace.ts';
 import { EditorView } from '@codemirror/view';
 
 const samples = {
-  'harbor.bdtalk': `data fares = "fares.csv"
+  'harbor.bdtalk': `import "market.bdtalk" as market
+data fares = "fares.csv"
 var coins = 8
 
 @harbor
@@ -15,9 +16,13 @@ Keeper: The last ferry leaves at dusk.
     Keeper: All aboard! You have {{coins}} coins left.
 - Ask about the light.
     Keeper: It shines for ships that never came home.
+- Walk to the market.
+    => market/market
 @end harbor`,
   'fares.csv': 'id,price,destination\nferry,5,Moon Bay\nskiff,3,Reed Island\n',
-  'market.bdtalk': `@market
+  'market.bdtalk': `import "harbor.bdtalk" as harbor
+
+@market
 Merchant: Fresh pears from the hills!
 - Buy a pear. [if coins >= 2]
     set coins -= 2

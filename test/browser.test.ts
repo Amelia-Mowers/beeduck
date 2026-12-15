@@ -776,6 +776,9 @@ test('browser: homepage demo edits and switches files locally and shares its the
   const theme = await visitor.js('document.documentElement.dataset.theme');
   await visitor.click('#try');
   await visitor.until("document.querySelector('.talk-play-text') && document.activeElement.matches('.cm-content')", 'the editable first line');
+  // The sample's two dialogue files import each other, and nothing in them is marked as wrong.
+  await new Promise((resolve) => setTimeout(resolve, 1200));
+  assert.equal(await visitor.js(`document.querySelectorAll('#demo .cm-lintRange-error, #demo .cm-lint-marker-error').length`), 0);
   await visitor.type('A new crossing');
   await visitor.until("document.querySelector('.talk-play-text')?.textContent.includes('A new crossing')", 'the live preview to update');
   await visitor.click('#fares');
