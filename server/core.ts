@@ -140,7 +140,7 @@ export function createCore(db: Db, options: Options) {
   const lastWait = new Map<string, number>();
   // Other things a person asks of their own running game from the editor: go back a line, or set a variable.
   // A short queue each, in memory, for the same games a jump reaches. An older addon never asks for these.
-  type Ask = { seq: number; at: number; back?: true; set?: { name: string; value: boolean | number | string } };
+  type Ask = { seq: number; at: number; back?: true; set?: { name: string; value: boolean | number | string }; seen?: { key: string; on: boolean } };
   const asks = new Map<string, Ask[]>();
   const asksFor = (projectId: string, userId: number | null, seen: number | null): Ask[] => {
     if (userId === null || seen === null) return [];
@@ -930,13 +930,15 @@ export function createCore(db: Db, options: Options) {
 
       case 'POST projects/:id/ask': {
         // Any member, for their own games: it changes the game's own memory, and nothing in the project.
-        const { back, set } = await readBody(request);
+        const { back, set, seen } = await readBody(request);
+        const marked = (seen as { key?: unknown; on?: unknown } | undefined) ?? {};
+        const marking = typeof marked.key === 'string' && validKey(marked.key) && typeof marked.on === 'boolean';
         const value = (set as { value?: unknown } | undefined)?.value;
         const name = (set as { name?: unknown } | undefined)?.name;
         const setting = typeof name === 'string' && /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(name) && (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value)) || (typeof value === 'string' && value.length <= 500));
-        if (back !== true && !setting) throw new HttpError(400, 'Ask a game to go back a line, or to set a variable to a plain value');
+        if (back !== true && !setting && !marking) throw new HttpError(400, 'Ask a game to go back a line, to set a variable to a plain value, or to take a line as seen or not');
         const mine = (asks.get(`${project.id}/${user.id}`) ?? []).filter((ask) => Date.now() - ask.at <= JUMP_LASTS_MS).slice(-19);
-        mine.push({ seq: ++jumpSeq, at: Date.now(), ...(back === true ? { back: true } : { set: { name: name as string, value: value as boolean | number | string } }) });
+        mine.push({ seq: ++jumpSeq, at: Date.now(), ...(back === true ? { back: true as const } : setting ? { set: { name: name as string, value: value as boolean | number | string } } : { seen: { key: marked.key as string, on: marked.on as boolean } }) });
         asks.set(`${project.id}/${user.id}`, mine);
         const waitingNow = [...(waiting.get(project.id)?.values() ?? [])].filter((holder) => holder === user.id).length;
         const games = waitingNow || (Date.now() - (lastWait.get(`${project.id}/${user.id}`) ?? 0) < 10_000 ? 1 : 0);
@@ -1054,15 +1056,17 @@ export function createCore(db: Db, options: Options) {
       // A game says which line of a dialogue it is on, so the editor can mark it. Only a person's
       // own game: one reading with a token that belongs to nobody has nobody to be shown as.
       const project = tokenProject(request, decodeURIComponent(projectId ?? ''));
-      const { path, key, vars, back } = await readBody(request);
+      const { path, key, vars, seen, back } = await readBody(request);
       if (typeof path !== 'string' || !(validPath(path) || (path === '' && key === null)) || (key !== null && (typeof key !== 'string' || !validKey(key)))) throw new HttpError(400, 'A position is the path of a dialogue file and the key of a line in it, or null');
       // The project's variables as the game has them, to show beside where they are declared. Plain values, and not many.
       const told = vars !== null && typeof vars === 'object' && !Array.isArray(vars) ? Object.entries(vars as Record<string, unknown>).slice(0, 200)
         .filter((entry): entry is [string, boolean | number | string] => /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(entry[0]) && (typeof entry[1] === 'boolean' || typeof entry[1] === 'number' || (typeof entry[1] === 'string' && entry[1].length <= 500))) : [];
       const holder = project.tokenUser === null ? undefined : db.prepare('SELECT login FROM users WHERE id = ?').get(project.tokenUser) as { login: string } | undefined;
       const room = rooms.get(project.id);
-      const state = { ...(told.length > 0 ? { vars: Object.fromEntries(told) } : {}), ...(back === true ? { back: true } : {}) };
-      if (holder && room) room.game(holder.login, key === null ? (told.length > 0 ? { path: '', key: '', ...state } : null) : { path, key, ...state });
+      // The lines it has seen, among those it keeps track of. An addon from before 0.6 does not say.
+      const sawn = Array.isArray(seen) ? seen.slice(0, 2000).filter((entry): entry is string => typeof entry === 'string' && validKey(entry)) : null;
+      const state = { ...(told.length > 0 ? { vars: Object.fromEntries(told) } : {}), ...(sawn ? { seen: sawn } : {}), ...(back === true ? { back: true } : {}) };
+      if (holder && room) room.game(holder.login, key === null ? (told.length > 0 || (sawn?.length ?? 0) > 0 ? { path: '', key: '', ...state } : null) : { path, key, ...state });
       return json(200, { shown: Boolean(holder && room) });
     }
     if (request.method !== 'GET') throw new HttpError(405, 'Read only');

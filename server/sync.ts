@@ -37,7 +37,7 @@ export type Who = { login: string; canEdit: boolean; session: string; expiresAt:
  * Where a person's running game is: the line of a dialogue it is showing (path and key, both "" when it is in
  * no conversation), the project's variables as the game has them, and whether its conversation can go back a line.
  */
-export type GameAt = { path: string; key: string; vars?: Record<string, boolean | number | string>; back?: boolean };
+export type GameAt = { path: string; key: string; vars?: Record<string, boolean | number | string>; seen?: string[]; back?: boolean };
 
 export class Room {
   readonly doc = new Y.Doc();

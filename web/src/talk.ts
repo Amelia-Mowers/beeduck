@@ -31,7 +31,8 @@ const games = StateField.define<GameAt[]>({
 export type World = {
   /** With the data files dialogue names, so what reads one is not taken for the game's. */
   declared: ReadonlyMap<string, Value | Data>;
-  values: { where: string; of: ReadonlyMap<string, Value>; set: (name: string, value: Value) => void } | null;
+  /** `seen` is there when the place says which lines it has seen: the keys, and how to say one was seen or was not. */
+  values: { where: string; of: ReadonlyMap<string, Value>; set: (name: string, value: Value) => void; seen?: ReadonlySet<string>; see?: (key: string, on: boolean) => void } | null;
   /**
    * What this file can point at: the lines of itself and of the files it imports, by key, with their
    * words and the file they are in ('' for this one); the places a jump can go; and how to go to a line.
@@ -106,6 +107,38 @@ class ValueWidget extends WidgetType {
     const box = document.createElement('span');
     box.className = 'talk-now';
     box.append('now ', valueButton(this.name, this.value, this.where, (value) => this.set(this.name, value)));
+    return box;
+  }
+  ignoreEvent(): boolean { return true; }
+}
+
+/** Whether a line has been seen, in the preview or the running game, as a button that says otherwise. */
+class SeenWidget extends WidgetType {
+  readonly key: string;
+  readonly on: boolean;
+  readonly where: string;
+  readonly see: (key: string, on: boolean) => void;
+  constructor(key: string, on: boolean, where: string, see: (key: string, on: boolean) => void) {
+    super();
+    this.key = key;
+    this.on = on;
+    this.where = where;
+    this.see = see;
+  }
+  eq(other: SeenWidget): boolean { return other.key === this.key && other.on === this.on && other.where === this.where; }
+  toDOM(): HTMLElement {
+    const box = document.createElement('span');
+    box.className = 'talk-now talk-seen';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'talk-value';
+    button.dataset.key = this.key;
+    button.setAttribute('aria-pressed', String(this.on));
+    button.textContent = this.on ? 'seen' : 'not seen';
+    button.title = `${this.on ? 'Seen' : 'Not seen yet'} in ${this.where}. Click to say it ${this.on ? 'has not been' : 'has been'}.`;
+    button.addEventListener('mousedown', (event) => event.preventDefault());
+    button.addEventListener('click', () => this.see(this.key, !this.on));
+    box.append('now ', button);
     return box;
   }
   ignoreEvent(): boolean { return true; }
@@ -192,8 +225,12 @@ function decorate(view: EditorView): { all: DecorationSet; keys: DecorationSet }
           const chip = Decoration.replace({ widget: new LineChip(asked[1], found ? found.words : null, found?.path ?? '', known.near.go) }).range(start, start + asked[1].length);
           all.push(chip);
           keys.push(chip);
+          // What is asked about says what the answer is now, and can be told otherwise.
+          if (known.values?.seen && known.values.see && found) all.push(Decoration.widget({ widget: new SeenWidget(asked[1], known.values.seen.has(asked[1]), known.values.where, known.values.see), side: 1 }).range(line.from + asked.index + asked[0].length));
         }
       }
+      // A line, a choice or a block marked once says whether it has been gone through.
+      if (read.key && (read.once || read.kind === 'once') && known.values?.seen && known.values.see) all.push(Decoration.widget({ widget: new SeenWidget(read.key, known.values.seen.has(read.key), known.values.where, known.values.see), side: 1 }).range(line.to));
       const now = read.kind === 'var' && read.name ? known.values?.of.get(read.name) : undefined;
       if (now !== undefined) all.push(Decoration.widget({ widget: new ValueWidget(read.name!, now, known.values!.where, known.values!.set), side: 1 }).range(line.to));
       at = line.to + 1;

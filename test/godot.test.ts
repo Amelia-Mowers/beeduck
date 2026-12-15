@@ -648,7 +648,7 @@ test('talk: a conversation in the game keeps its place while the dialogue file i
   assert.deepEqual([first.key, first.speaker, first.text, first.choices, first.position], [halt, 'Guard', 'Halt. You have 12 gold.', ['A friend.', 'Leave.'], [halt]]);
 
   // The editor is told which line the game is on, and whose game it is.
-  await helpers.eventually(() => { assert.deepEqual(client.games(), { mia: { path, key: halt } }); });
+  await helpers.eventually(() => { assert.deepEqual(client.games(), { mia: { path, key: halt, seen: [] } }); });
 
   // A line added above and the line itself reworded: the same place, shown again.
   let from = events.length;
@@ -699,7 +699,7 @@ test('talk: variables declared in one file are used in another, shown to the edi
   await quit();
   const path = 'dialogue/shop.bdtalk';
   client.write('dialogue/flags.bdtalk', 'var gold = 10\nvar met = false\n');
-  client.write(path, 'Keeper: You have {{gold}}.\nset gold -= 3\nKeeper: Now {{gold}}.\nimport "dialogue/flags.bdtalk" as flags\n');
+  client.write(path, 'Keeper: You have {{gold}}.\nset gold -= 3\nKeeper: Now {{gold}}.\nKeeper: Only once. [once]\nKeeper: The end.\nimport "dialogue/flags.bdtalk" as flags\n');
   const text = (): string => client.files.get(path)!.toString();
   await helpers.eventually(() => { assert.match(text(), /\[[a-z0-9]{6}\] Keeper: Now/); });
   const keyOf = (line: string): string => new RegExp(`\\[([a-z0-9]{6})\\] ${line}`).exec(text())![1];
@@ -708,7 +708,7 @@ test('talk: variables declared in one file are used in another, shown to the edi
   const first = await seen('the first line, with a variable another file declared', talked('shown'));
   assert.equal(first.text, 'You have 10.');
   // The editor is told what the variables hold.
-  await helpers.eventually(() => { assert.deepEqual(client.games().mia, { path, key: keyOf('Keeper: You'), vars: { gold: 10, met: false } }); });
+  await helpers.eventually(() => { assert.deepEqual(client.games().mia, { path, key: keyOf('Keeper: You'), vars: { gold: 10, met: false }, seen: [] }); });
 
   // Set from the editor: the game's memory changes, and the line on screen with it.
   let from = events.length;
@@ -726,6 +726,12 @@ test('talk: variables declared in one file are used in another, shown to the edi
   from = events.length;
   await ask({ back: true });
   assert.equal((await seen('the first line again', talked('shown'), from)).text, 'You have 50.', 'a value set while a line was showing is still there when the conversation comes back to it');
+
+  // A line marked once is taken as seen from the editor, and as not seen again: the game says so.
+  await ask({ seen: { key: keyOf('Keeper: Only once'), on: true } });
+  await helpers.eventually(() => { assert.deepEqual(client.games().mia?.seen, [keyOf('Keeper: Only once')]); });
+  await ask({ seen: { key: keyOf('Keeper: Only once'), on: false } });
+  await helpers.eventually(() => { assert.deepEqual(client.games().mia?.seen, []); });
 
   // A new variable, declared while the game runs, is there at once.
   client.files.get('dialogue/flags.bdtalk')!.insert(0, 'var keys = 2\n');

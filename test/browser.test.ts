@@ -289,6 +289,36 @@ test('browser: a dialogue file is played in the editor with the project\'s varia
   await clean();
 });
 
+test('browser: what is marked once says whether it has been seen, in the preview and in a running game, and can be told otherwise', { skip }, async () => {
+  const made = await project('Once', { 'talk.bdtalk': 'Guard: Welcome. [once]\nonce\n    Guard: Sit down.\nGuard: Well?\n- Again. [once]\n    Guard: No.\n' });
+  const mia = await person('mia');
+  await open(mia, made.id, 'talk.bdtalk');
+  await eventually(() => assert.match(made.text('talk.bdtalk') ?? '', /\[[a-z0-9]{6}\] - Again/));
+  const keyOf = (line: string): string => new RegExp(`\\[([a-z0-9]{6})\\] ${line}`).exec(made.text('talk.bdtalk')!)![1];
+  const states = (): Promise<string[]> => mia.js(`[...document.querySelectorAll('.talk-seen .talk-value')].map((e) => e.textContent)`);
+  assert.deepEqual(await states(), [], 'nothing is said while nothing is playing');
+  await mia.click('.filebar .tool', 'Preview');
+  // The first line is showing: it has been seen, and the block and the choice have not.
+  await eventually(async () => assert.deepEqual(await states(), ['seen', 'not seen', 'not seen']));
+  // Told that the block has been gone through, the preview passes it over.
+  await mia.click('.talk-seen .talk-value', 'not seen');
+  await eventually(async () => assert.deepEqual(await states(), ['seen', 'seen', 'not seen']));
+  await mia.click('.talk-play-choices button', 'Continue');
+  await mia.until(`document.querySelector('.talk-play-text')?.textContent.startsWith('Well?')`, 'the line after the block');
+  if (process.env.BEEDUCK_SHOT_ONCE) writeFileSync(process.env.BEEDUCK_SHOT_ONCE, Buffer.from((await mia.send('Page.captureScreenshot')).data, 'base64'));
+  await mia.click('.talk-play-bar .tool', 'Close');
+  await eventually(async () => assert.deepEqual(await states(), []));
+
+  // A running game of mia's says what it has seen, and is asked to take a line as seen or not.
+  const headers = { authorization: `Bearer ${await made.token()}` };
+  await call('POST', `/raw/${made.id}/position`, { headers, body: { path: 'talk.bdtalk', key: keyOf('Guard: Well'), vars: {}, seen: [keyOf('Guard: Welcome')], back: false } });
+  await eventually(async () => assert.deepEqual(await states(), ['seen', 'not seen', 'not seen']));
+  await mia.click('.talk-seen .talk-value', 'seen');
+  const asked = async (): Promise<any[]> => (await (await fetch(`${server.base}/raw/${made.id}/wait?after=999999&ask=0`, { headers })).json()).asks ?? [];
+  await eventually(async () => assert.deepEqual((await asked()).map((ask) => ask.seen), [{ key: keyOf('Guard: Welcome'), on: false }]));
+  await clean();
+});
+
 test('browser: dialogue keys stay out of sight while lines are written, split, emptied and joined', { skip }, async () => {
   const made = await project('Dialogue', { 'dialogue/intro.bdtalk': TALK, 'data/enemies.json': ENEMIES });
   const mia = await person('mia');

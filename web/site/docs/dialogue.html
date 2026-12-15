@@ -151,6 +151,7 @@ Guard: Move along.</code></pre>
       <li><b>A <code>once</code> block counts as gone through as soon as the conversation is inside it</b>, whether it walked in, was put there by a jump from the editor, or was picked up there from a save. A player who leaves halfway does not get it again from the top.</li>
       <li>In a group of <a href="#random"><code>%</code> lines</a>, a line marked <code>[once]</code> leaves the group when it has been said: <code>% Guard: Cold night. [once]</code>. So does a <code>%</code> with nothing under it but a <code>once</code> block. When every line of the group has been said, none is.</li>
       <li>A line that is the word once and nothing else is written <code>\once</code>.</li>
+      <li><b>In the editor, what is marked once says whether it has been seen</b>, while the preview is playing or your game is running: <b>now seen</b> or <b>now not seen</b>, after the mark and after each <code>seen("…")</code>. Click it to say otherwise, to hear a line again or to get past one. Going back a line takes that back too. In a game: <code>BeeDuck.memory.set_seen(key, false)</code>.</li>
       <li><b>You pick the line by its words, not its key.</b> Type <code>seen("</code> and some of the line’s words, and choose it from the list. The key is what is written in the file; the editor shows the line’s words in its place. Click them to go to the line.</li>
       <li>A line cut and pasted gets a new key, so a <code>seen()</code> that asked about it is marked as a problem: pick the line again.</li>
       <li>From the game’s code: <code>BeeDuck.memory.was_seen("k3f9x2")</code>.</li>
@@ -424,7 +425,8 @@ BeeDuck.memory.changed.connect(func(name: String, value: Variant) -&gt; void:
       <tr><td><code>.gold = 5</code>, <code>.set_value("gold", 5)</code></td><td>Changes it. A name nobody declared, or a value of the wrong kind, is an error and changes nothing.</td></tr>
       <tr><td><code>changed(name, value)</code></td><td>A signal: a variable changed, from dialogue, from code, or from the editor.</td></tr>
       <tr><td><code>names()</code>, <code>has(name)</code></td><td>What is declared.</td></tr>
-      <tr><td><code>save()</code></td><td>Every variable, as a Dictionary to put in a save file.</td></tr>
+      <tr><td><code>was_seen(key)</code>, <code>set_seen(key, on)</code></td><td>Whether a line has been seen, among those <a href="#once">kept track of</a>, and saying that it has or has not.</td></tr>
+      <tr><td><code>save()</code></td><td>Every variable, and the lines seen, as a Dictionary to put in a save file.</td></tr>
       <tr><td><code>restore(saved)</code></td><td>Puts back what <code>save()</code> gave. A variable declared since the save keeps its start; one deleted since is dropped.</td></tr>
       <tr><td><code>reset()</code></td><td>Everything back to its starting value: for a new game.</td></tr>
     </table>

@@ -476,7 +476,7 @@ func _start_place_timer() -> void:
 ## What the editor is told: the line, the variables, and whether the conversation can go back.
 func _place_now() -> Array:
 	var run: Variant = _last_run.get_ref() if _last_run != null else null
-	return [_place[0], _place[1], JSON.stringify(BeeDuckTalk.memory.variables()), run != null and run.can_go_back]
+	return [_place[0], _place[1], JSON.stringify(BeeDuckTalk.memory.variables()), run != null and run.can_go_back, JSON.stringify(BeeDuckTalk.memory.seen_keys())]
 
 
 func _send_position() -> void:
@@ -489,7 +489,7 @@ func _send_position() -> void:
 		request.max_redirects = 0
 		request.timeout = 10.0
 		add_child(request)
-		var body: String = JSON.stringify({ "path": sending[0] if sending[1] != "" else "", "key": sending[1] if sending[1] != "" else null, "vars": JSON.parse_string(sending[2]), "back": sending[3] })
+		var body: String = JSON.stringify({ "path": sending[0] if sending[1] != "" else "", "key": sending[1] if sending[1] != "" else null, "vars": JSON.parse_string(sending[2]), "seen": JSON.parse_string(sending[4]), "back": sending[3] })
 		if request.request("%s/raw/%s/position" % [_server, _project.uri_encode()], ["Authorization: Bearer " + _token, "Content-Type: application/json"], HTTPClient.METHOD_POST, body) == OK:
 			await request.request_completed
 		request.queue_free()
@@ -524,6 +524,13 @@ func _asked(ask: Dictionary) -> void:
 		if value is float and memory.value(name) is int and value == floorf(value):
 			value = int(value)
 		memory.set_value(name, value)
+	elif ask.get("seen") is Dictionary and ask["seen"].get("key") is String and ask["seen"].get("on") is bool:
+		memory.set_seen(ask["seen"]["key"], ask["seen"]["on"])
+		# The line on screen may read differently now: a choice marked once comes or goes.
+		var run: Variant = _last_run.get_ref() if _last_run != null else null
+		if run != null:
+			run.refresh()
+		_send_position()
 
 
 ## Give an open dialogue the file's current text. Text with a problem is not

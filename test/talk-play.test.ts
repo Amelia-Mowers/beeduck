@@ -125,3 +125,14 @@ test('preview: a line\'s words, as the game reads them', () => {
     marks: [{ at: 22, name: 'ping', value: true }, { at: 22, name: 'mood', value: 'sad' }, { at: 22, name: 'shake', value: true }],
   });
 });
+
+test('preview: a line is taken as seen or not by hand, and going back takes that back', () => {
+  const memory = new Memory();
+  memory.setSeen('b2b2b2', true);
+  const mark = memory.mark();
+  memory.setSeen('b2b2b2', false);
+  memory.setSeen('c3c3c3', true);
+  assert.deepEqual([...memory.seen], ['c3c3c3']);
+  memory.undoTo(mark);
+  assert.deepEqual([...memory.seen], ['b2b2b2']);
+});

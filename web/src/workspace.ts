@@ -332,7 +332,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   }
   // In a dialogue file: send your own running game back to the line it showed before.
   const backButton = h('button', { type: 'button', class: 'tool', hidden: true, title: 'Take your running game back to the line before. Changes to variables since then are taken back too; what $> lines did to the game is not.', onclick: () => void askGame({ back: true }) }, '◀ Back game');
-  async function askGame(body: { back: true } | { set: { name: string; value: boolean | number | string } }): Promise<void> {
+  async function askGame(body: { back: true } | { set: { name: string; value: boolean | number | string } } | { seen: { key: string; on: boolean } }): Promise<void> {
     try {
       const { games } = await api<{ games: number }>('POST', `/projects/${info.project.id}/ask`, body);
       if (games === 0) toast('No game of yours is listening any more.', { error: true });
@@ -1470,7 +1470,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   const startsNow = (): Map<string, Value> => new Map([...declarations()].map(([name, found]) => [name, found.value]));
 
   /** This person's own running game, as the server says: where it is and what the variables hold. */
-  function myGame(): { path: string; key: string; vars?: Record<string, boolean | number | string>; back?: boolean } | null {
+  function myGame(): { path: string; key: string; vars?: Record<string, boolean | number | string>; seen?: string[]; back?: boolean } | null {
     for (const state of awareness.getStates().values()) {
       const game = (state.games as Record<string, any> | undefined)?.[user.login];
       if (game && typeof game.path === 'string') return game;
@@ -1485,16 +1485,19 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     backButton.hidden = !isTalk || game?.back !== true;
     if (!view || !isTalk) return;
     const starts = startsNow();
-    let values: { where: string; of: Map<string, Value>; set: (name: string, value: Value) => void } | null = null;
-    if (playing) values = { where: 'the preview', of: new Map(playMemory.values), set: (name, value) => { playMemory.set(name, value); playing?.refresh(); renderPlay(); } };
-    else if (game?.vars) {
+    let values: { where: string; of: Map<string, Value>; set: (name: string, value: Value) => void; seen?: Set<string>; see?: (key: string, on: boolean) => void } | null = null;
+    if (playing) values = { where: 'the preview', of: new Map(playMemory.values), set: (name, value) => { playMemory.set(name, value); playing?.refresh(); renderPlay(); },
+      seen: new Set(playMemory.seen), see: (key, on) => { playMemory.setSeen(key, on); playing?.refresh(); renderPlay(); } };
+    else if (game && (game.vars || Array.isArray(game.seen))) {
       // The game says a number; whether it is whole is how the variable was declared.
       const held = new Map<string, Value>();
-      for (const [name, value] of Object.entries(game.vars)) {
+      for (const [name, value] of Object.entries(game.vars ?? {})) {
         const start = starts.get(name);
         held.set(name, typeof value !== 'number' ? value : (start !== undefined && typeof start === 'object' && !start.int) || !Number.isInteger(value) ? float(value) : int(value));
       }
-      values = { where: 'your running game', of: held, set: (name, value) => void askGame({ set: { name, value: typeof value === 'object' ? value.n : value } }) };
+      // A game with an addon from before 0.6 does not say what it has seen, and is not asked to change it.
+      values = { where: 'your running game', of: held, set: (name, value) => void askGame({ set: { name, value: typeof value === 'object' ? value.n : value } }),
+        ...(Array.isArray(game.seen) ? { seen: new Set(game.seen), see: (key: string, on: boolean) => void askGame({ seen: { key, on } }) } : {}) };
     }
     const data = dataNow();
     // What the file can point at: its own lines and labels, and those of the files it imports.
@@ -1509,7 +1512,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     for (const entry of own.imports) { const other = entry.path === openPath ? null : talkAt(entry.path); if (other) reach(other, entry.path, `${entry.name}/`); }
     const here = openPath!;
     const near = { lines, targets, go: (path: string, key: string) => openAt(path || here, key) };
-    const now = JSON.stringify([[...starts], [...data].map(([name, found]) => [name, found.raw]), values?.where, [...(values?.of ?? [])], [...lines], targets]);
+    const now = JSON.stringify([[...starts], [...data].map(([name, found]) => [name, found.raw]), values?.where, [...(values?.of ?? [])], values?.seen ? [...values.seen] : null, [...lines], targets]);
     if (view === worldView && now === worldShown) return;
     worldView = view;
     worldShown = now;

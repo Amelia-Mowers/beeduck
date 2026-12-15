@@ -92,6 +92,25 @@ func see(key: String, always: bool = false) -> void:
 	_journal.append(["@seen:" + key, null])
 
 
+## Say that a line was seen, or was not, whatever happened: for the editor, and for a game
+## that wants a [code][once][/code] line said again. Going back takes it back.
+func set_seen(key: String, on: bool) -> void:
+	if _seen.has(key) == on:
+		return
+	_journal.append(["@seen:" + key, not on])
+	if on:
+		_seen[key] = true
+	else:
+		_seen.erase(key)
+
+
+## The keys of the lines seen, among those kept track of.
+func seen_keys() -> Array:
+	var keys: Array = _seen.keys()
+	keys.sort()
+	return keys
+
+
 ## Whether a line was shown or a choice taken, by its key: what [code]seen("...")[/code] in dialogue gives.
 ## False for a key no dialogue asks about, which is not kept track of.
 func was_seen(key: String) -> bool:
@@ -194,7 +213,10 @@ func undo_to(point: int) -> void:
 	while _dropped + _journal.size() > point and not _journal.is_empty():
 		var entry: Array = _journal.pop_back()
 		if entry[0].begins_with("@seen:"):
-			_seen.erase(entry[0].substr(6))
+			if entry[1] == true:
+				_seen[entry[0].substr(6)] = true
+			else:
+				_seen.erase(entry[0].substr(6))
 			continue
 		if _starts.has(entry[0]) and not _same(_values[entry[0]], entry[1]):
 			_values[entry[0]] = entry[1]

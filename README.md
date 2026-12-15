@@ -563,7 +563,9 @@ Guard: [#stern] Halt. You have {{player.gold}} gold.
   and `speed`, and has `styles` for properties of the game's own.
 - `[once]` on a choice or a line, an indented `once` block (a node with a key;
   every step inside one carries `within`, so being shown inside it marks it),
-  and `seen("key")` in expressions. Tracking is lazy:
+  and `seen("key")` in expressions. The game's position report carries `seen`
+  (the keys seen), and `POST /ask` takes `{ seen: { key, on } }`: the editor
+  shows the state beside each mark and flips it (`SeenWidget` in `web/src/talk.ts`). Tracking is lazy:
   the parser lists the keys a file asks about (`watched`), the memory keeps a
   line seen only if its key is watched or the choice is `[once]`, and the
   record goes into `save()` under `@seen` and through the journal, so `back()`

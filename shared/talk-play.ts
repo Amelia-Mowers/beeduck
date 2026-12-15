@@ -192,7 +192,13 @@ export class Memory {
   see(key: string, always = false): void {
     if (this.seen.has(key) || !(always || this.watched.has(key))) return;
     this.seen.add(key);
-    this.journal.push([`@seen:${key}`, true]);
+    this.journal.push([`@seen:${key}`, false]);
+  }
+  /** Say by hand that a line was seen, or was not: from the editor. Going back takes it back. */
+  setSeen(key: string, on: boolean): void {
+    if (this.seen.has(key) === on) return;
+    this.journal.push([`@seen:${key}`, !on]);
+    if (on) this.seen.add(key); else this.seen.delete(key);
   }
 
   /** Every variable the project declares, with the value it starts from. New ones start there at once. */
@@ -220,7 +226,7 @@ export class Memory {
   undoTo(mark: number): void {
     while (this.journal.length > mark) {
       const [name, old] = this.journal.pop()!;
-      if (name.startsWith('@seen:')) this.seen.delete(name.slice(6));
+      if (name.startsWith('@seen:')) { if (old === true) this.seen.add(name.slice(6)); else this.seen.delete(name.slice(6)); }
       else if (this.values.has(name)) this.values.set(name, old);
     }
   }
