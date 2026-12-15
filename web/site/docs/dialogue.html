@@ -64,7 +64,7 @@ $&gt; main.shake_camera()
 $&gt; main.score += 10</code></pre>
     <ul>
       <li>A name can stand for a node, any other object, or a Dictionary.</li>
-      <li>When two ways give the same name, the one passed to <code>start()</code> wins, then a <a href="#variables">variable</a>, then the registered one, then the autoload.</li>
+      <li>When two ways give the same name, the one passed to <code>start()</code> wins, then a <a href="#variables">variable</a> or a <a href="#data">data name</a>, then the registered one, then the autoload.</li>
       <li>A name nobody gave is reported when the line runs: <i>"guard" is not a name this conversation knows.</i></li>
       <li>The examples on this page use <code>player</code>, <code>guard</code>, <code>toll</code>, <code>gate</code> and <code>flags</code>. To try one, give those names first.</li>
     </ul>
@@ -110,7 +110,9 @@ Guard: The sign says \[closed]. \{{this is not a value}}\nSecond row.</code></pr
 Guard: Move along.</code></pre>
     <ul>
       <li>A choice starts with a dash and a space.</li>
-      <li>Choices belong to the line directly above them and are shown with it. With something else in between (a condition, a <code>$&gt;</code> line), the choices are shown on their own, with no text.</li>
+      <li>Choices belong to the line directly above them and are shown with it.</li>
+      <li><b>After a condition</b>, the choices belong to the line that ends whichever branch ran: write the question two ways under <code>if</code> and <code>else</code>, and the choices once below.</li>
+      <li><b>After a <code>set</code> or a <code>$&gt;</code></b>, something happens between the line and its choices, so the player goes on first. The choices are then offered under the same words, and the line says so with <code>repeated</code>: the box that comes with the addon does not write the words out a second time.</li>
       <li>Lines indented under a choice happen when it is picked. Indent with four spaces or a tab, the same way throughout.</li>
       <li>When those lines are done, the conversation carries on below the whole list of choices: here, at “Move along.”</li>
       <li><code>[if …]</code> at the end of a choice says when it may be taken. When the condition is false the game still gets the choice, marked not allowed, to show greyed out.</li>
@@ -121,7 +123,7 @@ Guard: Move along.</code></pre>
       <li>Choices can sit under choices, as deep as you like.</li>
     </ul>
 
-    <h3>Sections and jumps</h3>
+    <h3 id="labels">Labels and jumps</h3>
 <pre><code class="lang-talk">~ gate
 Guard: Halt.
 =&gt; inside
@@ -137,18 +139,50 @@ Guard: Enjoy your stay.
 =&gt; END</code></pre>
     <table>
       <tr><th>You write</th><th>It means</th></tr>
-      <tr><td><code>~ gate</code></td><td>A section: a place to start from or jump to. Its name is letters, digits and <code>_</code>.</td></tr>
-      <tr><td><code>=&gt; inside</code></td><td>Go to that section.</td></tr>
-      <tr><td><code>=&gt;&lt; rules</code></td><td>Go to that section, and come back to the next line when it is done.</td></tr>
-      <tr><td><code>=&gt; END</code></td><td>End. In a section reached with <code>=&gt;&lt;</code>, go back instead.</td></tr>
+      <tr><td><code>~ gate</code></td><td>A label: a place to start from or jump to. Its name is letters, digits and <code>_</code>.</td></tr>
+      <tr><td><code>=&gt; inside</code></td><td>Go to that label.</td></tr>
+      <tr><td><code>=&gt;&lt; rules</code></td><td>Go to that label, and come back to the next line when it is done.</td></tr>
+      <tr><td><code>=&gt; END</code></td><td>End. Somewhere reached with <code>=&gt;&lt;</code>, go back instead.</td></tr>
       <tr><td><code>=&gt; END!</code></td><td>End the whole conversation, wherever it is.</td></tr>
     </table>
     <ul>
-      <li>A section is a marker, not a room. A conversation that reaches the next <code>~</code> line walks straight on into it. In the example, without the <code>=&gt; inside</code>, the gate would run on into the rules. End a section with a jump or <code>=&gt; END</code> when it should stop.</li>
-      <li>A section reached with <code>=&gt;&lt;</code> is done at <code>=&gt; END</code> or at the end of the file. So give one that others come back from an <code>=&gt; END</code> of its own, as the rules have here: without it, the rules would run on into <code>~ inside</code> and never come back.</li>
-      <li>Lines above the first <code>~</code> are where a conversation starts when the game names no section.</li>
-      <li>Jumps go to sections of the same file.</li>
+      <li>A label is a marker, not a room. A conversation that reaches the next <code>~</code> line walks straight on past it. In the example, without the <code>=&gt; inside</code>, the gate would run on into the rules. End with a jump or <code>=&gt; END</code> where it should stop.</li>
+      <li>A label reached with <code>=&gt;&lt;</code> is done at <code>=&gt; END</code> or at the end of the file. So give one that others come back from an <code>=&gt; END</code> of its own, as the rules have here: without it, the rules would run on into <code>~ inside</code> and never come back.</li>
+      <li>Lines above the first <code>~</code> are where a conversation starts when the game names no label.</li>
+      <li>Jumps go to labels and <a href="#sections">sections</a> of the same file.</li>
     </ul>
+
+    <h3 id="sections">Sections: properties for a stretch of the file</h3>
+<pre><code class="lang-talk">@town [#location=town, #music=calm]
+Narrator: The square is busy.
+
+~ inn
+@inn_room [#location=inn]
+Keeper: Evening.
+@end inn_room
+
+Narrator: Back out in the square.
+@end town
+
+Narrator: The road is dark.</code></pre>
+    <table>
+      <tr><th>You write</th><th>It means</th></tr>
+      <tr><td><code>@town [#location=town, #dark]</code></td><td>A section opens here. Its properties are written like a line’s tags.</td></tr>
+      <tr><td><code>@end town</code></td><td>It closes here. A section is closed by its name.</td></tr>
+    </table>
+    <ul>
+      <li><b>Every line inside has the section’s properties</b>, in <code>line.properties</code>, however the conversation got there: walking in, a jump, Back, a save loaded, or the editor’s <b>Jump game here</b>. This is what a <code>set location = "town"</code> at the top cannot promise.</li>
+      <li>Sections sit inside one another. The inner one’s properties win over the outer one’s, and a line’s own tags win over both. <code>line.sections</code> names the sections a line is in, outermost first.</li>
+      <li>A section opens and closes at the left edge, like a label, and can have labels inside it. Adding a label in the middle changes nothing about the section.</li>
+      <li>Sections do not overlap: the one opened last is closed first, as with properties on words.</li>
+      <li>Change the properties while the game is on a line inside, and the line is shown again with the new ones.</li>
+      <li><code>=&gt; town</code> goes to the first line of a section. <code>=&gt;&lt; town</code> comes back when the conversation reaches <code>@end town</code>. A label and a section cannot share a name.</li>
+      <li>Reached any other way, a section’s end is not a stop: the conversation walks on past it.</li>
+    </ul>
+<pre><code class="lang-gdscript">run.line_shown.connect(func(line: Dictionary) -&gt; void:
+    if line.properties.get("location", "") != here:
+        here = line.properties.get("location", "")
+        backdrop.show_place(here))</code></pre>
 
     <h3>Conditions</h3>
 <pre><code class="lang-talk">if guard.trust &gt; 2
@@ -210,7 +244,7 @@ $&gt; gate.open()</code></pre>
       <li>The run’s <code>problem</code> signal gives the file, the line and the reason, and Godot shows it as an error in the Debugger. A name nobody gave reads: <i>"guard" is not a name this conversation knows.</i></li>
     </ul>
 
-    <h2 id="variables">Variables: memory the writer keeps</h2>
+    <h2 id="variables">Variables and data</h2>
     <p>For what a conversation needs to remember and the game does not need to own, declare a variable in a dialogue file and change it with <code>set</code>. No code in the game is needed.</p>
 <pre><code class="lang-talk">var gold = 10
 var met_guard = false
@@ -236,9 +270,37 @@ if not met_guard
       <li><b>A <code>var</code> line is a declaration, not a step.</b> It can be anywhere in the file, and a conversation that passes it does not set the variable back to its start.</li>
       <li><b>A new variable is there at once</b>, in a running game and in an old save: it has its starting value until something sets it.</li>
       <li>A variable keeps its kind: one that starts as a number holds numbers. Setting a variable nobody declared is a problem, shown in the editor.</li>
-      <li><b><code>set</code> works with variables and nothing else.</b> It cannot read or call the game, which is what lets it be taken back when a conversation <a href="#back">goes back a line</a>. To give a variable a value from the game, set it from the game’s code.</li>
+      <li><b><code>set</code> works with variables and <a href="#data">the project’s data</a>, and nothing else.</b> It cannot read or call the game, which is what lets it be taken back when a conversation <a href="#back">goes back a line</a>. To give a variable a value from the game, set it from the game’s code.</li>
       <li>Whole numbers divide as in GDScript: <code>7 / 2</code> is 3, and <code>7.0 / 2</code> is 3.5.</li>
     </ul>
+    <h3 id="data">Reading the project’s data</h3>
+    <p>A dialogue file can name a JSON or CSV file of the project and read values from it. Nothing is registered in the game.</p>
+<pre><code class="lang-talk">data items = "data/items.csv"
+data enemies = "data/enemies.json"
+var weapon = "sword"
+
+Smith: The {{items[weapon].name}} does {{items[weapon].damage}} damage.
+if enemies.slime.health &lt;= items[weapon].damage
+    Smith: One blow for a slime.</code></pre>
+    <table>
+      <tr><th>You write</th><th>It reads</th></tr>
+      <tr><td><code>items.sword.damage</code></td><td>By name. A CSV file is its rows by their first cell, each row its cells by the header’s names.</td></tr>
+      <tr><td><code>items[weapon].damage</code></td><td>By a name held in a variable.</td></tr>
+      <tr><td><code>enemies.slime.drops[0]</code></td><td>A list, by position.</td></tr>
+      <tr><td><code>items.has("axe")</code>, <code>"axe" in items</code></td><td>Whether it is there.</td></tr>
+      <tr><td><code>enemies.slime.get("armour", 0)</code></td><td>A value, or the second thing when it is not there.</td></tr>
+      <tr><td><code>items.size()</code></td><td>How many.</td></tr>
+    </table>
+    <ul>
+      <li><b>Like a variable, the name is the whole project’s.</b> Give it once, in any dialogue file.</li>
+      <li><b>Dialogue reads data and does not change it.</b> <code>set</code> and <code>$&gt;</code> both refuse. Edit the file to change it.</li>
+      <li>It works in <code>set</code> and in the <a href="#preview">preview</a>, because the project has the file whether or not a game is running.</li>
+      <li><b>The editor marks a row or column that is not in the file</b>, as you type: <i>items has no "swrod".</i></li>
+      <li>Edit the data file while the game is on a line that shows it, and the line is shown again.</li>
+      <li>A number with no fraction is a whole number here, so a JSON <code>7</code> reads as 7, and <code>7 / 2</code> is 3.</li>
+      <li>The game’s own code reads the same files with <code>BeeDuck.open()</code>, as before.</li>
+    </ul>
+
     <h3>From the game’s code</h3>
 <pre><code class="lang-gdscript"># Read and write them as properties.
 BeeDuck.memory.gold += 5
@@ -301,11 +363,11 @@ func _on_choice_pressed(choice: Dictionary) -&gt; void:
       <tr><th>Call</th><th>Gives</th></tr>
       <tr><td><code>BeeDuck.open_dialogue(path)</code></td><td>The file, kept current. The same object for the same path.</td></tr>
       <tr><td><code>BeeDuckTalk.from_text(text)</code></td><td>A dialogue from text of the game’s own, not a file.</td></tr>
-      <tr><td><code>start(section, names)</code></td><td>A run from the start of a section. With no section: from the top of the file.</td></tr>
+      <tr><td><code>start(name, names)</code></td><td>A run from a label or a section. With neither: from the top of the file.</td></tr>
       <tr><td><code>start_at(position, names)</code></td><td>A run picked up from a saved position.</td></tr>
-      <tr><td><code>section_names()</code></td><td>The sections, in the order written.</td></tr>
+      <tr><td><code>label_names()</code></td><td>The labels, in the order written. Before 0.5 this was <code>section_names()</code>.</td></tr>
       <tr><td><code>has_line(key)</code></td><td>Whether a line with that key is in the file.</td></tr>
-      <tr><td><code>sections</code></td><td>The whole file as a tree of Dictionaries and Arrays, for a game that wants to walk it itself.</td></tr>
+      <tr><td><code>labels</code></td><td>The whole file as a tree of Dictionaries and Arrays, for a game that wants to walk it itself.</td></tr>
       <tr><td><code>problems</code></td><td>What is wrong with the newest text, if anything.</td></tr>
       <tr><td><code>expression_problems()</code></td><td>Expressions in the file that Godot cannot read.</td></tr>
       <tr><td><code>runs()</code></td><td>The conversations from this file that are in progress.</td></tr>
@@ -342,10 +404,12 @@ func _on_choice_pressed(choice: Dictionary) -&gt; void:
       <tr><td><code>parts</code></td><td>Each run of words with its properties: <code>[{ "text": "Not ", "properties": { "whisper": true } }, { "text": "so", "properties": { "whisper": true, "volume": "2" } }, …]</code>. A value is text; a property with none is <code>true</code>.</td></tr>
       <tr><td><code>marks</code></td><td>The tags from the middle of the words, in order: <code>{ "at", "name", "value" }</code>. <code>at</code> counts the letters of <code>plain</code> before the tag.</td></tr>
       <tr><td><code>tags</code></td><td>The line’s own tags as written, without the <code>#</code>: <code>["stern", "mood=angry"]</code>.</td></tr>
-      <tr><td><code>properties</code></td><td>The same tags by name: <code>{ "stern": true, "mood": "angry" }</code>.</td></tr>
+      <tr><td><code>properties</code></td><td>The same tags by name, <code>{ "stern": true, "mood": "angry" }</code>, over the properties of the <a href="#sections">sections</a> the line is in.</td></tr>
       <tr><td><code>choices</code></td><td>An Array of choices. Each has <code>key</code>, <code>text</code>, <code>plain</code>, <code>parts</code>, <code>marks</code>, <code>tags</code>, <code>properties</code> and <code>allowed</code>. Empty for a plain line. <code>allowed</code> is false for a choice whose <code>[if]</code> is false: show it greyed out. <code>choose()</code> refuses it.</td></tr>
       <tr><td><code>key</code></td><td>The line’s key.</td></tr>
-      <tr><td><code>section</code></td><td>The section it is written in.</td></tr>
+      <tr><td><code>label</code></td><td>The label it is written under. Before 0.5 this was <code>section</code>.</td></tr>
+      <tr><td><code>sections</code></td><td>The sections it is in, outermost first.</td></tr>
+      <tr><td><code>repeated</code></td><td>True when the words were on screen already and only the choices are new.</td></tr>
     </table>
 
     <h2 id="box">A dialogue box</h2>
@@ -410,9 +474,9 @@ BeeDuck.memory.restore(save["memory"])</code></pre>
       <tr><td>Anything not reached yet</td><td>It is what the player meets when they get there.</td></tr>
       <tr><td>Clear the line on screen and type it again</td><td>It empties, then fills, in place.</td></tr>
       <tr><td>Delete the line on screen</td><td>Back to the line shown before it, as <a href="#back">Back</a> does: changes to variables since then are taken back. Any <code>$&gt;</code> between the two runs again on the way forward.</td></tr>
-      <tr><td>Delete the first line of a section</td><td>On to the next line.</td></tr>
-      <tr><td>Delete the whole section</td><td>The conversation ends and says why.</td></tr>
-      <tr><td>Delete a <code>=&gt;&lt;</code> the conversation is inside</td><td>When the section ends, the conversation goes back one level further up, or ends.</td></tr>
+      <tr><td>Delete the first line under a label</td><td>On to the next line.</td></tr>
+      <tr><td>Delete everything under a label</td><td>The conversation ends and says why.</td></tr>
+      <tr><td>Delete a <code>=&gt;&lt;</code> the conversation is inside</td><td>When it would have come back, the conversation goes back one level further up, or ends.</td></tr>
       <tr><td>Anything, while a slow <code>$&gt;</code> is running</td><td>Taken when the next line is shown.</td></tr>
     </table>
     <h3>See where the game is</h3>
@@ -452,7 +516,7 @@ BeeDuck.memory.restore(save["memory"])</code></pre>
     <p>With a dialogue file open, press <b>Preview</b>. The file plays under the editor, in the browser, with no game running. It is for trying the words, the choices and the variables; it is not the game.</p>
     <table>
       <tr><th>In the file</th><th>In the preview</th></tr>
-      <tr><td><code>var</code>, <code>set</code>, and expressions that use only variables</td><td>Work as in the game.</td></tr>
+      <tr><td><code>var</code>, <code>set</code>, <code>data</code>, sections, and expressions that use only variables and data</td><td>Work as in the game.</td></tr>
       <tr><td><code>$&gt;</code> lines</td><td>Skipped, and counted under the preview.</td></tr>
       <tr><td>A condition that needs the game: <code>if player.has_key()</code></td><td>Counts as false, as a failed condition does in the game, and is listed with its line.</td></tr>
       <tr><td>A value that needs the game: <code>{{player.name}}</code></td><td>Left as written, and listed with its line.</td></tr>
@@ -492,8 +556,10 @@ BeeDuck.memory.restore(save["memory"])</code></pre>
     <h2 id="problems">Problems</h2>
     <p>The editor marks these as you type:</p>
     <ul>
-      <li>A jump to a section that is not in the file.</li>
-      <li>Two sections with one name.</li>
+      <li>A jump to a label or section that is not in the file.</li>
+      <li>Two labels, or a label and a section, with one name.</li>
+      <li>A section that is never closed, closed out of turn, or opened inside a choice or a condition.</li>
+      <li>A variable or data name declared twice, a <code>set</code> of something that is not a variable, and a row or column asked of the project’s data that is not in it.</li>
       <li>A line indented under something that cannot have lines under it, or indented to a depth that matches nothing above.</li>
       <li>An <code>elif</code> or <code>else</code> with no <code>if</code>.</li>
       <li>An unclosed <code>{{</code>, an empty condition, an empty <code>$&gt;</code>, a jump to nowhere.</li>
@@ -509,7 +575,7 @@ BeeDuck.memory.restore(save["memory"])</code></pre>
     <p>An exported game reads dialogue from the copy that <a href="/docs/releases"><code>beeduck pull</code></a> puts in the game’s folder, like every other file. The same code plays it; nothing is live.</p>
 
     <h2 id="dm">Coming from Dialogue Manager</h2>
-    <p>BeeDuck Talk is written to be readable by anyone who knows Dialogue Manager’s language. What is the same: <code>~</code> sections that conversations walk through, <code>=&gt;</code>, <code>=&gt;&lt;</code>, <code>=&gt; END</code> and <code>=&gt; END!</code>, <code>- </code> choices attached to the line above, <code>if</code> / <code>elif</code> / <code>else</code>, <code>{{ }}</code>, <code>[#tags]</code>, BBCode in the text and <code>$&gt;</code>.</p>
+    <p>BeeDuck Talk is written to be readable by anyone who knows Dialogue Manager’s language. What is the same: <code>~</code> labels that conversations walk through, <code>=&gt;</code>, <code>=&gt;&lt;</code>, <code>=&gt; END</code> and <code>=&gt; END!</code>, <code>- </code> choices attached to the line above, <code>if</code> / <code>elif</code> / <code>else</code>, <code>{{ }}</code>, <code>[#tags]</code>, BBCode in the text and <code>$&gt;</code>.</p>
     <table>
       <tr><th>Different here</th><th>How</th></tr>
       <tr><td>Line IDs</td><td>Written for you on every line, and hidden. No <code>[ID:…]</code> to type.</td></tr>
@@ -522,7 +588,7 @@ BeeDuck.memory.restore(save["memory"])</code></pre>
 
     <h2 id="limits">Not there yet</h2>
     <ul>
-      <li>Counting by itself: a choice offered only once, or how often a section was visited. Keep such things in a <a href="#variables">variable</a> and set it yourself.</li>
+      <li>Counting by itself: a choice offered only once, or how often a place was visited. Keep such things in a <a href="#variables">variable</a> and set it yourself.</li>
       <li>Variables that hold lists, or anything but a number, true or false, or text.</li>
       <li>Conditions and changes in the middle of a line’s text.</li>
       <li>Random lines, loops and <code>match</code>.</li>

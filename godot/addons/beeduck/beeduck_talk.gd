@@ -33,10 +33,10 @@ static var memory: BeeDuckMemory = BeeDuckMemory.new()
 
 ## Path of the file in the project, or "" for one made with [method from_text].
 var path: String = ""
-## The file as a tree: an Array of sections, each
+## The file as a tree: an Array of labels (the lines before the first are under one named ""), each
 ## [code]{ "name", "body" }[/code]; a body is an Array of lines, conditions,
 ## jumps and mutations, in the order written.
-var sections: Array = []
+var labels: Array = []
 ## What is wrong with the newest text: [code]{ "line", "message" }[/code], the line counted from 0.
 var problems: Array = []
 ## The variables this file declares: [code]{ "name", "value", "line" }[/code].
@@ -61,7 +61,7 @@ func set_text(text: String) -> bool:
 	problems = parsed["problems"]
 	if not problems.is_empty() and not _program["nodes"].is_empty():
 		return false
-	sections = parsed["sections"]
+	labels = parsed["sections"]
 	vars = parsed["vars"]
 	var starts: Dictionary = {}
 	for found: Dictionary in vars:
@@ -72,7 +72,7 @@ func set_text(text: String) -> bool:
 	for found: Dictionary in parsed["data"]:
 		named[found["name"]] = found["path"]
 	memory.declare_data(_source, named)
-	_program = _compile(sections)
+	_program = _compile(labels)
 	changed.emit()
 	return problems.is_empty()
 
@@ -87,7 +87,7 @@ func _notification(what: int) -> void:
 ## The names of the labels, in the order written. Lines before the first label are under one named "".
 func label_names() -> PackedStringArray:
 	var names: PackedStringArray = []
-	for section: Dictionary in sections:
+	for section: Dictionary in labels:
 		names.append(section["name"])
 	return names
 

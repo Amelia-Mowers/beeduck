@@ -472,9 +472,23 @@ Guard: [#stern] Halt. You have {{player.gold}} gold.
   keeps each one unique in the project; the editor hides them
   (`web/src/talk.ts`). A game holds its place by key, so an edit above the
   line it is on moves nothing.
-- A section (`~ name`) is a marker, as in Dialogue Manager: a conversation
-  that reaches the next one walks on into it. Choices belong to the line
-  directly above them.
+- A label (`~ name`) is a marker, as in Dialogue Manager: a conversation that
+  reaches the next one walks on past it. (The parsers' trees still call a
+  label's lines a `section`; in words and in the addon's API it is a label.)
+- A section is a stretch of the file with properties: `@town [#location=town]`
+  to `@end town`, at the left edge, nested but not overlapping. The parsers
+  put `open` and `close` steps in the tree; the compilers give every step the
+  sections its line number falls in, so a line's properties do not depend on
+  how the conversation reached it. `=>< town` comes back at the `close`.
+- Choices belong to the line directly above them. A line that ends a branch
+  of a condition takes the choices that follow the condition (decided when
+  the file is compiled). Choices that still stand alone are offered under the
+  words already on screen, `line.repeated`.
+- `data items = "data/items.csv"` names a data file for dialogue to read. The
+  game hands expressions a read-only copy (`BeeDuck.talk_data`) in which a
+  number with no fraction is whole; `shared/talk-expr.ts` reads the same file
+  the same way (`readData`, `Data`), and `variableProblems` marks a row or
+  column that is not there.
 - A line emptied of its text keeps its key while the cursor is on it, so it can
   be rewritten in place; the editor removes the key when the cursor leaves.
 - One hand-written parser, twice: `shared/talk.ts` for the editor and the
@@ -509,7 +523,7 @@ Guard: [#stern] Halt. You have {{player.gold}} gold.
   false in the game. `test/talk-expr-cases.json` holds the evaluator and
   Godot to the same answers, and the variable-only plays in
   `test/talk-plays.json` are run by both.
-- `BeeDuck.open_dialogue(path)` gives a `BeeDuckTalk`; `start(section, names)`
+- `BeeDuck.open_dialogue(path)` gives a `BeeDuckTalk`; `start(name, names)`
   gives a `BeeDuckTalkRun` with `line_shown`, `line_changed`, `waiting_changed`
   and `ended`. `test/talk-plays.json` is the record of what each edit does to
   a conversation in progress.
