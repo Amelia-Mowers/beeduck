@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scripts · BeeDuck</title>
+  <meta name="description" content="Keep GDScript files in a BeeDuck project: write functions in the browser, load them in your Godot game, and see edits take effect while the game runs.">
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/site.css">
+  <script src="/site.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/"><img src="/logo.svg" alt="" width="34" height="34"><span>Bee<b>Duck</b></span></a>
+    <nav>
+      <a href="/docs/godot" aria-current="page">Docs</a>
+      <a href="https://github.com/Amelia-Mowers/beeduck">GitHub</a>
+      <a class="button" href="/app">Open the app</a>
+    </nav>
+  </header>
+
+  <main class="doc">
+    <h1>Scripts</h1>
+    <p class="intro">A BeeDuck project can hold GDScript files beside its data and dialogue. You write functions in them; the game loads the file and calls them. While you run the game from the Godot editor, an edit made in the browser takes effect in the running game.</p>
+
+    <h2 id="first">A first script</h2>
+    <p>In the app, make a file named <code>scripts/abilities.gd</code>. It is ordinary GDScript:</p>
+<pre><code class="lang-gdscript"># scripts/abilities.gd, in the BeeDuck project
+extends RefCounted
+
+func damage(base: int, level: int) -&gt; int:
+    return base + level * 2
+
+func describe(name: String) -&gt; String:
+    return "%s strikes!" % name</code></pre>
+    <p>In the game, ask BeeDuck for the script, make an object from it, and call its functions:</p>
+<pre><code class="lang-gdscript"># In your game
+var abilities: RefCounted
+
+func _ready() -&gt; void:
+    abilities = BeeDuck.load_script("scripts/abilities.gd").new()
+
+func attack(enemy: Node) -&gt; void:
+    enemy.health -= abilities.damage(7, level)</code></pre>
+    <p>Change <code>level * 2</code> to <code>level * 3</code> in the browser. The next attack in the running game uses the new line. Nothing is restarted, and <code>abilities</code> is the same object as before.</p>
+
+    <h2 id="live">Turning live scripts on</h2>
+    <p>Out of the box, <code>load_script()</code> gives the copy in your game folder, as Godot would load any script. It gives the project’s text, changing as it is edited, when both of these hold:</p>
+    <ul>
+      <li>The project marks its GDScript type <b>live</b>, in the app’s File types panel.</li>
+      <li>The game is run from the Godot editor, connected, with a cloud source.</li>
+    </ul>
+    <p>An exported game, debug or release, always reads the local copy. <code>BeeDuck.scripts_are_live()</code> says which it is in this run.</p>
+
+    <h2 id="trust">Who you are trusting</h2>
+    <p>Marking scripts live is the decision you make when you give someone push access to your repository: everyone who can edit the project can then change code that runs on teammates’ computers when they play the game. The app says so where editors are added.</p>
+    <table>
+      <tr><th>To turn live scripts off</th><th>Set</th></tr>
+      <tr><td>On one computer</td><td><code>BEEDUCK_SCRIPTS=off</code> in its environment.</td></tr>
+      <tr><td>For a game, for everyone</td><td>The project setting <code>beeduck/live_scripts</code> to false.</td></tr>
+    </table>
+
+    <h2 id="edits">What an edit does</h2>
+    <table>
+      <tr><th>You edit</th><th>In the running game</th></tr>
+      <tr><td>A function’s body</td><td>The next call runs the new code.</td></tr>
+      <tr><td>Add a function</td><td>Objects already made from the script get it.</td></tr>
+      <tr><td>Anything, so that it no longer compiles</td><td>Nothing changes. The last version that compiled stays in use, and the app shows the compiler’s message on the line.</td></tr>
+    </table>
+    <ul>
+      <li>Objects already made from the script keep the values of their variables.</li>
+      <li>The new text is compiled on its own before anything running is touched.</li>
+      <li>Keep the object, or ask <code>load_script()</code> again: it gives the same script each time.</li>
+    </ul>
+
+    <h2 id="rules">Rules for a live script</h2>
+    <ul>
+      <li>It can use anything in the game: autoloads, nodes it is handed, classes with a <code>class_name</code>.</li>
+      <li><b>It reaches another live script only through <code>BeeDuck.load_script()</code></b>, not <code>preload()</code> or the other script’s <code>class_name</code>. Those would give the copy in the game folder.</li>
+      <li>Load it only through <code>load_script()</code> yourself, for the same reason.</li>
+      <li>Only GDScript is taken live. C#, shaders, scenes and resources are not.</li>
+    </ul>
+
+    <h2 id="dialogue">Calling a script from dialogue</h2>
+    <p>Register an object made from the script as a <a href="/docs/dialogue#names">name</a>, and dialogue can call it:</p>
+<pre><code class="lang-gdscript">BeeDuck.register_name("abilities", abilities)</code></pre>
+<pre><code class="lang-talk">Narrator: {{abilities.describe(player.name)}}
+$&gt; player.health -= abilities.damage(3, 1)</code></pre>
+
+    <h2 id="release">In a release</h2>
+    <p>A released game reads scripts from its own folder, like every other file. <code>beeduck pull</code> writes them there with the rest of the content, and Godot exports them as it exports any script. See <a href="/docs/releases">Releases and playtests</a>.</p>
+  </main>
+
+  <footer><span>BeeDuck is open source.</span> <a href="https://github.com/Amelia-Mowers/beeduck">github.com/Amelia-Mowers/beeduck</a> <span class="legal"><a href="/privacy">Privacy</a><a href="/terms">Terms</a></span></footer>
+</body>
+</html>
