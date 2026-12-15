@@ -86,7 +86,7 @@ test('browser: a new person makes a project and a file by hand, types, and it is
   await nova.fill('input', 'New project', 'First game');
   await nova.click('button', 'Create project');
   await nova.until(`location.hash.startsWith('#/p/') && document.querySelector('.project-title')?.textContent === 'First game'`, 'the new project to open');
-  assert.ok(await nova.sees('h2', 'Add the first file'));
+  await nova.until(nova.find('h2', 'Add the first file'), 'the empty project to offer a first file');
 
   await nova.fill('input', 'File path', 'data/enemies.json');
   await nova.click('button', 'Create file');
