@@ -964,3 +964,30 @@ test('browser: the homepage demo holds a design document that reads the sample\'
   if (process.env.BEEDUCK_SHOT_DEMO) { await visitor.click('#demo .md-link', 'the fares table'); await visitor.until("document.querySelector('#demo .grid input')", 'the table again'); await visitor.js(`document.querySelector('#demo').scrollIntoView()`); await new Promise((done) => setTimeout(done, 400)); writeFileSync(process.env.BEEDUCK_SHOT_DEMO, Buffer.from((await visitor.send('Page.captureScreenshot')).data, 'base64')); }
   await clean();
 });
+
+test('browser: a new file can be given its kind by choosing it, without knowing the ending', { skip }, async () => {
+  const made = await project('Kinds', { 'notes.txt': 'hello\n' });
+  const mia = await person('mia');
+  await mia.goto(`/app#/p/${made.id}/notes.txt`);
+  await mia.click('.tree-head button', 'New file');
+  await mia.until(`document.activeElement?.matches('.tree input') && document.querySelectorAll('.kind-pick .chip').length === 6`, 'the name and the kinds');
+  await mia.type('docs/plan');
+  await mia.click('.kind-pick .chip', 'Document');
+  await mia.until(`document.activeElement?.matches('.tree input') && document.activeElement.value === 'docs/plan.md' && document.querySelector('.kind-pick .chip[aria-pressed="true"]')?.textContent === 'Document'`, 'the ending to be written, and the name still being typed');
+  // Changing one's mind swaps the ending; typing an ending by hand shows which kind that is.
+  await mia.click('.kind-pick .chip', 'Table');
+  await mia.until(`document.activeElement.value === 'docs/plan.csv'`, 'the other ending');
+  await mia.click('.kind-pick .chip', 'Document');
+  await mia.press('Enter');
+  await eventually(async () => assert.equal(await made.text('docs/plan.md'), '# Title\n\n'));
+  await mia.until(`document.querySelector('.cm-editor.md-visual .md-h1')?.textContent.includes('Title')`, 'the new document, open');
+  // A name typed whole is made as it is, with nothing in it.
+  await mia.click('.tree-head button', 'New file');
+  await mia.until(`document.activeElement?.matches('.tree input')`, 'the name again');
+  await mia.press('a', { control: true });
+  await mia.type('data/raw.json');
+  await mia.until(`document.querySelector('.kind-pick .chip[aria-pressed="true"]')?.textContent === 'Data'`, 'the kind the ending means');
+  await mia.press('Enter');
+  await eventually(async () => assert.equal(await made.text('data/raw.json'), ''));
+  await mia.close();
+});

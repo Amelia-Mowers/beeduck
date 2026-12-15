@@ -744,11 +744,11 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     if (path !== openPath || previewing) void open(path);
   }
 
-  function createFile(path: string): void {
+  function createFile(path: string, starter = ''): void {
     if (!info.canEdit) throw new Error(VIEW_ONLY);
     if (!files.has(path) && files.size >= info.limits.files) throw new Error(`This project has ${files.size} files, and ${allowance()} allows ${info.limits.files}. Delete a file to add another.${upgrade()}`);
     if (!validPath(path)) throw new Error(PATH_RULES);
-    if (!files.has(path)) files.set(path, new Y.Text());
+    if (!files.has(path)) files.set(path, new Y.Text(starter));
     goto(path);
   }
 
@@ -848,11 +848,47 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   const editInput = h('input', { class: 'tree-input', 'aria-label': 'File path', autocomplete: 'off', spellcheck: 'false' });
   const editError = h('p', { class: 'field-error', role: 'alert', hidden: true });
 
+  /** The kinds a new file can be made as, so nobody has to know the endings. A name typed with an ending needs none of this. */
+  const NEW_KINDS = [
+    { name: 'Dialogue', ending: 'bdtalk', starter: '' },
+    { name: 'Table', ending: 'csv', starter: 'id,name\n' },
+    { name: 'Data', ending: 'json', starter: '{\n}\n' },
+    { name: 'Document', ending: 'md', starter: '# Title\n\n' },
+    { name: 'Script', ending: 'gd', starter: 'extends RefCounted\n\n' },
+    { name: 'Text', ending: 'txt', starter: '' },
+  ];
+  /** The kind picked for the file being named, if one was. */
+  let newKind: (typeof NEW_KINDS)[number] | null = null;
+  const endingOf = (name: string): string => { const leaf = name.slice(name.lastIndexOf('/') + 1); return leaf.includes('.') ? leaf.slice(leaf.lastIndexOf('.') + 1).toLowerCase() : ''; };
+  const kindPick = h('div', { class: 'kind-pick', role: 'group', 'aria-label': 'Kind of file' });
+  function showKinds(): void {
+    const ending = endingOf(editInput.value);
+    put(kindPick, ...NEW_KINDS.map((kind) => {
+      const button = h('button', { type: 'button', class: 'chip', title: `.${kind.ending}`, 'aria-pressed': String(ending ? ending === kind.ending : newKind === kind) }, kind.name);
+      // On mousedown, and kept from taking the focus: leaving the name's box would end the naming.
+      button.addEventListener('mousedown', (event) => {
+        event.preventDefault();
+        newKind = kind;
+        const value = editInput.value;
+        const leaf = value.slice(value.lastIndexOf('/') + 1);
+        const stem = leaf.includes('.') ? value.slice(0, value.lastIndexOf('.')) : value;
+        editInput.value = `${stem}.${kind.ending}`;
+        editInput.focus();
+        editInput.setSelectionRange(stem.lastIndexOf('/') + 1, stem.length);
+        showKinds();
+      });
+      return button;
+    }));
+  }
+  editInput.addEventListener('input', () => { if (edit?.kind === 'new') showKinds(); });
+
   function startEdit(next: Edit, value: string): void {
     filter.value = '';
     edit = next;
+    newKind = null;
     editInput.value = value;
     editError.hidden = true;
+    if (next.kind === 'new') showKinds();
     renderTree();
     editInput.focus();
     if (next.kind === 'rename') editInput.setSelectionRange(value.lastIndexOf('/') + 1, value.length);
@@ -870,7 +906,8 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     try {
       if (edit.kind === 'new') {
         if (files.has(value)) throw new Error(`${value} already exists.`);
-        createFile(value);
+        const picked = newKind && endingOf(value) === newKind.ending ? newKind : null;
+        createFile(value, picked?.starter ?? '');
       } else {
         renameFile(edit.path, value);
       }
@@ -943,6 +980,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
         iconButton('close', 'Close files', () => { drawer(false); fileToggle.focus(); }, 'only-narrow close-files')),
       files.size > 0 && filter,
       edit?.kind === 'new' && h('div', { class: 'row editing' }, editInput),
+      edit?.kind === 'new' && kindPick,
       edit?.kind === 'new' && editError,
       ...rows,
       !rows.length && !edit && h('p', { class: 'tree-note' }, filter.value ? 'No matching files.' : (provider?.synced ?? true) ? 'No files yet.' : 'Loading…'));
