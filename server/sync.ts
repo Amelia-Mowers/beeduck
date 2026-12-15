@@ -32,6 +32,12 @@ export const MAX_PROJECT_BYTES = 5 * 1024 * 1024;
 type Conn = { login: string; clientIds: Set<number>; canEdit: boolean; session: string; expiresAt: number };
 export type Who = { login: string; canEdit: boolean; session: string; expiresAt: number };
 
+/**
+ * Where a person's running game is: the line of a dialogue it is showing (path and key, both "" when it is in
+ * no conversation), the project's variables as the game has them, and whether its conversation can go back a line.
+ */
+export type GameAt = { path: string; key: string; vars?: Record<string, boolean | number | string>; back?: boolean };
+
 export class Room {
   readonly doc = new Y.Doc();
   readonly awareness = new awarenessProtocol.Awareness(this.doc);
@@ -52,7 +58,7 @@ export class Room {
   private talkKeys = new Map<string, string[]>();
   private keying = false;
   /** Where each person's running game is in a dialogue, by login. Forgotten if the game goes quiet. */
-  private games = new Map<string, { path: string; key: string; timer: NodeJS.Timeout }>();
+  private games = new Map<string, GameAt & { timer: NodeJS.Timeout }>();
   /** Told each time a new version is recorded, so readers waiting for one can be answered. */
   recorded: (version: number) => void = () => {};
 
@@ -374,13 +380,13 @@ export class Room {
    * A person's running game is on this line of a dialogue file, or (null) in no conversation.
    * Everyone with the project open is shown it, as the server's own presence.
    */
-  game(login: string, at: { path: string; key: string } | null): void {
+  game(login: string, at: GameAt | null): void {
     const old = this.games.get(login);
     if (old) clearTimeout(old.timer);
     if (at) this.games.set(login, { ...at, timer: setTimeout(() => this.game(login, null), GAME_SEEN_MS) });
     else if (!old) return;
     else this.games.delete(login);
-    const games = Object.fromEntries([...this.games].map(([name, game]) => [name, { path: game.path, key: game.key }]));
+    const games = Object.fromEntries([...this.games].map(([name, { timer: _timer, ...game }]) => [name, game]));
     this.awareness.setLocalState(this.games.size > 0 ? { games } : null);
   }
 

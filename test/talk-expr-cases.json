@@ -1,0 +1,169 @@
+{
+ "vars": {
+  "gold": 3,
+  "half": 0.5,
+  "met": false,
+  "name": "Ash",
+  "zero": 0
+ },
+ "both": [
+  [
+   "7 / 2",
+   "3"
+  ],
+  [
+   "7.0 / 2",
+   "3.5"
+  ],
+  [
+   "-7 / 2",
+   "-3"
+  ],
+  [
+   "7 % 3",
+   "1"
+  ],
+  [
+   "-7 % 3",
+   "-1"
+  ],
+  [
+   "gold * 2",
+   "6"
+  ],
+  [
+   "gold * half",
+   "1.5"
+  ],
+  [
+   "gold + 1.0",
+   "4.0"
+  ],
+  [
+   "gold > 2 and not met",
+   "true"
+  ],
+  [
+   "met or gold == 3",
+   "true"
+  ],
+  [
+   "not met and name == \"Ash\"",
+   "true"
+  ],
+  [
+   "name + \"!\"",
+   "Ash!"
+  ],
+  [
+   "str(gold) + \" coins\"",
+   "3 coins"
+  ],
+  [
+   "\"s\" if gold != 1 else \"\"",
+   "s"
+  ],
+  [
+   "max(gold, 10)",
+   "10"
+  ],
+  [
+   "min(gold, half)",
+   "0.5"
+  ],
+  [
+   "abs(-gold)",
+   "3"
+  ],
+  [
+   "gold / zero",
+   null
+  ],
+  [
+   "name + 1",
+   null
+  ],
+  [
+   "gold <= 3",
+   "true"
+  ],
+  [
+   "name < \"B\"",
+   "true"
+  ],
+  [
+   "1 == 1.0",
+   "true"
+  ],
+  [
+   "(gold + 1) * 2",
+   "8"
+  ],
+  [
+   "-gold",
+   "-3"
+  ],
+  [
+   "str(half)",
+   "0.5"
+  ],
+  [
+   "str(4.0)",
+   "4.0"
+  ],
+  [
+   "gold +",
+   null
+  ],
+  [
+   "int(3.9)",
+   "3"
+  ],
+  [
+   "float(gold)",
+   "3.0"
+  ],
+  [
+   "\"a\" in name",
+   "false"
+  ],
+  [
+   "\"A\" in name",
+   "true"
+  ]
+ ],
+ "preview": [
+  [
+   "gold > 5 and player.has_key()",
+   "false"
+  ],
+  [
+   "gold < 5 and player.has_key()",
+   null
+  ],
+  [
+   "player.has_key() or preview",
+   "true"
+  ],
+  [
+   "preview",
+   "true"
+  ],
+  [
+   "flags[\"a\"].b(1, (2)) or true",
+   "true"
+  ],
+  [
+   "player.gold if met else gold",
+   "3"
+  ],
+  [
+   "player.gold",
+   null
+  ],
+  [
+   "not player.dead",
+   null
+  ]
+ ]
+}

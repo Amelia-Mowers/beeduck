@@ -135,6 +135,14 @@ export function createCore(db: Db, options: Options) {
   let jumpSeq = Date.now();
   /** When a game of each person last asked to wait: a game between two waits is still listening. */
   const lastWait = new Map<string, number>();
+  // Other things a person asks of their own running game from the editor: go back a line, or set a variable.
+  // A short queue each, in memory, for the same games a jump reaches. An older addon never asks for these.
+  type Ask = { seq: number; at: number; back?: true; set?: { name: string; value: boolean | number | string } };
+  const asks = new Map<string, Ask[]>();
+  const asksFor = (projectId: string, userId: number | null, seen: number | null): Ask[] => {
+    if (userId === null || seen === null) return [];
+    return (asks.get(`${projectId}/${userId}`) ?? []).filter((ask) => ask.seq > seen && Date.now() - ask.at <= JUMP_LASTS_MS);
+  };
   const jumpFor = (projectId: string, userId: number | null, seen: number): { path: string; key: string; seq: number } | null => {
     const found = userId === null ? undefined : jumps.get(`${projectId}/${userId}`);
     if (!found || found.seq <= seen || Date.now() - found.at > JUMP_LASTS_MS) return null;
@@ -917,6 +925,22 @@ export function createCore(db: Db, options: Options) {
         return json(200, { tokens });
       }
 
+      case 'POST projects/:id/ask': {
+        // Any member, for their own games: it changes the game's own memory, and nothing in the project.
+        const { back, set } = await readBody(request);
+        const value = (set as { value?: unknown } | undefined)?.value;
+        const name = (set as { name?: unknown } | undefined)?.name;
+        const setting = typeof name === 'string' && /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(name) && (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value)) || (typeof value === 'string' && value.length <= 500));
+        if (back !== true && !setting) throw new HttpError(400, 'Ask a game to go back a line, or to set a variable to a plain value');
+        const mine = (asks.get(`${project.id}/${user.id}`) ?? []).filter((ask) => Date.now() - ask.at <= JUMP_LASTS_MS).slice(-19);
+        mine.push({ seq: ++jumpSeq, at: Date.now(), ...(back === true ? { back: true } : { set: { name: name as string, value: value as boolean | number | string } }) });
+        asks.set(`${project.id}/${user.id}`, mine);
+        const waitingNow = [...(waiting.get(project.id)?.values() ?? [])].filter((holder) => holder === user.id).length;
+        const games = waitingNow || (Date.now() - (lastWait.get(`${project.id}/${user.id}`) ?? 0) < 10_000 ? 1 : 0);
+        wake(project.id);
+        return json(200, { games });
+      }
+
       case 'POST projects/:id/jump': {
         // Any member, for their own games: it moves a conversation, it changes nothing in the project.
         const { path, key } = await readBody(request);
@@ -1027,11 +1051,15 @@ export function createCore(db: Db, options: Options) {
       // A game says which line of a dialogue it is on, so the editor can mark it. Only a person's
       // own game: one reading with a token that belongs to nobody has nobody to be shown as.
       const project = tokenProject(request, decodeURIComponent(projectId ?? ''));
-      const { path, key } = await readBody(request);
-      if (typeof path !== 'string' || !validPath(path) || (key !== null && (typeof key !== 'string' || !validKey(key)))) throw new HttpError(400, 'A position is the path of a dialogue file and the key of a line in it, or null');
+      const { path, key, vars, back } = await readBody(request);
+      if (typeof path !== 'string' || !(validPath(path) || (path === '' && key === null)) || (key !== null && (typeof key !== 'string' || !validKey(key)))) throw new HttpError(400, 'A position is the path of a dialogue file and the key of a line in it, or null');
+      // The project's variables as the game has them, to show beside where they are declared. Plain values, and not many.
+      const told = vars !== null && typeof vars === 'object' && !Array.isArray(vars) ? Object.entries(vars as Record<string, unknown>).slice(0, 200)
+        .filter((entry): entry is [string, boolean | number | string] => /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(entry[0]) && (typeof entry[1] === 'boolean' || typeof entry[1] === 'number' || (typeof entry[1] === 'string' && entry[1].length <= 500))) : [];
       const holder = project.tokenUser === null ? undefined : db.prepare('SELECT login FROM users WHERE id = ?').get(project.tokenUser) as { login: string } | undefined;
       const room = rooms.get(project.id);
-      if (holder && room) room.game(holder.login, key === null ? null : { path, key });
+      const state = { ...(told.length > 0 ? { vars: Object.fromEntries(told) } : {}), ...(back === true ? { back: true } : {}) };
+      if (holder && room) room.game(holder.login, key === null ? (told.length > 0 ? { path: '', key: '', ...state } : null) : { path, key, ...state });
       return json(200, { shown: Boolean(holder && room) });
     }
     if (request.method !== 'GET') throw new HttpError(405, 'Read only');
@@ -1045,7 +1073,8 @@ export function createCore(db: Db, options: Options) {
       // A game also says the last jump it took, and hears of a newer one asked for by the person whose token it reads with.
       if (project.tokenUser !== null) lastWait.set(`${project.id}/${project.tokenUser}`, Date.now());
       const seenJump = Number(/^\d{1,16}$/.test(url.searchParams.get('jump') ?? '') ? url.searchParams.get('jump') : 0);
-      if (currentVersion(project) <= after && !jumpFor(project.id, project.tokenUser, seenJump)) {
+      const seenAsk = /^\d{1,16}$/.test(url.searchParams.get('ask') ?? '') ? Number(url.searchParams.get('ask')) : null;
+      if (currentVersion(project) <= after && !jumpFor(project.id, project.tokenUser, seenJump) && asksFor(project.id, project.tokenUser, seenAsk).length === 0) {
         const waiters = waiting.get(project.id) ?? new Map<() => void, number | null>();
         if (waiters.size >= MAX_WAITING) throw new HttpError(429, 'Too many readers are waiting on this project. Ask for the manifest now and then instead.');
         waiting.set(project.id, waiters);
@@ -1059,7 +1088,8 @@ export function createCore(db: Db, options: Options) {
       const now = db.prepare('SELECT version FROM projects WHERE id = ?').get(project.id) as { version: number } | undefined;
       if (project.tokenUser !== null) lastWait.set(`${project.id}/${project.tokenUser}`, Date.now());
       const jump = jumpFor(project.id, project.tokenUser, seenJump);
-      return json(200, { version: now?.version ?? after, ...(jump ? { jump } : {}) });
+      const asked = asksFor(project.id, project.tokenUser, seenAsk).map(({ at: _at, ...ask }) => ask);
+      return json(200, { version: now?.version ?? after, ...(jump ? { jump } : {}), ...(asked.length > 0 ? { asks: asked } : {}) });
     }
     let version = requestedVersion(project, url.searchParams);
 

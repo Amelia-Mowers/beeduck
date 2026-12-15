@@ -472,9 +472,23 @@ Guard: [#stern] Halt. You have {{player.gold}} gold.
   keeps each one unique in the project; the editor hides them
   (`web/src/talk.ts`). A game holds its place by key, so an edit above the
   line it is on moves nothing.
-- A section (`~ name`) is a marker, as in Dialogue Manager: a conversation
-  that reaches the next one walks on into it. Choices belong to the line
-  directly above them.
+- A label (`~ name`) is a marker, as in Dialogue Manager: a conversation that
+  reaches the next one walks on past it. (The parsers' trees still call a
+  label's lines a `section`; in words and in the addon's API it is a label.)
+- A section is a stretch of the file with properties: `@town [#location=town]`
+  to `@end town`, at the left edge, nested but not overlapping. The parsers
+  put `open` and `close` steps in the tree; the compilers give every step the
+  sections its line number falls in, so a line's properties do not depend on
+  how the conversation reached it. `=>< town` comes back at the `close`.
+- Choices belong to the line directly above them. A line that ends a branch
+  of a condition takes the choices that follow the condition (decided when
+  the file is compiled). Choices that still stand alone are offered under the
+  words already on screen, `line.repeated`.
+- `data items = "data/items.csv"` names a data file for dialogue to read. The
+  game hands expressions a read-only copy (`BeeDuck.talk_data`) in which a
+  number with no fraction is whole; `shared/talk-expr.ts` reads the same file
+  the same way (`readData`, `Data`), and `variableProblems` marks a row or
+  column that is not there.
 - A line emptied of its text keeps its key while the cursor is on it, so it can
   be rewritten in place; the editor removes the key when the cursor leaves.
 - One hand-written parser, twice: `shared/talk.ts` for the editor and the
@@ -485,7 +499,31 @@ Guard: [#stern] Halt. You have {{player.gold}} gold.
   those registered with `BeeDuck.register_name()`, then autoloads. Nothing else
   can be named. A `$>` that calls a function still running holds the
   conversation until it finishes.
-- `BeeDuck.open_dialogue(path)` gives a `BeeDuckTalk`; `start(section, names)`
+- Square brackets around words give them a property, `[wavy]so[/wavy]`, with
+  BBCode as the properties a RichTextLabel can already draw. The run reads the
+  words into `line.text` (BBCode), `line.plain` and `line.parts` (each run of
+  words with its properties). A `[#tag]` in the middle is taken out and handed
+  over in `line.marks`, placed by letters of `plain`. A tag after the speaker
+  belongs to the line (`[#mood=angry]` reads as `line.properties.mood`). Both
+  parsers refuse a property that is not closed; a backslash makes a character
+  plain. The example box draws parts as BBCode letter by letter, knows `wait`
+  and `speed`, and has `styles` for properties of the game's own.
+- Variables: `var gold = 10` declares one for the whole project, `set gold -= 3`
+  changes it using variables only, and `$>` may not. The game holds them in
+  `BeeDuck.memory` (`beeduck_memory.gd`), which records every change, so
+  `run.back()` can show the line before with the variables as they were when
+  the conversation left it. The game reports the values with its place; the
+  editor shows them beside each `var` line and can ask the asker's own game to
+  set one or go back (`POST /api/projects/:id/ask`, a short queue delivered on
+  the game's wait under `asks`, only to an addon that sends `ask=`).
+- Preview: `shared/talk-play.ts` plays a file in the browser with variables
+  and no game, and `shared/talk-expr.ts` works out the variable-only part of
+  an expression, with what is the game's as an unknown: `false and game.x()`
+  is false, `true and game.x()` cannot be told. `preview` is true there and
+  false in the game. `test/talk-expr-cases.json` holds the evaluator and
+  Godot to the same answers, and the variable-only plays in
+  `test/talk-plays.json` are run by both.
+- `BeeDuck.open_dialogue(path)` gives a `BeeDuckTalk`; `start(name, names)`
   gives a `BeeDuckTalkRun` with `line_shown`, `line_changed`, `waiting_changed`
   and `ended`. `test/talk-plays.json` is the record of what each edit does to
   a conversation in progress.

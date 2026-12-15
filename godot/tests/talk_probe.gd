@@ -25,6 +25,9 @@ class Guard extends RefCounted:
 		return 5
 
 
+var choice_tags: Array = []
+
+
 func _strip(value: Variant) -> Variant:
 	if value is Array:
 		return value.map(_strip)
@@ -42,8 +45,25 @@ func _ready() -> void:
 	var parsed: Array = []
 	for case: Dictionary in cases:
 		var result: Dictionary = Parser.parse(case["text"])
-		parsed.append({ "sections": _strip(result["sections"]), "problems": result["problems"].map(func(p: Dictionary) -> String: return p["message"]) })
+		parsed.append({ "data": _strip(result["data"]), "vars": _strip(result["vars"]), "sections": _strip(result["sections"]), "problems": result["problems"].map(func(p: Dictionary) -> String: return p["message"]) })
 	print("BD|", JSON.stringify({ "kind": "cases", "parsed": parsed }))
+
+	# Expressions on variables alone, as Godot works them out: the editor's preview is held to the same answers.
+	var expressions: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(OS.get_environment("TALK_EXPRESSIONS")))
+	var starts: Dictionary = {}
+	for name: String in expressions["vars"]:
+		var value: Variant = expressions["vars"][name]
+		starts[name] = int(value) if value is float and value == floorf(value) else value
+	BeeDuckTalk.memory = BeeDuckMemory.new()
+	BeeDuckTalk.memory.declare("cases", starts)
+	var lookup := BeeDuckTalkRun.Lookup.new()
+	lookup.variables_only = true
+	var answers: Array = []
+	for case: Array in expressions["both"]:
+		var expression := Expression.new()
+		var value: Variant = expression.execute([], lookup, false) if expression.parse(case[0]) == OK else null
+		answers.append(null if value == null or expression.has_execute_failed() else str(value))
+	print("BD|", JSON.stringify({ "kind": "expressions", "answers": answers }))
 
 	var plays: Array = JSON.parse_string(FileAccess.get_file_as_string(OS.get_environment("TALK_PLAYS")))
 	for play: Dictionary in plays:
@@ -54,13 +74,33 @@ func _ready() -> void:
 ## One scripted conversation: a text, then steps that advance, choose, edit the text or wait.
 func _play(play: Dictionary) -> void:
 	said = []
+	choice_tags = []
 	var guard := Guard.new()
+	BeeDuckTalk.memory = BeeDuckMemory.new()
 	var talk := BeeDuckTalk.from_text(play["text"])
 	BeeDuckTalk.registered = { "world": guard } if play.get("register", false) else {}
 	var names: Dictionary = { "guard": guard, "seen": 0 } if play.get("names", true) else {}
 	var run: BeeDuckTalkRun = talk.start_at(play["at"], names) if play.has("at") else talk.start(play.get("section", ""), names)
-	run.line_shown.connect(func(line: Dictionary) -> void: said.append(["shown", line["speaker"], line["text"], line["choices"].map(func(c: Dictionary) -> String: return c["text"] if c["allowed"] else "(%s)" % c["text"]), line["tags"]]))
-	run.line_changed.connect(func(line: Dictionary) -> void: said.append(["changed", line["speaker"], line["text"], line["choices"].map(func(c: Dictionary) -> String: return c["text"])]))
+	run.line_shown.connect(func(line: Dictionary) -> void:
+		var shown: Array = ["shown", line["speaker"], line["text"], line["choices"].map(func(c: Dictionary) -> String: return c["text"] if c["allowed"] else "(%s)" % c["text"]), line["tags"]]
+		# Values of tags and tags in the middle of the text, when a line has any.
+		if not line["marks"].is_empty() or line["properties"].values().any(func(v: Variant) -> bool: return v is String):
+			shown.append({ "properties": line["properties"], "marks": line["marks"] })
+		if line["plain"] != line["text"]:
+			shown.append({ "plain": line["plain"], "parts": line["parts"] })
+		if not line["sections"].is_empty():
+			shown.append({ "sections": line["sections"], "label": line["label"], "all": line["properties"] })
+		said.append(shown)
+		if not line["choices"].is_empty():
+			choice_tags = [line["choices"][0]["tags"], line["choices"][0]["properties"]]
+		# A game that goes straight on from a line, inside the handler that was told of it.
+		if play.get("auto", false) and line["text"] == "(skip)":
+			said.append(["auto", run.advance()]))
+	run.line_changed.connect(func(line: Dictionary) -> void:
+		var changed: Array = ["changed", line["speaker"], line["text"], line["choices"].map(func(c: Dictionary) -> String: return c["text"])]
+		if not line["sections"].is_empty():
+			changed.append({ "sections": line["sections"], "label": line["label"], "all": line["properties"] })
+		said.append(changed))
 	run.waiting_changed.connect(func(waiting: bool) -> void: said.append(["waiting", waiting]))
 	run.ended.connect(func(reason: String) -> void: said.append(["ended", reason]))
 	run.problem.connect(func(message: String) -> void: said.append(["problem", message]))
@@ -68,6 +108,12 @@ func _play(play: Dictionary) -> void:
 	for step: Variant in play.get("steps", []):
 		if step is String and step == "advance":
 			said.append(["advance", run.advance()])
+		elif step is String and step == "back":
+			said.append(["back", run.back()])
+		elif step is Dictionary and step.has("memory"):
+			# The game changes a variable itself.
+			for name: String in step["memory"]:
+				BeeDuckTalk.memory.set(name, int(step["memory"][name]) if step["memory"][name] is float else step["memory"][name])
 		elif step is String and step == "position":
 			said.append(["position", run.position])
 		elif step is String and step == "settle":
@@ -79,4 +125,4 @@ func _play(play: Dictionary) -> void:
 			said.append(["edit", talk.set_text(step["edit"])])
 		elif step is Dictionary and step.has("wait"):
 			await get_tree().create_timer(step["wait"]).timeout
-	print("BD|", JSON.stringify({ "kind": "play", "name": play["name"], "said": said, "trust": guard.trust, "gold": guard.gold, "flags": guard.flags, "log": guard.log, "seen": names.get("seen"), "expression_problems": talk.expression_problems() }))
+	print("BD|", JSON.stringify({ "kind": "play", "name": play["name"], "said": said, "trust": guard.trust, "gold": guard.gold, "flags": guard.flags, "log": guard.log, "seen": names.get("seen"), "choice_tags": choice_tags, "memory": BeeDuckTalk.memory.save(), "expression_problems": talk.expression_problems() }))

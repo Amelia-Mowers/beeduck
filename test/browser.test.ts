@@ -9,7 +9,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readdirSync } from 'node:fs';
+import { readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as helpers from './helpers.ts';
 import { hasBrowser, openBrowser, type Browser, type Page } from './browser.ts';
@@ -86,7 +86,7 @@ test('browser: a new person makes a project and a file by hand, types, and it is
   await nova.fill('input', 'New project', 'First game');
   await nova.click('button', 'Create project');
   await nova.until(`location.hash.startsWith('#/p/') && document.querySelector('.project-title')?.textContent === 'First game'`, 'the new project to open');
-  assert.ok(await nova.sees('h2', 'Add the first file'));
+  await nova.until(nova.find('h2', 'Add the first file'), 'the empty project to offer a first file');
 
   await nova.fill('input', 'File path', 'data/enemies.json');
   await nova.click('button', 'Create file');
@@ -179,6 +179,79 @@ test('browser: the line a game is on is marked, and carets are still shared whil
   assert.equal(await dana.js(`document.querySelectorAll('.talk-here').length`), 0);
   await at(null);
   await mia.until(`!document.querySelector('.talk-here')`, 'the mark to go when the conversation ends');
+  await clean();
+});
+
+test('browser: a dialogue file is played in the editor with the project\'s variables, which can be set there; a running game\'s are shown and set too', { skip }, async () => {
+  const SHOP = 'var gold = 10\n@shop [#location=shop]\nKeeper: [#calm] You have {{gold}} of {{purse.max}}.\n@end shop\n$> purse.open()\nset gold -= 3\n- Pay [b]now[/b]. [if gold >= 5]\n    set met = true\n    Keeper: Paid, {{gold}} left. {{met}}\n- Leave.\n    Keeper: Bye. {{items.sword.damage}} {{items.swrod.x}}\ndata items = "data/items.csv"\n';
+  const made = await project('Played', { 'dialogue/flags.bdtalk': 'var met = false\n', 'dialogue/shop.bdtalk': SHOP, 'data/items.csv': ITEMS });
+  const mia = await person('mia');
+  await open(mia, made.id, 'dialogue/shop.bdtalk');
+  await eventually(() => assert.match(made.text('dialogue/shop.bdtalk') ?? '', /\[[a-z0-9]{6}\] Keeper: Bye/));
+  const text = (selector: string): Promise<string[]> => mia.js(`[...document.querySelectorAll(${JSON.stringify(selector)})].map((e) => e.textContent)`);
+  // What asks the game is marked; what needs only variables is not. With nothing playing, no values are shown.
+  await eventually(async () => assert.deepEqual(await text('.talk-game'), ['{{purse.max}}']));
+  assert.deepEqual(await text('.talk-now'), []);
+  assert.ok(!(await mia.sees('.tool', '◀ Back game')));
+  // The project's data is read by the name the file gives it: not the game's, and a row that is not there is marked.
+  await eventually(async () => assert.deepEqual(await text('.cm-lintRange-error'), ['{{items.swrod.x}}']));
+
+  // The preview: the first line, the value it could not fill said with its line, and the variable beside where it is declared.
+  await mia.click('.filebar .tool', 'Preview');
+  await mia.until(`document.querySelector('.talk-play-text')?.textContent === 'You have 10 of {{purse.max}}.'`, 'the first line in the preview');
+  assert.deepEqual([await text('.talk-play-speaker'), await text('.talk-now'), await text('.talk-play-var')], [['Keeper'], ['now 10'], ['gold 10', 'met false']]);
+  assert.deepEqual(await text('.talk-play-props span'), ['location=shop', 'calm'], 'the section\'s properties and the line\'s own');
+  assert.match((await text('.talk-note')).join('\n'), /^Line 3"purse" is the game's to know/);
+  assert.deepEqual(await mia.js(`[...document.querySelectorAll('.cm-line.talk-here')].map((l) => l.dataset.game)`), ['▶ preview']);
+  // On: the $> line is skipped and said, set takes three, and the choices are offered with their words' properties.
+  await mia.click('.talk-play-choices button', 'Continue');
+  await mia.until(`document.querySelectorAll('.talk-play-choices button').length === 2`, 'the choices');
+  assert.deepEqual([await text('.talk-play-choices button'), await text('.talk-play-choices .talk-b'), await text('.talk-now')], [['Pay now.', 'Leave.'], ['now'], ['now 7']]);
+  assert.match((await text('.talk-notes > summary')).join(), /1 line that talks to the game was skipped/);
+  // BEEDUCK_SHOT=<file> keeps a picture of the preview, to look at.
+  if (process.env.BEEDUCK_SHOT) writeFileSync(process.env.BEEDUCK_SHOT, Buffer.from((await mia.send('Page.captureScreenshot')).data, 'base64'));
+  // A value set by hand, beside the declaration: the choice that needs five can no longer be taken.
+  await mia.click('.talk-now .talk-value');
+  await mia.type('2\n');
+  await mia.until(`document.querySelector('.talk-play-choices button')?.disabled === true`, 'the choice to close');
+  assert.deepEqual(await text('.talk-now'), ['now 2']);
+  // Not a number: it stays to be put right, and Escape gives up.
+  await mia.click('.talk-play-var .talk-value', '2');
+  await mia.type('lots\n');
+  assert.ok(await mia.sees('.talk-value-input[aria-invalid="true"]'));
+  await mia.press('Escape');
+  assert.deepEqual(await text('.talk-play-var'), ['gold 2', 'met false']);
+  // Back takes the changes back; then through the choice, where a variable from another file is set.
+  await mia.click('.talk-play-bar .tool', '◀ Back');
+  await mia.until(`document.querySelector('.talk-play-text')?.textContent.startsWith('You have 10')`, 'the first line again');
+  await mia.click('.talk-play-choices button', 'Continue');
+  await mia.click('.talk-play-choices button', 'Pay now.');
+  await mia.until(`document.querySelector('.talk-play-text')?.textContent === 'Paid, 7 left. true'`, 'the line after the choice');
+  // Edited while it plays: the line on screen follows.
+  await mia.caretAfter('Paid, ');
+  await mia.type('thanks, ');
+  await mia.until(`document.querySelector('.talk-play-text')?.textContent === 'Paid, thanks, 7 left. true'`, 'the edit to show in the preview');
+  await mia.click('.talk-play-choices button', 'Continue');
+  await mia.until(`document.querySelector('.talk-play-end')?.textContent === 'The conversation ended.'`, 'the end');
+  await mia.click('.talk-play-bar .tool', 'Close');
+  await mia.until(`document.querySelector('.talk-play').hidden && !document.querySelector('.talk-now')`, 'the preview to close');
+
+  // A running game of mia's: its values are shown in the same place, and setting one or going back is asked of it.
+  const token = await made.token();
+  const key = /\[([a-z0-9]{6})\] Keeper: \[#calm\] You have/.exec(made.text('dialogue/shop.bdtalk')!)![1];
+  const headers = { authorization: `Bearer ${token}` };
+  await call('POST', `/raw/${made.id}/position`, { headers, body: { path: 'dialogue/shop.bdtalk', key, vars: { gold: 4, met: true }, back: true } });
+  await eventually(async () => assert.deepEqual(await text('.talk-now'), ['now 4']));
+  const asked = async (): Promise<any[]> => (await (await fetch(`${server.base}/raw/${made.id}/wait?after=999999&ask=0`, { headers })).json()).asks ?? [];
+  await mia.click('.talk-now .talk-value');
+  await mia.type('25\n');
+  await mia.click('.filebar .tool', '◀ Back game');
+  await eventually(async () => assert.deepEqual((await asked()).map((ask) => ask.back ?? ask.set), [{ name: 'gold', value: 25 }, true]));
+  // The other file declares met: its value shows there, and true and false swap with a click.
+  await open(mia, made.id, 'dialogue/flags.bdtalk');
+  await eventually(async () => assert.deepEqual(await text('.talk-now'), ['now true']));
+  await mia.click('.talk-now .talk-value');
+  await eventually(async () => assert.deepEqual((await asked()).at(-1)?.set, { name: 'met', value: false }));
   await clean();
 });
 

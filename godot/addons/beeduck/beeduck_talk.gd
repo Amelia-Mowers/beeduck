@@ -5,7 +5,7 @@ class_name BeeDuckTalk extends RefCounted
 ## var gate: BeeDuckTalk = BeeDuck.open_dialogue("dialogue/gate.bdtalk")
 ##
 ## func talk_to_guard() -> void:
-##     var run := gate.start("gate", { "guard": $Guard })
+##     run = gate.start("gate", { "guard": $Guard })  # a member variable: the run lasts as long as something holds it
 ##     run.line_shown.connect(show_line)      # a Dictionary: speaker, text, tags, choices
 ##     run.line_changed.connect(show_line)    # the line on screen was edited
 ##     run.ended.connect(hide_box)
@@ -28,18 +28,23 @@ const Parser := preload("res://addons/beeduck/talk_parser.gd")
 ## Objects every conversation can name in its expressions. Use
 ## [code]BeeDuck.register_name()[/code]; autoloads need no registering.
 static var registered: Dictionary = {}
+## The project's variables: what dialogue files declare with [code]var[/code]. Use [code]BeeDuck.memory[/code].
+static var memory: BeeDuckMemory = BeeDuckMemory.new()
 
 ## Path of the file in the project, or "" for one made with [method from_text].
 var path: String = ""
-## The file as a tree: an Array of sections, each
+## The file as a tree: an Array of labels (the lines before the first are under one named ""), each
 ## [code]{ "name", "body" }[/code]; a body is an Array of lines, conditions,
 ## jumps and mutations, in the order written.
-var sections: Array = []
+var labels: Array = []
 ## What is wrong with the newest text: [code]{ "line", "message" }[/code], the line counted from 0.
 var problems: Array = []
+## The variables this file declares: [code]{ "name", "value", "line" }[/code].
+var vars: Array = []
 
 var _program: Dictionary = { "nodes": [], "keys": {}, "returns": {}, "starts": {}, "order": [], "first": "" }
 var _expressions: Dictionary = {}
+var _source: String = ""  # what its variables are declared under: the path, or a name of its own
 var _runs: Array = []  # WeakRef to each conversation begun and not yet over
 
 
@@ -56,16 +61,33 @@ func set_text(text: String) -> bool:
 	problems = parsed["problems"]
 	if not problems.is_empty() and not _program["nodes"].is_empty():
 		return false
-	sections = parsed["sections"]
-	_program = _compile(sections)
+	labels = parsed["sections"]
+	vars = parsed["vars"]
+	var starts: Dictionary = {}
+	for found: Dictionary in vars:
+		starts[found["name"]] = found["value"]
+	_source = path if path != "" else "@%d" % get_instance_id()
+	memory.declare(_source, starts)
+	var named: Dictionary = {}
+	for found: Dictionary in parsed["data"]:
+		named[found["name"]] = found["path"]
+	memory.declare_data(_source, named)
+	_program = _compile(labels)
 	changed.emit()
 	return problems.is_empty()
 
 
-## The names of the sections, in the order written. Lines before the first section are in one named "".
-func section_names() -> PackedStringArray:
+func _notification(what: int) -> void:
+	# A dialogue made from text takes its variables with it when it goes.
+	if what == NOTIFICATION_PREDELETE and _source.begins_with("@"):
+		memory.declare(_source, {})
+		memory.declare_data(_source, {})
+
+
+## The names of the labels, in the order written. Lines before the first label are under one named "".
+func label_names() -> PackedStringArray:
 	var names: PackedStringArray = []
-	for section: Dictionary in sections:
+	for section: Dictionary in labels:
 		names.append(section["name"])
 	return names
 
@@ -108,6 +130,7 @@ func expression_problems() -> Array:
 		var codes: Array = []
 		match node["kind"]:
 			"line", "choices":
+				codes.append_array(values_in(node.get("speaker", "")))
 				codes.append_array(values_in(node.get("text", "")))
 				for choice: Dictionary in node["choices"]:
 					codes.append_array(values_in(choice["text"]))
@@ -120,6 +143,8 @@ func expression_problems() -> Array:
 				for branch: Dictionary in node["branches"]:
 					if branch["code"] != null:
 						_note(found, [branch["code"]], branch["line"])
+			"set":
+				codes.append(node["code"])
 			"mutation":
 				var parts: Dictionary = split_assignment(node["code"])
 				if parts.is_empty():
@@ -154,14 +179,113 @@ func _expression(code: String) -> Expression:
 ## The expressions inside each {{ }} of a text.
 static func values_in(text: String) -> Array:
 	var codes: Array = []
-	var at: int = text.find("{{")
+	var at: int = next_value(text, 0)
 	while at >= 0:
 		var end: int = text.find("}}", at + 2)
 		if end < 0:
 			break
 		codes.append(text.substr(at + 2, end - at - 2).strip_edges())
-		at = text.find("{{", end + 2)
+		at = next_value(text, end + 2)
 	return codes
+
+
+## A tag as written, [code]mood=happy[/code] or [code]stern[/code], as its name and its value: the
+## text after the =, or true when there is none.
+static func split_tag(tag: String) -> Array:
+	var equals: int = tag.find("=")
+	if equals < 0:
+		return [tag.strip_edges(), true]
+	return [tag.substr(0, equals).strip_edges(), tag.substr(equals + 1).strip_edges()]
+
+
+## Tags that stand alone, with nothing to close: a new line, the two square brackets, and BBCode's own.
+const VOID_TAGS: Array = ["br", "lb", "rb", "hr", "char"]
+
+static var _tag: RegEx = RegEx.create_from_string("^(/?)([A-Za-z_][A-Za-z0-9_]*)(?:[= ](.*))?$")
+
+
+## Where the next {{ that starts a value is, from [param from] on: -1 for none. One written \{{ is text.
+static func next_value(text: String, from: int) -> int:
+	var at: int = text.find("{{", from)
+	while at > 0 and text[at - 1] == "\\":
+		at = text.find("{{", at + 2)
+	return at
+
+
+## Read a line's text, its values already filled in, into the four forms a game can use:
+## [codeblock]
+## { "text":  BBCode for a RichTextLabel, the tags as written,
+##   "plain": the words alone,
+##   "parts": [{ "text", "properties" }, ...]  each run of words with what applies to it,
+##   "marks": [{ "at", "name", "value" }, ...] the [#tags], with their place in plain }
+## [/codeblock]
+## [code][wavy]...[/wavy][/code] gives its words the property wavy (true); [code][color=red][/code] gives color
+## the value "red". What a property means is the game's business. A backslash makes the
+## next character plain text: \[ \] \{ \} \\ and \n is a new line.
+static func read_text(source: String) -> Dictionary:
+	var marks: Array = []
+	var parts: Array = []
+	var open: Array = []  # [name, value] of each tag the words are inside, outermost first
+	var bbcode: String = ""
+	var plain: String = ""
+	var run: Array = [""]  # in an Array so the function below can change it
+	var end_run := func() -> void:
+		if run[0] != "":
+			var properties: Dictionary = {}
+			for tag: Array in open:
+				properties[tag[0]] = tag[1]
+			parts.append({ "text": run[0], "properties": properties })
+			run[0] = ""
+	var i: int = 0
+	while i < source.length():
+		var c: String = source[i]
+		var word: String = c
+		if c == "\\" and i + 1 < source.length() and "[]{}\\n".contains(source[i + 1]):
+			word = "\n" if source[i + 1] == "n" else source[i + 1]
+			i += 1
+		elif c == "[":
+			var close: int = source.find("]", i)
+			var inner: String = source.substr(i + 1, close - i - 1) if close > 0 else ""
+			var found: RegExMatch = _tag.search(inner) if close > 0 and not inner.contains("[") else null
+			if inner.begins_with("#"):
+				for tag: String in inner.substr(1).split(","):
+					var named: Array = split_tag(tag.strip_edges().trim_prefix("#"))
+					if named[0] != "":
+						marks.append({ "at": plain.length(), "name": named[0], "value": named[1] })
+				i = close + 1
+				# A mark with a space on both sides takes the one after it along, so the words keep one space between them.
+				if plain.ends_with(" ") and i < source.length() and source[i] == " ":
+					i += 1
+				continue
+			if found:
+				var name: String = found.get_string(2)
+				if found.get_string(1) == "/":
+					for at: int in range(open.size() - 1, -1, -1):
+						if open[at][0] == name:
+							end_run.call()
+							open.remove_at(at)
+							bbcode += "[/%s]" % name
+							break
+					i = close + 1
+					continue
+				if not VOID_TAGS.has(name):
+					end_run.call()
+					open.append([name, found.get_string(3) if found.get_start(3) >= 0 else true])
+					bbcode += "[%s]" % inner
+					i = close + 1
+					continue
+				if name == "hr" or name == "char":
+					bbcode += "[%s]" % inner
+					i = close + 1
+					continue
+				word = { "br": "\n", "lb": "[", "rb": "]" }[name]
+				i = close
+		run[0] += word
+		plain += word
+		bbcode += "[lb]" if word == "[" else ("[rb]" if word == "]" else word)
+		i += 1
+	end_run.call()
+	return { "text": bbcode, "plain": plain, "parts": parts, "marks": marks }
 
 
 ## Split [code]a.b += c[/code] into what is set, how, and the value. Empty if
@@ -191,7 +315,7 @@ static func split_assignment(code: String) -> Dictionary:
 				i += 2
 				continue
 			if prev != "!" and prev != "<" and prev != ">":
-				var compound: bool = prev == "+" or prev == "-" or prev == "*" or prev == "/"
+				var compound: bool = prev == "+" or prev == "-" or prev == "*" or prev == "/" or prev == "%"
 				return {
 					"left": code.substr(0, i - 1 if compound else i).strip_edges(),
 					"op": prev + "=" if compound else "=",
@@ -227,7 +351,21 @@ static func _key_of(node: Dictionary) -> String:
 ## Turn the tree into steps that each know what comes after them, so a
 ## conversation is a walk from one step to the next.
 func _compile(tree: Array) -> Dictionary:
-	var program: Dictionary = { "nodes": [], "keys": {}, "returns": {}, "starts": {}, "order": [], "first": "" }
+	var program: Dictionary = { "nodes": [], "keys": {}, "returns": {}, "starts": {}, "order": [], "first": "", "regions": [] }
+	# Sections: each from the line that opens it to the line that closes it, outer ones first.
+	var unclosed: Array = []
+	for label: Dictionary in tree:
+		for from: Dictionary in label["body"]:
+			if from["kind"] == "open":
+				var region: Dictionary = { "name": from["name"], "tags": from["tags"], "from": from["line"], "to": 1 << 30 }
+				program["regions"].append(region)
+				unclosed.append(region)
+			elif from["kind"] == "close":
+				for i: int in range(unclosed.size() - 1, -1, -1):
+					if unclosed[i]["name"] == from["name"]:
+						unclosed[i]["to"] = from["line"]
+						unclosed.remove_at(i)
+						break
 	# A section is a marker, not a room: a conversation that reaches the end of one walks on
 	# into the next. So the last is compiled first, and each is told where the next begins.
 	var after: int = -1
@@ -250,9 +388,19 @@ func _compile_body(program: Dictionary, body: Array, after: int, section: String
 	for i: int in range(body.size() - 1, -1, -1):
 		var from: Dictionary = body[i]
 		var id: int = nodes.size()
-		var node: Dictionary = { "kind": from["kind"], "line": from["line"], "next": next, "section": section }
+		var node: Dictionary = { "kind": from["kind"], "line": from["line"], "next": next, "section": section, "sections": [], "inherited": [] }
+		for region: Dictionary in program["regions"]:
+			if region["from"] < from["line"] and from["line"] < region["to"]:
+				node["sections"].append(region["name"])
+				node["inherited"].append_array(region["tags"])
 		nodes.append(node)
 		match from["kind"]:
+			"open":
+				# A section can be jumped to by name: the conversation starts at its first line.
+				node["name"] = from["name"]
+				program["starts"][from["name"]] = id
+			"close":
+				node["name"] = from["name"]
 			"line", "choices":
 				node["speaker"] = from.get("speaker", "")
 				node["text"] = from.get("text", "")
@@ -260,17 +408,26 @@ func _compile_body(program: Dictionary, body: Array, after: int, section: String
 				var choices: Array = []
 				for choice: Dictionary in from["choices"]:
 					var key: String = _key_of(choice)
-					choices.append({ "key": key, "text": choice["text"], "code": choice["code"], "show": choice["show"], "line": choice["line"], "first": _compile_body(program, choice["body"], next, section) })
+					choices.append({ "key": key, "text": choice["text"], "tags": choice.get("tags", []), "code": choice["code"], "show": choice["show"], "line": choice["line"], "first": _compile_body(program, choice["body"], next, section) })
 					program["keys"][key] = id
 				node["choices"] = choices
 				node["key"] = _key_of(from) if from["kind"] == "line" else choices[0]["key"]
 				program["keys"][node["key"]] = id
+				# A line that ends a branch of a condition, with choices straight after the condition:
+				# the choices are this line's too, as they would be had it been written just above them.
+				if from["kind"] == "line" and choices.is_empty() and next >= 0 and nodes[next]["kind"] == "choices":
+					node["choices"] = nodes[next]["choices"]
+					node["next"] = nodes[next]["next"]
 			"if":
 				var branches: Array = []
 				for branch: Dictionary in from["branches"]:
 					branches.append({ "code": branch["code"], "line": branch["line"], "first": _compile_body(program, branch["body"], next, section) })
 				node["branches"] = branches
 			"mutation":
+				node["code"] = from["code"]
+			"set":
+				node["name"] = from["name"]
+				node["op"] = from["op"]
 				node["code"] = from["code"]
 			"jump":
 				node["target"] = from["target"]

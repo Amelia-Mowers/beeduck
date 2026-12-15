@@ -9,8 +9,15 @@ class_name BeeDuckTalkRun extends RefCounted
 ## screen is edited, [signal line_changed] says so. If it is deleted, the run
 ## goes back to the line before it and shows that again.
 
-## A line to show: [code]{ "key", "speaker", "text", "tags", "choices", "section" }[/code].
-## Each choice is [code]{ "key", "text", "allowed" }[/code]. A choice whose [code][if][/code] is false
+## A line to show: [code]{ "key", "speaker", "text", "plain", "parts", "marks", "tags", "properties", "choices", "label", "sections", "repeated" }[/code].
+## The words come in three forms (see [method BeeDuckTalk.read_text]): [code]text[/code] is BBCode for a
+## RichTextLabel, [code]plain[/code] the words alone, and [code]parts[/code] each run of words with the
+## properties written around it: [code][wavy]so[/code] gives [code]{ "text": "so", "properties": { "wavy": true } }[/code].
+## A [code][#tag][/code] in the middle of the words is taken out and listed in [code]marks[/code] as
+## [code]{ "at", "name", "value" }[/code], [code]at[/code] counting the letters of [code]plain[/code] before it.
+## The line's own tags, written after the speaker, are in [code]tags[/code] as written and in
+## [code]properties[/code] by name: [code][#mood=happy][/code] is [code]{ "mood": "happy" }[/code].
+## Each choice is [code]{ "key", "text", "plain", "parts", "marks", "tags", "properties", "allowed" }[/code]. A choice whose [code][if][/code] is false
 ## is there with allowed false, to show greyed out; one whose [code][show_if][/code] is false is left out.
 signal line_shown(line: Dictionary)
 ## The line on screen was edited, or its choices were: show it again.
@@ -47,22 +54,54 @@ var _start_keys: Array
 var _id: int = -1
 var _choice_firsts: Array = []
 var _busy: bool = false
+var _history: Array = []   # the lines shown, oldest first: { key, stack, mark }, mark being the point in memory's record
+var _backing: bool = false
+var _carried: String = ""  # the key of the line whose words stay up while choices that stand alone are offered
+## True when [method back] has an earlier line to go to.
+var can_go_back: bool:
+	get:
+		return not finished and _history.size() >= 2
 var _stale: bool = false
 var _begun: bool = false
 
 
 ## Resolves the names an expression uses: this conversation's own, then the
-## registered ones, then autoloads.
+## project's variables, then the registered ones, then autoloads.
 class Lookup extends RefCounted:
 	var locals: Dictionary = {}
+	## For a set line: variables and nothing else.
+	var variables_only: bool = false
 	var missing: Array = []
+	## Names that were given, but for an object that has since been freed.
+	var gone: Array = []
+	## Data names whose file could not be read.
+	var unread: Array = []
 
 	func _get(property: StringName) -> Variant:
 		var name := String(property)
-		if locals.has(name):
-			return locals[name]
-		if BeeDuckTalk.registered.has(name):
-			return BeeDuckTalk.registered[name]
+		# True in the editor's preview, false here: for a condition the preview cannot judge by itself.
+		if name == "preview":
+			return false
+		if (variables_only or not locals.has(name)) and BeeDuckTalk.memory.has(name):
+			return BeeDuckTalk.memory.value(name)
+		# The project's data, by the name a dialogue file gave it: read, never changed.
+		var data_path: String = BeeDuckTalk.memory.data_path(name)
+		if data_path != "":
+			var hub: Node = (Engine.get_main_loop() as SceneTree).root.get_node_or_null("BeeDuck") if Engine.get_main_loop() is SceneTree else null
+			var value: Variant = hub.talk_data(data_path) if hub != null else null
+			if value == null:
+				unread.append([name, data_path, hub.explain(data_path) if hub != null else "the BeeDuck autoload is not there"])
+			return value
+		if variables_only:
+			if name != "script":
+				missing.append(name)
+			return null
+		for given: Dictionary in [locals, BeeDuckTalk.registered]:
+			if given.has(name):
+				if typeof(given[name]) == TYPE_OBJECT and not is_instance_valid(given[name]):
+					gone.append(name)
+					return null
+				return given[name]
 		if ProjectSettings.has_setting("autoload/" + name):
 			var loop: MainLoop = Engine.get_main_loop()
 			if loop is SceneTree:
@@ -90,6 +129,7 @@ func begin() -> void:
 		return
 	_begun = true
 	talk._runs.append(weakref(self))
+	BeeDuckTalk.memory.changed.connect(_on_memory)
 	if not _start_keys.is_empty():
 		var keys: Array = _start_keys.duplicate()
 		var key: String = keys.pop_back()
@@ -100,16 +140,19 @@ func begin() -> void:
 		_show(_program["keys"][key], false)
 		return
 	if not _program["starts"].has(_start_section):
-		_end("There is no section named %s in %s." % [_start_section, _where()])
+		_end("There is no label or section named %s in %s." % [_start_section, _where()])
 		return
 	_go(_program["starts"][_start_section])
 
 
 ## Go on to what follows the line on screen. Returns false, and does nothing,
-## if the line has choices, if the run is waiting, or if it is over.
+## if the line has a choice that can be taken, if the run is waiting, or if it
+## is over. A line whose choices are all not allowed can be gone on from: the
+## run has said so with [signal problem].
 func advance() -> bool:
-	if finished or waiting or _busy or line.is_empty() or not line["choices"].is_empty():
+	if finished or waiting or _busy or line.is_empty() or line["choices"].any(func(choice: Dictionary) -> bool: return choice["allowed"]):
 		return false
+	_leave()
 	_go(_program["nodes"][_id]["next"])
 	return true
 
@@ -129,6 +172,7 @@ func choose(choice: Variant) -> bool:
 				index = i
 	if index < 0 or index >= _choice_firsts.size() or not line["choices"][index]["allowed"]:
 		return false
+	_leave()
 	_go(_choice_firsts[index])
 	return true
 
@@ -141,8 +185,43 @@ func jump_to(key: String) -> bool:
 	if finished or _busy or not _program["keys"].has(key):
 		return false
 	_begun = true
+	_leave()
+	_carried = ""
 	_stack.clear()
 	_show(_program["keys"][key], false)
+	return true
+
+
+## The conversation is leaving the line on screen: going back to it puts the variables
+## back as they are now, so what changed while it was showing is kept.
+func _leave() -> void:
+	if not _history.is_empty():
+		_history.back()["mark"] = BeeDuckTalk.memory.mark()
+
+
+## Go back to the line shown before this one, with the variables as they were when the
+## conversation left it: every change made since is taken back, whoever made it. What
+## [code]$>[/code] lines did to the game is not. False if there is no earlier line, or the run is waiting or over.
+func back() -> bool:
+	if finished or waiting or _busy or _history.size() < 2:
+		return false
+	_busy = true
+	var here: Dictionary = _history.pop_back()
+	# An earlier line that was deleted since is passed over.
+	while _history.size() > 1 and not _program["keys"].has(_history.back()["key"]):
+		_history.pop_back()
+	var to: Dictionary = _history.back()
+	if not _program["keys"].has(to["key"]):
+		_history.append(here)
+		_busy = false
+		return false
+	BeeDuckTalk.memory.undo_to(to["mark"])
+	_stack = to["stack"].duplicate()
+	_carried = to["carried"]
+	_busy = false
+	_backing = true
+	_show(_program["keys"][to["key"]], false)
+	_backing = false
 	return true
 
 
@@ -163,7 +242,7 @@ func _set_waiting(value: bool) -> void:
 
 func _fail(message: String, at: int) -> void:
 	var said: String = "%s line %d: %s" % [_where(), at + 1, message]
-	push_warning("BeeDuck Talk: " + said)
+	push_error("BeeDuck Talk: " + said)
 	problem.emit(said)
 
 
@@ -176,6 +255,8 @@ func _end(reason: String) -> void:
 	_set_waiting(false)
 	if talk.changed.is_connected(_on_changed):
 		talk.changed.disconnect(_on_changed)
+	if BeeDuckTalk.memory.changed.is_connected(_on_memory):
+		BeeDuckTalk.memory.changed.disconnect(_on_memory)
 	if _begun:
 		talk.run_moved.emit("")
 	ended.emit(reason)
@@ -194,11 +275,32 @@ func _go(id: int) -> void:
 		var node: Dictionary = _program["nodes"][id]
 		match node["kind"]:
 			"line", "choices":
+				# Choices that stand alone (something ran between them and the line before) are offered
+				# under the words already on screen.
+				if node["kind"] == "line":
+					_carried = ""
+				elif not line.is_empty() and not line["repeated"]:
+					_carried = line["key"]
+				# Not busy while the line is shown, so whoever hears of it can go straight on: advance() or choose().
+				_busy = false
 				if _show(id, false):
 					break
+				_busy = true
 				id = node["next"]  # choices that are all hidden: nothing to stop for
+			"open":
+				id = node["next"]
+			"close":
+				# The end of a section that was jumped to with =>< : back to the line after that jump.
+				var came: Variant = _program["returns"].get(_stack.back()) if not _stack.is_empty() else null
+				if came != null and _program["nodes"][came]["target"] == node["name"]:
+					id = _return()
+				else:
+					id = node["next"]
 			"mutation":
 				await _mutate(node["code"], node["line"])
+				id = node["next"]
+			"set":
+				_set_variable(node)
 				id = node["next"]
 			"if":
 				var chosen: int = node["next"]
@@ -213,7 +315,7 @@ func _go(id: int) -> void:
 						_stack.clear()
 					id = -1
 				elif not _program["starts"].has(node["target"]):
-					_end("There is no section named %s in %s." % [node["target"], _where()])
+					_end("There is no label or section named %s in %s." % [node["target"], _where()])
 				else:
 					if node["returns"]:
 						_stack.append(node["key"])
@@ -238,6 +340,10 @@ func _return() -> int:
 func _show(id: int, again: bool) -> bool:
 	var node: Dictionary = _program["nodes"][id]
 	var shown: Dictionary = _render(node)
+	# Choices were written here and the player can take none of them: say so. The conversation is not
+	# left stuck: with nothing else to show it goes on by itself, and otherwise advance() goes on.
+	if not node["choices"].is_empty() and not shown["choices"].any(func(choice: Dictionary) -> bool: return choice["allowed"]):
+		_fail("None of the choices here can be taken, so the conversation goes on to the line after them. Leave one choice that is always there, or write what should happen when none is.", node["choices"][0]["line"])
 	if node["kind"] == "choices" and shown["choices"].is_empty():
 		return false
 	_id = id
@@ -249,6 +355,10 @@ func _show(id: int, again: bool) -> bool:
 		if not same:
 			line_changed.emit(line)
 	else:
+		if not _backing:
+			_history.append({ "key": line["key"], "stack": _stack.duplicate(), "mark": BeeDuckTalk.memory.mark(), "carried": _carried })
+			if _history.size() > 500:
+				_history.pop_front()
 		line_shown.emit(line)
 		talk.run_moved.emit(line["key"])
 	return true
@@ -260,19 +370,42 @@ func _render(node: Dictionary) -> Dictionary:
 	for choice: Dictionary in node["choices"]:
 		if choice["show"] != null and not _true(choice["show"], choice["line"]):
 			continue
-		choices.append({ "key": choice["key"], "text": _fill(choice["text"], choice["line"]), "allowed": choice["code"] == null or _true(choice["code"], choice["line"]) })
+		var offered: Dictionary = BeeDuckTalk.read_text(_fill(choice["text"], choice["line"]))
+		offered.merge({
+			"key": choice["key"], "tags": choice["tags"].duplicate(), "properties": _properties(choice["tags"]),
+			"allowed": choice["code"] == null or _true(choice["code"], choice["line"]),
+		})
+		choices.append(offered)
 		firsts.append(choice["first"])
-	return {
-		"key": node["key"], "speaker": node["speaker"], "text": _fill(node["text"], node["line"]),
-		"tags": node["tags"].duplicate(), "choices": choices, "section": node["section"], "_firsts": firsts,
-	}
+	# Choices standing alone have no words of their own: they show those of the line before, if it is still there.
+	var words: Dictionary = node
+	var repeated: bool = node["kind"] == "choices" and _carried != "" and _program["keys"].has(_carried) and _program["nodes"][_program["keys"][_carried]]["kind"] == "line"
+	if repeated:
+		words = _program["nodes"][_program["keys"][_carried]]
+	var shown: Dictionary = BeeDuckTalk.read_text(_fill(words["text"], words["line"]))
+	shown.merge({
+		"key": node["key"], "speaker": BeeDuckTalk.read_text(_fill(words["speaker"], words["line"]))["plain"],
+		# A line has the properties of the sections it is in, the innermost winning, and then its own.
+		"tags": words["tags"].duplicate(), "properties": _properties(words["inherited"] + words["tags"]), "repeated": repeated,
+		"choices": choices, "label": node["section"], "sections": node["sections"].duplicate(), "_firsts": firsts,
+	})
+	return shown
+
+
+## Tags by name: the value of each, or true for one with none.
+func _properties(tags: Array) -> Dictionary:
+	var properties: Dictionary = {}
+	for tag: String in tags:
+		var named: Array = BeeDuckTalk.split_tag(tag)
+		properties[named[0]] = named[1]
+	return properties
 
 
 ## A text with each {{ }} replaced by its value.
 func _fill(text: String, at: int) -> String:
 	var out: String = ""
 	var from: int = 0
-	var open: int = text.find("{{")
+	var open: int = BeeDuckTalk.next_value(text, 0)
 	while open >= 0:
 		var close: int = text.find("}}", open + 2)
 		if close < 0:
@@ -280,7 +413,7 @@ func _fill(text: String, at: int) -> String:
 		var result: Array = _eval(text.substr(open + 2, close - open - 2).strip_edges(), at)
 		out += text.substr(from, open - from) + (str(result[1]) if result[0] else text.substr(open, close + 2 - open))
 		from = close + 2
-		open = text.find("{{", from)
+		open = BeeDuckTalk.next_value(text, from)
 	return out + text.substr(from)
 
 
@@ -296,14 +429,76 @@ func _eval(code: String, at: int) -> Array:
 		_fail("Godot cannot read \"%s\"." % code, at)
 		return [false, null]
 	_names.missing.clear()
+	_names.gone.clear()
+	_names.unread.clear()
 	var value: Variant = expression.execute([], _names, false)
+	if not _names.unread.is_empty():
+		_fail("\"%s\" is %s, which could not be read. %s" % _names.unread[0], at)
+		return [false, null]
 	if expression.has_execute_failed():
-		if not _names.missing.is_empty():
-			_fail("\"%s\" is not a name this conversation knows. Pass it to start(), register it with BeeDuck.register_name(\"%s\", ...), or make it an autoload." % [_names.missing[0], _names.missing[0]], at)
+		if not _names.gone.is_empty():
+			_fail("\"%s\" was given to this conversation, but the object has since been freed. Register it again when it is made, or call BeeDuck.unregister_name(\"%s\")." % [_names.gone[0], _names.gone[0]], at)
+		elif not _names.missing.is_empty():
+			if _names.variables_only:
+				_fail("A set line works with variables and data only, and \"%s\" is neither. To change the game, use $>." % _names.missing[0], at)
+			else:
+				_fail("\"%s\" is not a name this conversation knows. Declare it as a variable (var %s = 0), pass it to start(), register it with BeeDuck.register_name(\"%s\", ...), or make it an autoload." % [_names.missing[0], _names.missing[0], _names.missing[0]], at)
 		else:
 			_fail("\"%s\" failed: %s" % [code, expression.get_error_text()], at)
 		return [false, null]
 	return [true, value]
+
+
+## Carry out a set line: a change to one of the project's variables, worked out from variables alone.
+func _set_variable(node: Dictionary) -> void:
+	var memory: BeeDuckMemory = BeeDuckTalk.memory
+	var name: String = node["name"]
+	if memory.data_path(name) != "":
+		_fail("\"%s\" is the project's data, which dialogue reads and does not change. Edit %s to change it." % [name, memory.data_path(name)], node["line"])
+		return
+	if not memory.has(name):
+		_fail(memory.refusal(name, null), node["line"])
+		return
+	_names.variables_only = true
+	var result: Array = _eval(node["code"], node["line"])
+	_names.variables_only = false
+	if not result[0]:
+		return
+	if not _names.missing.is_empty():
+		_fail("A set line works with variables and data only, and \"%s\" is neither. To change the game, use $>." % _names.missing[0], node["line"])
+		return
+	var value: Variant = result[1]
+	if node["op"] != "=":
+		var old: Variant = memory.value(name)
+		if not ((old is String and value is String and node["op"] == "+=") or ((old is int or old is float) and (value is int or value is float))):
+			_fail("%s does not work between %s and %s." % [node["op"], str(old), str(value)], node["line"])
+			return
+		if (node["op"] == "/=" or node["op"] == "%=") and value is int and old is int and value == 0:
+			_fail("Division by zero.", node["line"])
+			return
+		match node["op"]:
+			"+=": value = old + value
+			"-=": value = old - value
+			"*=": value = old * value
+			"/=": value = old / value
+			"%=": value = old % value
+	var why: String = memory.refusal(name, value)
+	if why != "":
+		_fail(why, node["line"])
+		return
+	memory.set_value(name, value)
+
+
+## Show the line on screen again if it now reads differently: after a change to something it shows.
+func refresh() -> void:
+	_on_memory("", null)
+
+
+## A variable changed, by the game or the editor: what is on screen may read differently now.
+func _on_memory(_name: String, _value: Variant) -> void:
+	if finished or _busy or line.is_empty() or _id < 0:
+		return
+	_show(_id, true)
 
 
 ## Wait for a value that is a function still running, holding the conversation meanwhile.
@@ -318,6 +513,11 @@ func _settle(value: Variant) -> Variant:
 ## Carry out a $> line: a call, or setting something.
 func _mutate(code: String, at: int) -> void:
 	var parts: Dictionary = BeeDuckTalk.split_assignment(code)
+	if not parts.is_empty():
+		var root: String = parts["left"].strip_edges().get_slice(".", 0).get_slice("[", 0).strip_edges()
+		if BeeDuckTalk.memory.data_path(root) != "":
+			_fail("\"%s\" is the project's data, which dialogue reads and does not change. Edit %s to change it." % [root, BeeDuckTalk.memory.data_path(root)], at)
+			return
 	if parts.is_empty():
 		var called: Array = _eval(code, at)
 		if called[0]:
@@ -341,10 +541,17 @@ func _mutate(code: String, at: int) -> void:
 				return
 			key = index[1]
 	elif not _names.locals.has(key):
-		_fail("\"%s\" cannot be set here. Set something inside an object, as in guard.trust = 1, or pass \"%s\" to start()." % [key, key], at)
+		if BeeDuckTalk.memory.has(key):
+			_fail("\"%s\" is a variable: change it with \"set %s\", so the change can be undone." % [key, code], at)
+		else:
+			_fail("\"%s\" cannot be set here. Declare it as a variable (var %s = 0) and change it with set, set something inside an object, as in guard.trust = 1, or pass \"%s\" to start()." % [key, key, key], at)
 		return
 	if owner == null or (owner is Object and not is_instance_valid(owner)):
 		_fail("\"%s\" is nothing, so nothing in it can be set." % target.get("owner", ""), at)
+		return
+	# A Vector2, a Color and the like are values: what the expression gave is a copy, and setting part of it changes nothing.
+	if not (owner is Object or owner is Dictionary or owner is Array):
+		_fail("\"%s\" is a %s, which is a value and not an object, so part of it cannot be set. Set the whole of it, as in %s = %s(...)." % [target["owner"], type_string(typeof(owner)), target["owner"], type_string(typeof(owner))], at)
 		return
 	if owner is Object and not ((key is String or key is StringName) and key in owner):
 		_fail("\"%s\" has no \"%s\" to set." % [target["owner"], key], at)
@@ -358,6 +565,7 @@ func _mutate(code: String, at: int) -> void:
 		"-=": owner[key] = owner[key] - value
 		"*=": owner[key] = owner[key] * value
 		"/=": owner[key] = owner[key] / value
+		"%=": owner[key] = owner[key] % value
 
 
 func _on_changed() -> void:
@@ -380,8 +588,11 @@ func _adopt() -> void:
 	if _program["keys"].has(key):
 		_show(_program["keys"][key], true)
 		return
-	# The line on screen was deleted: back to the nearest line before it that is still there,
-	# or on to the next one if it was the first of its section.
+	# The line on screen was deleted. If the line shown before it is still there, go back to that,
+	# taking back the changes to variables made since: they happen again on the way forward.
+	if _history.size() >= 2 and _program["keys"].has(_history[-2]["key"]) and back():
+		return
+	# Otherwise the nearest line before it in the file that is still there, or the next one if it was the first of its section.
 	var order: Array = old["order"]
 	var at: int = -1
 	for i: int in order.size():

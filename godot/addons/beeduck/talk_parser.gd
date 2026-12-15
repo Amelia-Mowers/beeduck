@@ -22,11 +22,19 @@ const DIGITS := "23456789"
 static var _name: RegEx = RegEx.create_from_string("^[A-Za-z_][A-Za-z0-9_]*$")
 static var _jump: RegEx = RegEx.create_from_string("^=>(<?)\\s*(.*)$")
 static var _condition: RegEx = RegEx.create_from_string("^(if|elif)(?:\\s+(.*))?$")
+static var _var: RegEx = RegEx.create_from_string("^var\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*=(?!=)\\s*(.*)$")
+static var _data: RegEx = RegEx.create_from_string("^data\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*=(?!=)\\s*(.*)$")
+static var _set: RegEx = RegEx.create_from_string("^set\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(=(?!=)|[-+*/%]=)\\s*(.*)$")
+static var _whole: RegEx = RegEx.create_from_string("^-?\\d+$")
+static var _fraction: RegEx = RegEx.create_from_string("^-?\\d+\\.\\d+$")
+static var _quoted: RegEx = RegEx.create_from_string("^\"(?:[^\"\\\\]|\\\\.)*\"$")
 static var _mutation: RegEx = RegEx.create_from_string("^\\$>\\s*(.*)$")
 static var _inline_jump: RegEx = RegEx.create_from_string("\\s=>(<?)\\s*(\\S*)\\s*$")
 static var _inline_if: RegEx = RegEx.create_from_string("\\s*\\[(if|show_if)(?:\\s+([^\\]]*))?\\]\\s*$")
-static var _speaker: RegEx = RegEx.create_from_string("^([^:\\[\\]{}]{1,60}):(?:\\s+|$)")
+static var _speaker: RegEx = RegEx.create_from_string("^((?:[^:\\[\\]{}]|\\{\\{[^}]*\\}\\}){1,60}):(?:\\s+|$)")
 static var _tags: RegEx = RegEx.create_from_string("^\\[#([^\\]]*)\\]\\s*")
+static var _region: RegEx = RegEx.create_from_string("^@([^\\s\\[]*)\\s*(.*)$")
+static var _region_end: RegEx = RegEx.create_from_string("^@end(?:\\s+(.*))?$")
 
 
 ## True for a key the server could have written: six characters, no vowels, a letter and a digit.
@@ -76,9 +84,39 @@ static func read_line(raw: String, number: int, problems: Array) -> Dictionary:
 		line["kind"] = "section"
 		line["name"] = body.substr(1).strip_edges()
 		if _name.search(line["name"]) == null:
-			problem.call("A section needs a name after the ~" if line["name"] == "" else "A section name is letters, digits and _ only, and does not start with a digit")
+			problem.call("A label needs a name after the ~" if line["name"] == "" else "A label name is letters, digits and _ only, and does not start with a digit")
 		elif line["name"] == "END":
-			problem.call("END is how a conversation ends, so a section cannot have that name")
+			problem.call("END is how a conversation ends, so a label cannot have that name")
+		return line
+	found = _region_end.search(body)
+	if found:
+		# The end of a section: closed by name, so a missing or misspelt one is found.
+		line["kind"] = "region_end"
+		line["name"] = found.get_string(1).strip_edges()
+		if _name.search(line["name"]) == null:
+			problem.call("Say which section ends here: @end and its name" if line["name"] == "" else "A section name is letters, digits and _ only, and does not start with a digit")
+		return line
+	found = _region.search(body)
+	if found:
+		# A section: a stretch of the file with properties every line in it gets, written like a line's tags.
+		line["kind"] = "region"
+		line["name"] = found.get_string(1)
+		line["tags"] = []
+		var after: String = found.get_string(2)
+		var tagged: RegExMatch = _tags.search(after)
+		while tagged:
+			for tag: String in tagged.get_string(1).split(","):
+				var named: String = tag.strip_edges().trim_prefix("#")
+				if named != "":
+					line["tags"].append(named)
+			after = after.substr(tagged.get_string(0).length())
+			tagged = _tags.search(after)
+		if _name.search(line["name"]) == null:
+			problem.call("A section needs a name after the @" if line["name"] == "" else "A section name is letters, digits and _ only, and does not start with a digit")
+		elif line["name"] == "END" or line["name"] == "end":
+			problem.call("%s is taken, so a section cannot have that name" % line["name"])
+		elif after != "":
+			problem.call("After a section's name come its properties and nothing else, as in: @cellar [#location=cellar, #dark]")
 		return line
 	found = _jump.search(body)
 	if found:
@@ -102,33 +140,85 @@ static func read_line(raw: String, number: int, problems: Array) -> Dictionary:
 		if line["code"] == "":
 			problem.call("This $> has nothing after it to do")
 		return line
+	found = _var.search(body)
+	if found:
+		# A variable of the project, and the plain value it starts from.
+		line["kind"] = "var"
+		line["name"] = found.get_string(1)
+		var value: Variant = literal(found.get_string(2))
+		if line["name"] == "preview":
+			problem.call("\"preview\" is taken: it is true in the editor's preview and false in the game")
+		elif value == null:
+			problem.call("A variable starts from a plain value: a number, true, false or \"text\"")
+		else:
+			line["value"] = value
+		return line
+	found = _data.search(body)
+	if found:
+		# A name for one of the project's data files, which dialogue can then read and not change.
+		line["kind"] = "data"
+		line["name"] = found.get_string(1)
+		var path: Variant = literal(found.get_string(2))
+		if line["name"] == "preview":
+			problem.call("\"preview\" is taken: it is true in the editor's preview and false in the game")
+		elif not path is String or path == "":
+			problem.call("A data name is given a JSON or CSV file of the project, in quotes: data items = \"data/items.csv\"")
+		else:
+			line["path"] = path
+		return line
+	found = _set.search(body)
+	if found:
+		# A change to a variable. Unlike $>, it can be undone, and the preview can do it too.
+		line["kind"] = "set"
+		line["name"] = found.get_string(1)
+		line["op"] = found.get_string(2)
+		line["code"] = found.get_string(3)
+		if line["code"] == "":
+			problem.call("This set has no value after it")
+		return line
 	if body == "-" or body.begins_with("- "):
 		line["kind"] = "choice"
 		var text: String = body.substr(1)
-		# A jump ends the line; a condition comes before it.
-		found = _inline_jump.search(text)
-		if found:
-			_read_jump(line, found.get_string(2), found.get_string(1) == "<", problem)
-			text = text.substr(0, found.get_start())
-		# [if ...] says when a choice may be taken; [show_if ...] says when it is there at all. Either or both.
-		found = _inline_if.search(text)
-		while found:
-			var code: String = found.get_string(2).strip_edges()
-			line["code" if found.get_string(1) == "if" else "show"] = code
-			text = text.substr(0, found.get_start())
-			if code == "":
-				problem.call("This [%s] has no condition in it" % found.get_string(1))
+		# The line ends with a jump, conditions, or both, in either order.
+		# [if ...] says when a choice may be taken; [show_if ...] says when it is there at all.
+		while true:
 			found = _inline_if.search(text)
-		line["text"] = text.strip_edges()
+			if found:
+				var code: String = found.get_string(2).strip_edges()
+				line["code" if found.get_string(1) == "if" else "show"] = code
+				if code == "":
+					problem.call("This [%s] has no condition in it" % found.get_string(1))
+			else:
+				found = _inline_jump.search(text) if not line.has("target") else null
+				if not found:
+					break
+				_read_jump(line, found.get_string(2), found.get_string(1) == "<", problem)
+			text = text.substr(0, found.get_start())
 		_check_values(text, problem)
+		# Tags before the text are the choice's own: [#evil] Kill him.
+		var own: Array = []
+		text = text.strip_edges(true, false)
+		found = _tags.search(text)
+		while found:
+			for tag: String in found.get_string(1).split(","):
+				var name: String = tag.strip_edges().trim_prefix("#")
+				if name != "":
+					own.append(name)
+			text = text.substr(found.get_end())
+			found = _tags.search(text)
+		line["tags"] = own
+		line["text"] = text.strip_edges()
 		if line["text"] == "":
 			problem.call("A choice needs some text for the player to pick")
 		return line
 	line["kind"] = "line"
-	# A backslash first lets a line begin with what would otherwise be read as something else: \if only...
-	var said: String = body.substr(1) if body.begins_with("\\") else body
+	# A backslash first lets a line begin with what would otherwise be read as something else:
+	# \if only... And nothing after it is a speaker: \Remember: the gate closes at dusk.
+	var plain: bool = body.begins_with("\\")
+	# Unless what follows the backslash is one of the things a backslash makes plain anywhere: \[b] is those three characters.
+	var said: String = body.substr(1) if plain and not (body.length() > 1 and "[]{}\\".contains(body[1])) else body
 	line["speaker"] = ""
-	found = _speaker.search(said)
+	found = null if plain else _speaker.search(said)
 	if found:
 		line["speaker"] = found.get_string(1).strip_edges()
 		said = said.substr(found.get_end())
@@ -147,6 +237,22 @@ static func read_line(raw: String, number: int, problems: Array) -> Dictionary:
 	return line
 
 
+## A plain value as written after [code]var name =[/code]: a number, true, false or "text". Null if it is anything else.
+static func literal(text: String) -> Variant:
+	var code: String = text.strip_edges()
+	if code == "true" or code == "false":
+		return code == "true"
+	if _whole.search(code):
+		return int(code)
+	if _fraction.search(code):
+		return float(code)
+	if _quoted.search(code):
+		var json := JSON.new()
+		if json.parse(code) == OK and json.data is String:
+			return json.data
+	return null
+
+
 static func _read_jump(line: Dictionary, target: String, returns: bool, problem: Callable) -> void:
 	line["returns"] = returns
 	line["all"] = target == "END!"
@@ -154,19 +260,53 @@ static func _read_jump(line: Dictionary, target: String, returns: bool, problem:
 	if target == "":
 		problem.call("This jump does not say where to")
 	elif line["target"] != "END" and _name.search(target) == null:
-		problem.call("A jump goes to a section by its name: letters, digits and _")
+		problem.call("A jump goes to a label or a section by its name: letters, digits and _")
 	elif returns and line["target"] == "END":
 		problem.call("=>< comes back afterwards, so it cannot go to END")
 
 
+static var _text_tag: RegEx = RegEx.create_from_string("^(/?)([A-Za-z_][A-Za-z0-9_]*)(?:[= ].*)?$")
+const VOID_TAGS: Array = ["br", "lb", "rb", "hr", "char"]
+
+
+## What is wrong with a line's or a choice's words: a value never closed, and a
+## property opened and not closed, closed and not opened, or closed out of turn.
 static func _check_values(text: String, problem: Callable) -> void:
-	var at: int = text.find("{{")
-	while at >= 0:
-		var end: int = text.find("}}", at + 2)
-		if end < 0:
-			problem.call("This {{ is never closed with }}")
-			return
-		at = text.find("{{", end + 2)
+	var open: Array = []
+	var i: int = 0
+	while i < text.length():
+		var c: String = text[i]
+		if c == "\\":
+			i += 2
+			continue
+		if c == "{" and text.substr(i, 2) == "{{":
+			var end: int = text.find("}}", i + 2)
+			if end < 0:
+				problem.call("This {{ is never closed with }}")
+				return
+			i = end + 2
+			continue
+		if c == "[":
+			var close: int = text.find("]", i)
+			var inner: String = text.substr(i + 1, close - i - 1) if close > 0 else ""
+			var found: RegExMatch = _text_tag.search(inner) if close > 0 and not inner.contains("[") else null
+			if found and not VOID_TAGS.has(found.get_string(2)):
+				var name: String = found.get_string(2)
+				if found.get_string(1) != "/":
+					open.append(name)
+				elif not open.has(name):
+					problem.call("[/%s] closes nothing: there is no [%s] before it" % [name, name])
+				elif open.back() != name:
+					problem.call("[/%s] comes before [/%s]: close [%s] first" % [name, open.back(), open.back()])
+					open.erase(name)
+				else:
+					open.pop_back()
+			if found or inner.begins_with("#"):
+				i = close + 1
+				continue
+		i += 1
+	for name: String in open:
+		problem.call("[%s] is never closed with [/%s]. For a real square bracket, write \\[%s]" % [name, name, name])
 
 
 ## Read a whole file. Returns [code]{ "sections": [...], "problems": [...] }[/code]:
@@ -188,13 +328,35 @@ static func parse(text: String) -> Dictionary:
 	var say := func(line: Dictionary, message: String) -> void:
 		problems.append({ "line": line["number"], "message": message })
 
+	var vars: Array = []
+	var data: Array = []
+	var regions: Dictionary = {}  # every section opened: name -> its line
+	var unclosed: Array = []      # the ones not closed yet, outermost first
 	for line: Dictionary in lines:
 		var kind: String = line["kind"]
 		if kind == "blank" or kind == "comment":
 			continue
+		if kind == "var":
+			# Wherever it is written, a variable is declared for the whole project: it is not a step of the conversation.
+			if vars.any(func(other: Dictionary) -> bool: return other["name"] == line["name"]):
+				say.call(line, "There is already a variable named %s" % line["name"])
+			elif data.any(func(other: Dictionary) -> bool: return other["name"] == line["name"]):
+				say.call(line, "%s already names a data file" % line["name"])
+			elif line.has("value"):
+				vars.append({ "name": line["name"], "value": line["value"], "line": line["number"] })
+			continue
+		if kind == "data":
+			# Like a variable, declared for the whole project wherever it is written.
+			if data.any(func(other: Dictionary) -> bool: return other["name"] == line["name"]):
+				say.call(line, "%s already names a data file" % line["name"])
+			elif vars.any(func(other: Dictionary) -> bool: return other["name"] == line["name"]):
+				say.call(line, "There is already a variable named %s" % line["name"])
+			elif line.has("path"):
+				data.append({ "name": line["name"], "path": line["path"], "line": line["number"] })
+			continue
 		if kind == "section":
 			if line["indent"] > 0:
-				say.call(line, "A section starts at the left edge, with no indentation")
+				say.call(line, "A label starts at the left edge, with no indentation")
 			section = { "name": line["name"], "line": line["number"], "body": [] }
 			sections.append(section)
 			open = [{ "indent": 0, "body": section["body"] }]
@@ -205,6 +367,31 @@ static func parse(text: String) -> Dictionary:
 			section = { "name": "", "line": line["number"], "body": [] }
 			sections.append(section)
 			open = [{ "indent": line["indent"], "body": section["body"] }]
+		if kind == "region" or kind == "region_end":
+			# Sections are marked at the left edge, like labels, so one never cuts a choice or a condition in two.
+			var name: String = line["name"]
+			if line["indent"] > 0:
+				say.call(line, "A section opens and closes at the left edge, with no indentation")
+				continue
+			if _name.search(name) == null or name == "END" or name == "end":
+				continue
+			open = [open[0]]
+			awaiting = null
+			if kind == "region":
+				if regions.has(name):
+					say.call(line, "There is already a section named %s" % name)
+					continue
+				regions[name] = line["number"]
+				unclosed.append(name)
+				section["body"].append({ "kind": "open", "name": name, "tags": line["tags"], "line": line["number"] })
+			elif not unclosed.has(name):
+				say.call(line, "@end %s closes nothing: there is no @%s open above it" % [name, name])
+			else:
+				if unclosed[-1] != name:
+					say.call(line, "@end %s comes before @end %s: close %s first" % [name, unclosed[-1], unclosed[-1]])
+				unclosed.remove_at(unclosed.rfind(name))
+				section["body"].append({ "kind": "close", "name": name, "line": line["number"] })
+			continue
 		var top: Dictionary = open[-1]
 		if line["indent"] > top["indent"]:
 			if awaiting != null:
@@ -225,7 +412,7 @@ static func parse(text: String) -> Dictionary:
 			"line":
 				body.append({ "kind": "line", "key": line["key"], "speaker": line["speaker"], "text": line["text"], "tags": line["tags"], "choices": [], "line": line["number"] })
 			"choice":
-				var choice: Dictionary = { "key": line["key"], "text": line["text"], "code": line.get("code"), "show": line.get("show"), "body": [], "line": line["number"] }
+				var choice: Dictionary = { "key": line["key"], "text": line["text"], "tags": line["tags"], "code": line.get("code"), "show": line.get("show"), "body": [], "line": line["number"] }
 				# Choices belong to the line before them. With no line there, they stand on their own.
 				if last != null and (last["kind"] == "line" or last["kind"] == "choices"):
 					last["choices"].append(choice)
@@ -239,6 +426,8 @@ static func parse(text: String) -> Dictionary:
 				body.append({ "kind": "jump", "target": line["target"], "returns": line["returns"], "all": line["all"], "key": line["key"] if line["returns"] else null, "line": line["number"] })
 			"mutation":
 				body.append({ "kind": "mutation", "code": line["code"], "line": line["number"] })
+			"set":
+				body.append({ "kind": "set", "name": line["name"], "op": line["op"], "code": line["code"], "line": line["number"] })
 			"if":
 				var branch: Dictionary = { "code": line["code"], "body": [], "line": line["number"] }
 				body.append({ "kind": "if", "branches": [branch], "line": line["number"] })
@@ -253,15 +442,22 @@ static func parse(text: String) -> Dictionary:
 	for pair: Array in inline_jumps:
 		pair[0]["body"].append(pair[1])
 
+	for name: String in unclosed:
+		problems.append({ "line": regions[name], "message": "@%s is never closed: write @end %s where the section ends" % [name, name] })
 	var names: Dictionary = {}
 	for found: Dictionary in sections:
 		if found["name"] != "" and names.has(found["name"]):
-			problems.append({ "line": found["line"], "message": "There is already a section named %s" % found["name"] })
+			problems.append({ "line": found["line"], "message": "There is already a label named %s" % found["name"] })
 		names[found["name"]] = true
+	# Labels and sections are jumped to by name, so they share their names.
+	for name: String in regions:
+		if names.has(name):
+			problems.append({ "line": regions[name], "message": "There is already a label named %s, and a jump could not tell the two apart" % name })
+		names[name] = true
 	for line: Dictionary in lines:
 		var target: String = line.get("target", "")
 		if target == "" or target == "END" or _name.search(target) == null or names.has(target):
 			continue
-		problems.append({ "line": line["number"], "message": "There is no section named %s in this file" % target })
+		problems.append({ "line": line["number"], "message": "There is no label or section named %s in this file" % target })
 	problems.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["line"] < b["line"])
-	return { "sections": sections, "problems": problems }
+	return { "sections": sections, "vars": vars, "data": data, "problems": problems }
