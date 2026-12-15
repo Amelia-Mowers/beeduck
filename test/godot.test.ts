@@ -699,7 +699,7 @@ test('talk: variables declared in one file are used in another, shown to the edi
   await quit();
   const path = 'dialogue/shop.bdtalk';
   client.write('dialogue/flags.bdtalk', 'var gold = 10\nvar met = false\n');
-  client.write(path, 'Keeper: You have {{gold}}.\nset gold -= 3\nKeeper: Now {{gold}}.\nKeeper: Only once. [once]\nKeeper: The end.\nimport "dialogue/flags.bdtalk" as flags\n');
+  client.write(path, '~ shop\nKeeper: You have {{gold}}.\nset gold -= 3\nKeeper: Now {{gold}}.\nKeeper: Only once. [once]\nKeeper: The end.\nimport "dialogue/flags.bdtalk" as flags\n');
   const text = (): string => client.files.get(path)!.toString();
   await helpers.eventually(() => { assert.match(text(), /\[[a-z0-9]{6}\] Keeper: Now/); });
   const keyOf = (line: string): string => new RegExp(`\\[([a-z0-9]{6})\\] ${line}`).exec(text())![1];
@@ -740,6 +740,12 @@ test('talk: variables declared in one file are used in another, shown to the edi
   await ask({ restart: { path, section: null } });
   assert.equal((await seen('the first line, started again', talked('shown'), from)).text, 'You have 50.');
   await helpers.eventually(() => { assert.equal(client.games().mia?.back, undefined); });
+  // And at the start of the file, which here is under a header.
+  await helpers.call(server.base, 'POST', `/api/projects/${projectId}/jump`, { cookie, body: { path, key: keyOf('Keeper: Now') } });
+  await helpers.eventually(() => { assert.equal(client.games().mia?.key, keyOf('Keeper: Now')); });
+  from = events.length;
+  await ask({ restart: { path, section: '' } });
+  assert.equal((await seen('the first line, from the start of the file', talked('shown'), from)).text, 'You have 50.');
 
   // A new variable, declared while the game runs, is there at once.
   client.files.get('dialogue/flags.bdtalk')!.insert(0, 'var keys = 2\n');

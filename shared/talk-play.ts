@@ -3,7 +3,7 @@
 // only the project's variables. What a line asks of the game it cannot
 // answer: a condition that depends on the game counts as false, a value is
 // left as written, a $> line is skipped, and each is said, with its line.
-import { type Data, evaluate, kindOf, operate, same, toText, truthy, type Value } from './talk-expr.ts';
+import { type Data, evaluate, gameNames, kindOf, operate, same, toText, truthy, type Value } from './talk-expr.ts';
 import type { Node, Talk } from './talk.ts';
 
 export type Part = { text: string; properties: Record<string, string | true> };
@@ -231,9 +231,26 @@ export class Memory {
     }
   }
   reset(): void { this.journal = []; this.values = new Map(this.starts); this.seen.clear(); }
+  /** Another memory that holds the same, to try things in without touching this one. */
+  copy(): Memory {
+    const other = new Memory();
+    other.starts = new Map(this.starts);
+    other.watched = this.watched;
+    other.put(this.values, this.seen);
+    return other;
+  }
+  /** Hold exactly this, with nothing to take back. */
+  put(values: ReadonlyMap<string, Value>, seen: ReadonlySet<string>): void {
+    this.journal = [];
+    this.values = new Map(values);
+    this.seen = new Set(seen);
+  }
   /** Put these back to what they start from: the temp variables, when a conversation starts. */
   restart(names: string[]): void { for (const name of names) if (this.starts.has(name)) this.set(name, this.starts.get(name)!); }
 }
+
+/** Where a conversation is and what it holds. */
+export type Snap = { id: number; stack: string[]; carried: string; values: Map<string, Value>; seen: Set<string> };
 
 export class Play {
   line: Shown | null = null;
@@ -256,6 +273,10 @@ export class Play {
   readonly memory: Memory;
   /** What picks among % lines: a number from 0 up to, not including, 1. */
   chance: () => number = Math.random;
+  /** While a route is walked: which of the % lines that could be said is, by its place among them, in place of chance. */
+  pick: ((count: number) => number) | null = null;
+  /** While a route is walked, and after: what a condition that needs the game counts as, in place of false. */
+  assume: ((code: string) => boolean | undefined) | null = null;
   /** The project's data files that dialogue names, to read from. */
   data: ReadonlyMap<string, Data> = new Map();
   /** Everything an expression can name here: the data, and the variables as they are now. */
@@ -293,9 +314,14 @@ export class Play {
   /** Show the first line of a section: the first one, if none is named. */
   begin(section = this.program.first, values: ReadonlyMap<string, Value> = new Map()): void {
     // A new conversation: its temp variables start again, and then the values given for this one go in.
+    this.finished = false;
+    this.reason = '';
+    this.stack = [];
+    this.carried = '';
     this.memory.restart(this.program.temps);
     for (const [name, value] of values) if (this.memory.refusal(name, value) === null) this.memory.set(name, value);
-    const start = this.aim(this.path, section);
+    // No name is the start of the file.
+    const start = this.aim(this.path, section === '' ? this.program.first : section);
     if (typeof start === 'string') return this.end(this.talk.sections.length === 0 ? 'There is nothing here to play yet.' : start);
     this.go(start);
   }
@@ -351,6 +377,38 @@ export class Play {
     if (id !== undefined) return void this.show(id, false);
     if (!this.back()) this.end('The line this preview was on was deleted.');
   }
+  /** Whether the line on screen is the one with this key, or holds the choice with it. */
+  isOn(key: string): boolean { return !this.finished && this.id >= 0 && this.program.keys.get(key) === this.id; }
+  /** Where the conversation is and everything it holds, to come back to. */
+  snapshot(): Snap { return { id: this.id, stack: [...this.stack], carried: this.carried, values: new Map(this.memory.values), seen: new Set(this.memory.seen) }; }
+  /** Back to a snapshot, with no lines to go back through. */
+  restore(snap: Snap): void {
+    this.memory.put(snap.values, snap.seen);
+    this.history = [];
+    this.stack = [...snap.stack];
+    this.carried = snap.carried;
+    this.finished = false;
+    this.reason = '';
+    if (snap.id >= 0) this.show(snap.id, true); else this.end('');
+  }
+  /**
+   * Walk a route found by waysTo (talk-walk.ts), a line at a time as a person would, so each can be
+   * gone back through. False if the conversation would not go that way.
+   */
+  follow(way: { start: { section: string; picks: number[] } | null; acts: { choose?: string; picks: number[] }[]; assumed: ReadonlyMap<string, boolean> }): boolean {
+    const scripted = (picks: number[]): ((count: number) => number) => { let at = 0; return () => picks[at++] ?? 0; };
+    const taken = (code: string): boolean | undefined => way.assumed.get(code);
+    try {
+      if (way.start) { this.memory.reset(); this.pick = scripted(way.start.picks); this.assume = taken; this.begin(way.start.section); }
+      this.assume = taken;
+      for (const act of way.acts) {
+        this.pick = scripted(act.picks);
+        const index = act.choose === undefined ? -1 : this.line?.choices.findIndex((choice) => choice.key === act.choose) ?? -1;
+        if (act.choose === undefined ? !this.advance() : !this.choose(index)) return false;
+      }
+      return true;
+    } finally { this.pick = null; }
+  }
   /** Show the line again: a variable was changed by hand. */
   refresh(): void { if (!this.finished && this.line && this.id >= 0) this.show(this.id, false); }
 
@@ -365,6 +423,11 @@ export class Play {
   }
   private truth(code: string, line: number): boolean {
     const result = evaluate(code, this.names, undefined, this.wasSeen);
+    // On a route, a condition only the game can answer is taken the way the route says.
+    if (!result.ok && this.assume && gameNames(code, this.names).length > 0) {
+      const taken = this.assume(code);
+      if (taken !== undefined) { this.say(line, `Taken as ${taken} on the way here, since only the game can say: ${code}`); return taken; }
+    }
     if (!result.ok) this.say(line, `${result.why}. Counted as false: ${code}`);
     return result.ok && truthy(result.value);
   }
@@ -439,7 +502,7 @@ export class Play {
         // One of those whose condition holds, each with as much of the chance as its weight.
         const among = (step.options as { weight: number; code: string | null; line: number; spent: string | null; first: number }[]).filter((option) => !(option.spent !== null && this.memory.seen.has(option.spent)) && (option.code === null || this.truth(option.code, option.line)));
         let left = this.chance() * among.reduce((sum, option) => sum + option.weight, 0);
-        id = (among.find((option) => (left -= option.weight) < 0) ?? among[among.length - 1])?.first ?? step.next;
+        id = (this.pick && among.length > 1 ? among[Math.min(Math.max(0, this.pick(among.length)), among.length - 1)] : among.find((option) => (left -= option.weight) < 0) ?? among[among.length - 1])?.first ?? step.next;
       } else if (step.kind === 'if') {
         const branch = (step.branches as { code: string | null; line: number; first: number }[]).find((found) => found.code === null || this.truth(found.code, found.line));
         id = branch ? branch.first : step.next;

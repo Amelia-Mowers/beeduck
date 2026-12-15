@@ -298,7 +298,7 @@ test('browser: a dialogue file is played in the editor with the project\'s varia
 });
 
 test('browser: what is marked once says whether it has been seen, in the preview and in a running game, and can be told otherwise', { skip }, async () => {
-  const made = await project('Once', { 'talk.bdtalk': 'Guard: Welcome. [once]\nonce\n    Guard: Sit down.\nGuard: Well?\n- Again. [once]\n    Guard: No.\n~ later [entry]\nGuard: Later.\n' });
+  const made = await project('Once', { 'talk.bdtalk': '~ start\nGuard: Welcome. [once]\nonce\n    Guard: Sit down.\nGuard: Well?\n- Again. [once]\n    Guard: No.\n~ later [entry]\nGuard: Later.\n' });
   const mia = await person('mia');
   await open(mia, made.id, 'talk.bdtalk');
   await eventually(() => assert.match(made.text('talk.bdtalk') ?? '', /\[[a-z0-9]{6}\] - Again/));
@@ -320,6 +320,9 @@ test('browser: what is marked once says whether it has been seen, in the preview
   await mia.click('.talk-starts .tool', 'later');
   await mia.until(`document.querySelector('.talk-play-text')?.textContent.startsWith('Later.')`, 'the preview started at the entry');
   await eventually(async () => assert.deepEqual(await states(), ['not seen', 'not seen', 'not seen']));
+  await mia.click('.talk-play-bar .tool', 'Restart ▾');
+  await mia.click('.talk-starts .tool', 'The start of the file');
+  await mia.until(`document.querySelector('.talk-play-text')?.textContent.startsWith('Welcome.')`, 'the preview started at the top, under the first header');
   await mia.click('.talk-play-bar .tool', 'Close');
   await eventually(async () => assert.deepEqual(await states(), []));
 
@@ -336,6 +339,41 @@ test('browser: what is marked once says whether it has been seen, in the preview
   assert.deepEqual(await mia.js(`[...document.querySelectorAll('.talk-starts .tool')].map((b) => b.textContent)`), ['As the game started it', 'The start of the file', 'later']);
   await mia.click('.talk-starts .tool', 'later');
   await eventually(async () => assert.deepEqual((await asked()).at(-1)?.restart, { path: 'talk.bdtalk', section: 'later' }));
+  await clean();
+});
+
+test('browser: the preview walks to a line through the choices and sets on the way, and asks which way when they end differently', { skip }, async () => {
+  const TALK = 'var gold = 10\n~ start\nGuard: Halt.\n- Pay. [if gold >= 5]\n    set gold -= 5\n    Guard: Thanks.\n- Sneak.\n    if player.sneaky()\n        Guard: Hm?\n    else\n        Guard: Oi!\n        => END\nGuard: Go on in.\nGuard: Inside. {{gold}}\n=> END\n~ cellar [entry]\nGuard: Dark.\n';
+  const made = await project('Walked', { 'gate.bdtalk': TALK });
+  const mia = await person('mia');
+  await open(mia, made.id, 'gate.bdtalk');
+  await eventually(() => assert.match(made.text('gate.bdtalk') ?? '', /\[[a-z0-9]{6}\] Guard: Dark/));
+  await mia.click('.filebar .tool', 'Preview');
+  await mia.until(`document.querySelector('.talk-play-text')?.textContent === 'Halt.'`, 'the first line');
+  const walk = async (from: string): Promise<void> => { await mia.click('.talk-play-bar .tool', 'Path here ▾'); if (process.env.BEEDUCK_SHOT_MENU) writeFileSync(process.env.BEEDUCK_SHOT_MENU, Buffer.from((await mia.send('Page.captureScreenshot')).data, 'base64')); await mia.click('.talk-starts .tool', from); };
+  // One way there: it is walked at once, and the set on the way is done.
+  await mia.caretAfter('Guard: Thanks.');
+  await walk('From where the preview is');
+  await mia.until(`document.querySelector('.talk-play-text')?.textContent === 'Thanks.'`, 'the line walked to');
+  assert.deepEqual(await mia.js(`[...document.querySelectorAll('.talk-play-var')].map((e) => e.textContent)`), ['gold 5']);
+  // Two ways from the top, which end differently: paying, or sneaking if the game says yes. The preview asks which.
+  await mia.caretAfter('Guard: Inside.');
+  await walk('From the start of the file');
+  await mia.until(`document.querySelectorAll('.talk-way').length === 2`, 'the two ways');
+  assert.deepEqual(await mia.js(`[...document.querySelectorAll('.talk-way')].map((e) => e.textContent)`),
+    ['3 stepsPay. · ends with gold 5', '3 stepsSneak. · ends with gold 10 · if the game says yes to player.sneaky()']);
+  if (process.env.BEEDUCK_SHOT_WAYS) writeFileSync(process.env.BEEDUCK_SHOT_WAYS, Buffer.from((await mia.send('Page.captureScreenshot')).data, 'base64'));
+  await mia.click('.talk-way', 'Sneak.');
+  await mia.until(`document.querySelector('.talk-play-text')?.textContent === 'Inside. 10'`, 'the line, by the way chosen');
+  // Each line on the way can be gone back through.
+  await mia.click('.talk-play-bar .tool', '◀ Back');
+  await mia.until(`document.querySelector('.talk-play-text')?.textContent === 'Go on in.'`, 'the line before');
+  // Nothing leads to the cellar from here; from its own start it is one step away.
+  await mia.caretAfter('Guard: Dark.');
+  await walk('From where the preview is');
+  await mia.until(`document.querySelector('.toasts')?.textContent.includes('There is no way to that line from where the preview is')`, 'the answer that there is no way');
+  await walk('From cellar');
+  await mia.until(`document.querySelector('.talk-play-text')?.textContent === 'Dark.'`, 'the cellar');
   await clean();
 });
 

@@ -24,6 +24,7 @@ import { backlinks, headingsIn, linksIn, placeOf, resolve as resolveLink, retarg
 import { entriesOf, importProblems, labelsOf, parse as parseTalk, readLine, variableProblems, type NamedData, type Talk } from '../../shared/talk.ts';
 import { type Data, float, int, readData, type Value } from '../../shared/talk-expr.ts';
 import { Memory, Play, type Part } from '../../shared/talk-play.ts';
+import { differing, waysTo, type Way } from '../../shared/talk-walk.ts';
 import { mountGrid, type Grid } from './grid.ts';
 import { fitsTable, MAX_TABLE_CELLS, readCsv } from '../../shared/csv.ts';
 import { loadGrammar, syntax, syntaxErrorsIn, type Reader } from './syntax.ts';
@@ -291,14 +292,19 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   } });
   const gamePill = h('span', { class: 'pill', hidden: true });
   /** Send your own running game to the line the cursor is on. */
-  async function jumpGame(): Promise<void> {
-    if (!view || !openPath) return;
-    // The line the cursor is on, or the nearest line of dialogue above it.
+  /** The key of the line the cursor is on, or of the nearest line of dialogue above it. */
+  function cursorKey(): string | null {
+    if (!view) return null;
     let key: string | null = null;
     for (let n = view.state.doc.lineAt(view.state.selection.main.head).number; n >= 1 && !key; n--) {
       const line = view.state.doc.line(n);
       key = readLine(line.text, n - 1, line.from).key;
     }
+    return key;
+  }
+  async function jumpGame(): Promise<void> {
+    if (!view || !openPath) return;
+    const key = cursorKey();
     if (!key) return void toast('Put the cursor on a line of dialogue first. A line typed a moment ago needs a second to be ready.', { error: true });
     try {
       const { games } = await api<{ games: number }>('POST', `/projects/${info.project.id}/jump`, { path: openPath, key });
@@ -1538,19 +1544,15 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     if (!fromCursor) playMemory.reset();
     playing = new Play(parseTalk(view.state.doc.toString()), playMemory, openPath, talkAt);
     playing.data = dataNow();
-    let key: string | null = null;
-    if (fromCursor) {
-      for (let n = view.state.doc.lineAt(view.state.selection.main.head).number; n >= 1 && !key; n--) {
-        const line = view.state.doc.line(n);
-        key = readLine(line.text, n - 1, line.from).key;
-      }
-    }
+    const key = fromCursor ? cursorKey() : null;
+    found = null;
     if (!key || !playing.jumpTo(key)) playing.begin(section);
     renderPlay();
   }
   function stopPlay(): void {
     playing = null;
     gameMode = false;
+    found = null;
     renderPlay();
   }
   /** The open file or another dialogue file changed: the preview takes the new text and keeps its place. */
@@ -1583,6 +1585,48 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     view.dispatch({ selection: { anchor: at.to }, scrollIntoView: true });
     view.focus();
   }
+  // ---- the way to a line: through the file as a player would go, so the variables arrive as they would ----
+
+  /** Ways found to the line the cursor is on, when there is more than one to choose from. */
+  let found: { ways: Way[]; capped: boolean } | null = null;
+  const lettered = (value: Value): string => (typeof value === 'object' ? String(value.n) : typeof value === 'string' ? JSON.stringify(value) : String(value));
+  /** A way in a few words: how long, the choices on it, and what it takes the game to say. */
+  function wayWords(way: Way, apart: string[]): string {
+    const choices = way.acts.filter((act) => act.choose !== undefined).map((act) => act.text || '(a choice)');
+    const answers = [...way.assumed].filter(([, answer]) => answer).map(([code]) => code);
+    return [
+      choices.length === 0 ? 'No choices' : choices.length > 5 ? `${choices.slice(0, 2).join(' → ')} → … → ${choices.slice(-2).join(' → ')}` : choices.join(' → '),
+      ...(apart.length > 0 ? [`ends with ${apart.map((name) => `${name} ${lettered(way.values.get(name)!)}`).join(', ')}`] : []),
+      ...(answers.length > 0 ? [`if the game says yes to ${answers.join(' and ')}`] : []),
+    ].join(' · ');
+  }
+  function walkWay(way: Way): void {
+    found = null;
+    if (!playing?.follow(way)) toast('The preview could not go that way: the file has changed. Look for the way again.', { error: true });
+    renderPlay();
+  }
+  /** Look for the ways to the line the cursor is on: from where the preview is (null), or starting over at a section. */
+  function findWay(section: string | null): void {
+    if (!view || !openPath || !playing) return;
+    const key = cursorKey();
+    if (!key) return void toast('Put the cursor on a line of dialogue first.', { error: true });
+    const trial = new Play(parseTalk(view.state.doc.toString()), playMemory.copy(), openPath, talkAt);
+    trial.data = dataNow();
+    if (section === null && playing.isOn(key)) return void toast('The preview is on that line.');
+    const walked = waysTo(trial, section === null ? playing.snapshot() : { section }, key);
+    const ways = walked.ways.filter((way) => way.start !== null || way.acts.length > 0);
+    if (ways.length === 0) return void toast(walked.capped ? 'No way to that line was found in the first few thousand tried. Go nearer first, with Go here or a shorter way.' : section === null ? 'There is no way to that line from where the preview is. Try from the start, under Path here.' : 'Nothing leads to that line from there.', { error: true });
+    if (ways.length === 1) return walkWay(ways[0]);
+    found = { ways, capped: walked.capped };
+    renderPlay();
+  }
+  function pathControl(disabled: boolean, title: string, from: [string, string | null][], run: (section: string | null) => void): HTMLElement {
+    const entries = view ? entriesOf(parseTalk(view.state.doc.toString())) : [];
+    const trigger = h('button', { type: 'button', class: 'tool', title, disabled, 'aria-haspopup': 'true', 'aria-expanded': 'false' }, 'Path here ▾');
+    return menuButton(trigger, (close) => [h('div', { class: 'menu-legend' }, 'Walk to the cursor\'s line'), h('div', { class: 'talk-starts' },
+      ...[...from, ...entries.map((name): [string, string] => [`From ${name}`, name])].map(([label, section]) => h('button', { type: 'button', class: 'tool', onclick: () => { close(); run(section); } }, label)))]);
+  }
+
   /**
    * Restart, in the preview or the game: at once if the file marks no places to start from, otherwise
    * a list to choose from, the start of the file among them.
@@ -1647,7 +1691,12 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
         h('button', { type: 'button', class: 'tool', disabled: !play.canGoBack, title: 'The line before, with changes to variables since then taken back', onclick: step(() => play.back()) }, '◀ Back'),
         restartControl('Start again, with every variable at its starting value', false, [['The start of the file', '']], (section) => startPlay(false, section ?? '')),
         h('button', { type: 'button', class: 'tool', title: 'Go to the line the cursor is on, keeping the variables as they are (Ctrl+Enter)', onclick: () => startPlay(true) }, 'Go here'),
+        pathControl(false, 'Walk to the line the cursor is on, through the lines, choices and sets on the way, so the variables arrive as they would', [...(play.line ? [['From where the preview is', null] as [string, null]] : []), ['From the start of the file', '']], findWay),
         h('button', { type: 'button', class: 'tool', onclick: () => stopPlay() }, 'Close')),
+      found && h('div', { class: 'talk-ways', role: 'group', 'aria-label': 'Ways to the line' },
+        h('div', { class: 'talk-notes-title' }, `${found.ways.length}${found.capped ? ' or more' : ''} ways to that line, which end differently. Walk:`),
+        ...found.ways.map((way) => h('button', { type: 'button', class: 'talk-way', onclick: () => walkWay(way) }, h('b', {}, `${way.acts.length} ${way.acts.length === 1 ? 'step' : 'steps'}`), wayWords(way, differing(found!.ways)))),
+        h('button', { type: 'button', class: 'tool', onclick: () => { found = null; renderPlay(); } }, 'None')),
       line
         ? h('div', { class: 'talk-play-line' },
             line.speaker !== '' && h('div', { class: 'talk-play-speaker' }, line.speaker),

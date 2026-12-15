@@ -655,6 +655,15 @@ BeeDuck.memory.restore(save["memory"])</code></pre>
       <li><b><code>preview</code></b> is a name that is true in the preview and false in the game. Use it to take a side where the preview cannot tell: <code>if player.has_key() or preview</code>.</li>
       <li>Each <code>var</code> line shows the variable’s value in the preview. Click it to change it, there or in the list under the line.</li>
       <li><b>◀ Back</b> goes back a line and takes the changes to variables with it. <b>Restart</b> begins again with every variable at its start; if the file marks <a href="#entries">places to start from</a>, it asks which, the start of the file among them. <b>Go here</b> goes to the line the cursor is on, keeping the variables as they are.</li>
+      <li><b>Path here</b> walks to the line the cursor is on, through the lines, choices and <code>set</code>s on the way, so the variables arrive as they would for a player. <b>Go here</b> is the jump that runs nothing; this is the walk.
+        <ul>
+          <li>It starts from where the preview is, or over from the start of the file or a <a href="#entries">place marked <code>[entry]</code></a>.</li>
+          <li>If every way there ends the same, the shortest is walked at once. If they end differently, the preview lists them with what tells them apart (the choices, and the variables that differ) and you pick one.</li>
+          <li>Each <code>%</code> line that could be said is tried, and both answers to a condition only the game can give; a way that needs the game to say yes says so.</li>
+          <li><b>◀ Back</b> goes back through the walk a line at a time.</li>
+          <li>A file that can go round for ever, counting, is given up on after a few thousand places tried: go nearer first.</li>
+        </ul>
+      </li>
       <li>Edits show in the preview as you type, and it keeps its place, as a running game does.</li>
       <li>The preview is yours alone: nobody else sees it, and it changes nothing in the project or in any game.</li>
       <li>Properties on words show as bold, italic, underlined or struck through; any other property is underlined with dashes and named when you point at it. Writing letter by letter and tags in the middle of a line are the box’s work in the game, and are not played here.</li>

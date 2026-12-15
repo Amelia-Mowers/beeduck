@@ -232,7 +232,8 @@ func jump_to(key: String) -> bool:
 func restart(section: Variant = null) -> bool:
 	if finished or _busy:
 		return false
-	var from: String = section if section is String else _start_section
+	# No name is the start of the file.
+	var from: String = _start_section if not (section is String) else section if section != "" else _program["first"]
 	var start: Variant = _aim(talk.path, from)
 	if start is String:
 		problem.emit(start)

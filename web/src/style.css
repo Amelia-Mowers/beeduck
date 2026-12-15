@@ -309,6 +309,15 @@ button.link { display: inline; min-height: 0; padding: 0; border: 0; background:
 .talk-play { flex: 0 1 auto; max-height: 46%; overflow: auto; border-top: 1px solid var(--line); background: var(--bg); display: flex; flex-direction: column; }
 .talk-play-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 14px; border-bottom: 1px solid var(--line); font-size: 13px; }
 .talk-play-about { color: var(--muted); font-size: 12px; }
+.talk-ways { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.talk-ways .talk-notes-title { padding: 0; }
+.talk-way { all: unset; cursor: pointer; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; line-height: 1.4; }
+.talk-way:hover, .talk-way:focus-visible { border-color: var(--accent); }
+.talk-way b { margin-right: 8px; }
+/* The panel is narrow and clips what leaves it: a menu in its bar is as wide as the bar, and opens under it. */
+.talk-play-bar { position: relative; }
+.talk-play-bar .menu-wrap { position: static; }
+.talk-play-bar .menu { left: 10px; right: 10px; top: calc(100% - 4px); width: auto; }
 .talk-starts { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
 .talk-starts .tool { text-align: left; font-family: var(--mono); font-size: 12.5px; }
 .talk-play-line, .talk-play-end { margin: 0; padding: 12px 14px 4px; max-width: 46rem; }

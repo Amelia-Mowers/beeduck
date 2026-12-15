@@ -610,6 +610,10 @@ Guard: [#stern] Halt. You have {{player.gold}} gold.
 
 - A choice's `[if …]` says when it may be taken: when false the game still gets
   the choice, with `allowed` false. `[show_if …]` leaves a choice out.
+- Path here (`shared/talk-walk.ts`, `waysTo`): a breadth-first search over the
+  preview's own runner for every different state a conversation can reach a
+  line in, trying each `%` line and both answers to a game-only condition;
+  `Play.follow(way)` walks one.
 - The Game panel in the editor (beside Preview, never open with it) drives the
   asker's own game: Go here (`POST /api/projects/:id/jump`), Back, Restart and
   setting values (`POST /api/projects/:id/ask`: `back`, `restart`, `set`, `seen`)
