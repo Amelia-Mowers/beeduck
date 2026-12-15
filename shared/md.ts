@@ -4,6 +4,8 @@
 // what these find.
 import { Data, evaluate, float, int, toText, truthy, readData, type Result, type Value } from './talk-expr.ts';
 import { readCsv, type TextEdit } from './csv.ts';
+import { parse as parseTalk } from './talk.ts';
+import { DEFAULT_STATUSES, notesPath, readNotes, stateOfLine, type Statuses } from './notes.ts';
 
 export type Span = { from: number; to: number };
 export type Problem = Span & { message: string };
@@ -309,7 +311,8 @@ export type Project = {
   text(path: string): string | undefined;
   format(path: string): Format;
   /** The project's variables at their starting values, and the data files dialogue has named. */
-  names(): ReadonlyMap<string, Value | Data>;
+  names(): ReadonlyMap<string, Value | Data>;  /** The statuses a dialogue line can have, when the project has its own. */
+  statuses?(): Statuses;
 };
 
 export type LinkProblem = Problem & { link: Link };
@@ -512,6 +515,27 @@ function records(source: string, path: string, project: Project, problems: strin
     return documents(folder).filter((p) => p !== path && (tag === '' || tagsOf(project.text(p) ?? '').includes(tag))).map((p) => {
       const names = ofDocument(p);
       return { names, path: p, anchor: '', columns: [...names.keys()].filter((name) => name !== 'path' && name !== 'tags') };
+    });
+  }
+  const lines = /^lines(?:\s+in\s+(.+))?$/.exec(source);
+  if (lines) {
+    // Every line and choice of the project's dialogue, with what is noted about it beside the file.
+    const folder = lines[1] ? folderNamed(lines[1]) : '';
+    if (folder === null) return [];
+    const statuses = project.statuses?.() ?? DEFAULT_STATUSES;
+    return paths.filter((p) => project.format(p) === 'talk' && (folder === '' || p.startsWith(`${folder}/`))).sort().flatMap((p) => {
+      const notes = readNotes(project.text(notesPath(p)));
+      const open = new Map<string, number>();
+      for (const thread of notes.threads) if (!thread.archived && thread.on && 'key' in thread.on) open.set(thread.on.key, (open.get(thread.on.key) ?? 0) + 1);
+      return parseTalk(project.text(p) ?? '').lines.filter((line) => (line.kind === 'line' || line.kind === 'choice') && line.key && (line.text ?? '').trim() !== '').map((line) => {
+        const words = line.text ?? '';
+        const state = stateOfLine(notes.lines.get(line.key!), words, statuses);
+        return {
+          names: new Map<string, Value | Data>([['text', words], ['speaker', line.speaker ?? ''], ['kind', line.kind], ['status', state.status.id], ['owner', state.owner], ['changed', state.changed],
+            ['words', int(words.trim().split(/\s+/).filter(Boolean).length)], ['comments', int(open.get(line.key!) ?? 0)], ['file', nameOf(p).replace(/\.[^.]+$/, '')], ['path', p], ['key', line.key!]]),
+          path: p, anchor: line.key!, columns: ['speaker', 'text', 'status', 'owner', 'file'],
+        };
+      });
     });
   }
   if (within?.[1] === 'tasks') {

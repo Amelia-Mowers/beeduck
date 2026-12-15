@@ -14,6 +14,8 @@ import { readCsv, setCell } from './csv.ts';
 import { locateJson } from './schema.ts';
 import { setIn, type TextEdit } from './board.ts';
 import { frontmatter, query, tasksIn, type Answer, type Project, type Row } from './md.ts';
+import { parse as parseTalk } from './talk.ts';
+import { DEFAULT_STATUSES, notesPath, setLine } from './notes.ts';
 
 export type Shown = { as: 'table' } | { as: 'board'; by: string; lanes: string[] };
 export type View = { answer: Answer; shown: Shown; problems: string[] };
@@ -96,6 +98,20 @@ export function writeBack(row: Row, field: string | null, value: string, project
     if (!found || found.kind !== 'object') return { why: `${row.path} no longer has ${row.anchor}.` };
     const before = found.entries.find((entry) => entry.key === field)?.value;
     return { path: row.path, edits: setIn(text, found, field, typed(value, before?.kind === 'value' ? before.value : before ? null : undefined)) };
+  }
+  if (format === 'talk') {
+    // What is noted about a line is kept beside its file, so that is what is written.
+    if (field !== 'status' && field !== 'owner') return { why: `${field} is the dialogue itself; change it in ${row.path}.` };
+    const line = parseTalk(text).lines.find((entry) => entry.key === row.anchor);
+    if (!line) return { why: `${row.path} no longer has that line.` };
+    const statuses = project.statuses?.() ?? DEFAULT_STATUSES;
+    const wanted = value.trim();
+    const status = statuses.list.find((entry) => entry.id === wanted || entry.name.toLowerCase() === wanted.toLowerCase());
+    if (field === 'status' && !status) return { why: `A line's status is one of: ${statuses.list.map((entry) => entry.id).join(', ')}.` };
+    const beside = notesPath(row.path);
+    const edits = setLine(project.text(beside) ?? '', row.anchor, field === 'status' ? { status: status!.id } : { owner: wanted.replace(/^@/, '') }, line.text ?? '',
+      (id) => id === statuses.default, (id) => statuses.list.some((entry) => entry.id === id && entry.watch));
+    return { path: beside, edits };
   }
   if (format === 'markdown' && row.anchor.startsWith('@')) {
     if (field !== 'done') return { why: 'Of a task, only whether it is done can be changed here.' };

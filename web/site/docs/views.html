@@ -44,6 +44,19 @@ as board by status: todo, doing, done</code></pre>
       <li>A list of your own work is a view with <code>where owner == "…"</code>. Any number of views can read the same file.</li>
     </ul>
 
+    <h2 id="lines">Lines of dialogue</h2>
+    <p><code>from lines</code> reads every line and choice of the project’s dialogue, or <code>from lines in act1</code> those of a folder.</p>
+<pre><code class="lang-markdown">from lines
+where status == "draft"
+sort file
+show speaker, text, status, owner, file
+as board by status: outline, draft, final</code></pre>
+    <ul>
+      <li>Each line has <code>text</code>, <code>speaker</code>, <code>kind</code> (line or choice), <code>file</code>, <code>status</code>, <code>owner</code>, <code>changed</code> (its words changed after it was called final), <code>words</code> (how many) and <code>comments</code> (how many are open).</li>
+      <li><b>Status and owner can be changed here</b>, in a cell or by dragging a card: see <a href="comments#status">Line status and owners</a>. The words are changed in the dialogue file.</li>
+      <li><code>sum words</code> under a <code>where speaker == "Guard"</code> counts a character’s words.</li>
+    </ul>
+
     <h2 id="change">Changing what it shows</h2>
     <ul>
       <li><b>What you change is written where the row came from.</b> Type in a cell of the table, or drag a card to another lane, and the cell of the CSV file, the property of the JSON object or of the document, or the task’s tick, is what changes. Everyone looking at that file sees it.</li>

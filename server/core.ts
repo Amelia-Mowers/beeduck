@@ -15,6 +15,8 @@ import { MAX_CONNECTIONS, MAX_PROJECT_BYTES, Rooms, type Socket, type Who } from
 import { megabytes, PLANS, type Limits, type PlanName } from '../shared/plans.ts';
 import { BillingError, createBilling, type StripeConfig } from './billing.ts';
 import { zip } from './zip.ts';
+import { isNotes, MAX_TEXT, newId, notesPath, readNotes, reply as replyTo, startThread, type Place } from '../shared/notes.ts';
+import { randomInt } from 'node:crypto';
 
 /** What a sign-in provider needs. The addresses default to the real service; tests point them at a stand-in. */
 export type OAuthClient = { clientId: string; clientSecret: string; authorizeUrl?: string; tokenUrl?: string; userUrl?: string };
@@ -945,6 +947,29 @@ export function createCore(db: Db, options: Options) {
         return json(200, { tokens });
       }
 
+      case 'POST projects/:id/comments': {
+        // Any member, a viewer too: a reviewer says what they think without being able to change the work.
+        // The server writes it beside the file, under the name of whoever sent it.
+        const { path, on, text, reply } = await readBody(request);
+        if (typeof path !== 'string' || !validPath(path) || isNotes(path)) throw new HttpError(400, 'A comment is on a file of the project');
+        if (typeof text !== 'string' || text.trim() === '' || text.length > MAX_TEXT) throw new HttpError(400, `A comment has words, and at most ${MAX_TEXT} characters of them`);
+        const where = on as { key?: unknown; row?: unknown; quote?: unknown; before?: unknown; after?: unknown } | null | undefined;
+        const short = (value: unknown, most: number): value is string => typeof value === 'string' && value.length <= most;
+        const place: Place = !where ? null : short(where.key, 64) && validKey(where.key) ? { key: where.key } : short(where.row, 200) ? { row: where.row }
+          : short(where.quote, 400) && where.quote !== '' ? { quote: where.quote, before: short(where.before, 40) ? where.before : '', after: short(where.after, 40) ? where.after : '' } : null;
+        if (where && !place) throw new HttpError(400, 'A comment is on a line (key), a row, or quoted words');
+        if (reply !== undefined && (typeof reply !== 'string' || !/^[a-z0-9]{4,16}$/.test(reply))) throw new HttpError(400, 'A reply names the thread it answers');
+        const room = rooms.open(project.id);
+        const before = room.textOf(notesPath(path)) ?? '';
+        if (before.length > 400_000) throw new HttpError(413, 'This file has all the comments it can hold. Archive is not delete: ask an editor to clear some out.');
+        const notes = readNotes(before);
+        if (typeof reply === 'string' && !notes.threads.some((thread) => thread.id === reply)) throw new HttpError(404, 'That thread is not there to answer');
+        const id = typeof reply === 'string' ? reply : newId((n) => randomInt(n), new Set(notes.threads.map((thread) => thread.id)));
+        const said = { by: user.login, at: Date.now(), text: text.trim() };
+        if (!room.comment(user.login, path, (source) => (typeof reply === 'string' ? replyTo(source, id, said) : startThread(source, id, place, said)))) throw new HttpError(404, 'No such file');
+        return json(200, { thread: id });
+      }
+
       case 'POST projects/:id/ask': {
         // Any member, for their own games: it changes the game's own memory, and nothing in the project.
         const { back, set, seen, restart, stop, walk } = await readBody(request);
@@ -1134,7 +1159,10 @@ export function createCore(db: Db, options: Options) {
       if (good === 'project') version = goodProjectVersion(db, project.id, version) ?? version;
       const settings = settingsAt(db, project.id, version);
       const files = [];
+      // Comments are kept beside the files they are about. A game has no use for them; a tool that pulls says it wants them.
+      const withComments = url.searchParams.get('comments') === '1';
       for (const [path, newest] of filesAt(db, project.id, version)) {
+        if (!withComments && isNotes(path)) continue;
         // `version` on a file is the version its text was written in: what to ask /files for.
         const fileVersion = (good === 'file' ? goodFileVersion(db, project.id, path, version) : contentVersion(db, project.id, path, version)) ?? version;
         const content = good === 'file' ? fileAt(db, project.id, path, fileVersion) ?? newest : newest;

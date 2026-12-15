@@ -12,6 +12,8 @@ import { keyEdits, keysIn, newKey } from '../shared/talk.ts';
 import { randomInt } from 'node:crypto';
 import { validPresence } from '../shared/presence.ts';
 import { compact } from './compact.ts';
+import { isNotes, notesPath } from '../shared/notes.ts';
+import type { TextEdit } from '../shared/board.ts';
 
 const MESSAGE_SYNC = 0;
 const MESSAGE_AWARENESS = 1;
@@ -228,6 +230,29 @@ export class Room {
     return this.flush();
   }
 
+  /**
+   * Write to the comments kept beside a file, for someone who may comment but not edit.
+   * `make` is given the comments as they are and says what to change. False if the file is not there.
+   */
+  comment(login: string, path: string, make: (source: string) => TextEdit[]): boolean {
+    const map = this.doc.getMap<Y.Text>('files');
+    if (!map.has(path) || isNotes(path)) return false;
+    this.authors.add(login);
+    this.doc.transact(() => {
+      let text = map.get(notesPath(path));
+      if (!text) { text = new Y.Text(); map.set(notesPath(path), text); }
+      for (const change of [...make(text.toString())].sort((a, b) => b.from - a.from)) {
+        if (change.to > change.from) text.delete(change.from, change.to - change.from);
+        if (change.insert) text.insert(change.from, change.insert);
+      }
+    });
+    return true;
+  }
+  /** The text of a file as it is now, or undefined. */
+  textOf(path: string): string | undefined {
+    return this.doc.getMap<Y.Text>('files').get(path)?.toString();
+  }
+
   /** Record a new project version if any file or file type differs from the last one. Returns the current version. */
   flush(): number {
     if (this.timer) clearTimeout(this.timer);
@@ -249,7 +274,9 @@ export class Room {
     // Past the owner's limits a project can be edited and trimmed, but not grown: a state with more files or
     // more text than the last recorded one is not recorded. The editor stops this before it gets here.
     const limits = this.limits();
-    if ((current.size > limits.files && current.size > this.saved.size) || (bytes > limits.bytes && bytes > this.savedBytes)) return project.version;
+    // Comments kept beside a file are not files of their own to count.
+    const counted = (all: Map<string, string>): number => [...all.keys()].filter((path) => !isNotes(path)).length;
+    if ((counted(current) > limits.files && counted(current) > counted(this.saved)) || (bytes > limits.bytes && bytes > this.savedBytes)) return project.version;
 
     const version = project.version + 1;
     transaction(this.db, () => {

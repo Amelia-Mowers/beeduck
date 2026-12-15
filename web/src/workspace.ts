@@ -20,6 +20,9 @@ import { mountBoard } from './board.ts';
 import { mountView } from './view.ts';
 import { mountTranslation } from './translation.ts';
 import { isTranslation, readTable, STARTER as TRANSLATION_STARTER } from '../../shared/translation.ts';
+import { archive as archiveThread, cleanStatuses, COLORS as STATUS_COLORS, DEFAULT_STATUSES, findQuote, isNotes, mentions, newId as newNoteId, notedPath, notesPath, quoteAt, readNotes, reply as replyToThread, setLine, startThread, stateOfLine, type Notes, type Place, type Statuses, type Thread } from '../../shared/notes.ts';
+import { noteMarks, setMarks, type Marks } from './notes.ts';
+import type { TextEdit } from '../../shared/board.ts';
 import { STARTER as VIEW_STARTER } from '../../shared/view.ts';
 import { STARTER as BOARD_STARTER } from '../../shared/board.ts';
 import { backlinks, headingsIn, linksIn, placeOf, resolve as resolveLink, retarget, search, tagsOf, type Project as MarkdownProject } from '../../shared/md.ts';
@@ -80,7 +83,7 @@ export function sessionsOf(entries: HistoryEntry[]): { saves: HistoryEntry[]; si
   return sessions;
 }
 type Token = { id: number; label: string; created_at: number; last_used_at: number | null; holder: string | null; mine: number };
-type Tab = 'search' | 'links' | 'history' | 'snapshots' | 'types' | 'access';
+type Tab = 'search' | 'links' | 'comments' | 'history' | 'snapshots' | 'types' | 'access';
 type GrammarInfo = { id: string; name: string };
 /** What a game engine said about a file, from the server's compile reports. */
 type EngineDiagnostic = { range: { start: { line: number; character: number }; end: { line: number; character: number } }; severity: number; message: string };
@@ -236,6 +239,8 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   let checkedText: string | null = null;
   let reportTimer: ReturnType<typeof setInterval> | undefined;
 
+  /** How many files the project has, as its allowance counts them: comments kept beside a file are part of it. */
+  const fileCount = (): number => [...files.keys()].filter((path) => !isNotes(path)).length;
   function settings(): Settings {
     if (cachedSettings) return cachedSettings;
     let types = DEFAULT_TYPES;
@@ -281,7 +286,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     let bytes = 0;
     for (const text of files.values()) bytes += encoder.encode(text.toString()).length;
     const said: string[] = [];
-    if (files.size > info.limits.files) said.push(`This project has ${files.size} files, and ${allowance()} allows ${info.limits.files}. New files cannot be added until some are deleted.`);
+    if (fileCount() > info.limits.files) said.push(`This project has ${fileCount()} files, and ${allowance()} allows ${info.limits.files}. New files cannot be added until some are deleted.`);
     if (bytes > info.limits.bytes) said.push(`This project holds ${megabytes(bytes)} of text, and ${allowance()} allows ${megabytes(info.limits.bytes)}. You can still edit and delete, but changes that make it larger are not saved or sent to games until it is smaller.`);
     full.hidden = said.length === 0;
     put(full, said.join(' '), ...(said.length && upgrade() ? [' ', info.isOwner ? h('a', { href: '#/plan' }, 'See the paid plan.') : upgrade()] : []));
@@ -379,14 +384,24 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     return true;
   }
   root.addEventListener('keydown', (event) => { if (event.altKey && event.key === 'ArrowLeft' && !event.ctrlKey && !event.metaKey && trail.length && goBack()) event.preventDefault(); });
+  /** Where the Status menu of a dialogue file goes. */
+  const statusSlot = h('span', { class: 'status-slot', hidden: true });
   const filebar = h('div', { class: 'filebar', hidden: true },
     h('div', { class: 'file-state' }, returnButton, crumb, h('span', { class: 'spacer' }), gamePill, saved),
-    h('div', { class: 'file-actions' }, playButton, gameButton, viewPick, !sample && typePick));
+    h('div', { class: 'file-actions' }, statusSlot, playButton, gameButton, viewPick, !sample && typePick));
   const banner = h('div', { class: 'notice', hidden: true });
   /** What the game said is wrong with the open file, in words, where a phone or a table can show it too. */
   const gameSays = h('div', { class: 'game-says', role: 'status', hidden: true });
   const stage = h('div', { class: 'stage' });
   const playBox = h('section', { class: 'talk-play', 'aria-label': 'Preview', hidden: true });
+  // The row of a table someone stands in, for a comment on it.
+  stage.addEventListener('focusin', (event) => {
+    const field = event.target as HTMLElement;
+    if (!(field instanceof HTMLInputElement) || !field.dataset.row || !openPath || !grid) return;
+    const row = readCsv(files.get(openPath)?.toString() ?? '')[Number(field.dataset.row)];
+    lastRow = Number(field.dataset.row) > 0 && row ? row.cells[0]?.value.trim() ?? null : null;
+    showTarget();
+  });
   const panel = h('aside', { class: 'panel', id: 'project-panel', hidden: true });
   const tabButtons = {} as Record<Tab, HTMLButtonElement>;
   const tabButton = (name: Tab, glyph: Parameters<typeof icon>[0], label: string): HTMLButtonElement =>
@@ -400,7 +415,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       !sample && h('span', { class: 'sep', 'aria-hidden': 'true' }, '/'),
       projectTitle,
       status, !info.canEdit && h('span', { class: 'pill', title: 'You can read this project. The owner decides who can change it.' }, 'View only'), peers, h('span', { class: 'spacer' }),
-      tabButton('search', 'search', 'Search'), tabButton('links', 'link', 'Links'), tabButton('history', 'clock', 'History'), ...(sample?.controls ?? [tabButton('snapshots', 'tag', 'Snapshots'), tabButton('types', 'braces', 'File types'), tabButton('access', 'people', 'Access'),
+      tabButton('search', 'search', 'Search'), tabButton('links', 'link', 'Links'), tabButton('comments', 'comment', 'Comments'), tabButton('history', 'clock', 'History'), ...(sample?.controls ?? [tabButton('snapshots', 'tag', 'Snapshots'), tabButton('types', 'braces', 'File types'), tabButton('access', 'people', 'Access'),
       accountMenu(user)])),
     h('div', { class: 'scrim', onclick: () => drawer(false) }),
     tree,
@@ -484,7 +499,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     grid?.destroy();
     grid = null;
     put(stage);
-    view = new EditorView({ parent: stage, state: EditorState.create({ doc: text, extensions: [keymap.of([{ key: 'Mod-Enter', run: () => { if ((sample || playing) && !playButton.hidden && !previewing) { startPlay(true); return true; } if (gameButton.hidden) return false; void jumpGame(); return true; } }]), basicSetup, EditorView.contentAttributes.of({ 'aria-label': openPath ?? 'File editor' }), keymap.of([indentWithTab]), editorTheme, EditorView.lineWrapping, ...extensions] }) });
+    view = new EditorView({ parent: stage, state: EditorState.create({ doc: text, extensions: [keymap.of([{ key: 'Mod-Enter', run: () => { if ((sample || playing) && !playButton.hidden && !previewing) { startPlay(true); return true; } if (gameButton.hidden) return false; void jumpGame(); return true; } }]), basicSetup, EditorView.contentAttributes.of({ 'aria-label': openPath ?? 'File editor' }), keymap.of([indentWithTab]), editorTheme, EditorView.lineWrapping, noteMarks(() => { if (tab !== 'comments') showTab('comments'); }), EditorView.updateListener.of((update) => { if (update.selectionSet || update.docChanged) showTarget(); if (update.docChanged) marksSoon(); }), ...extensions] }) });
     showGames();
     showWorld();
   }
@@ -495,6 +510,8 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       toast(`${path} does not exist in this project.`, { error: true });
       return goto(null);
     }
+    // What is said about a file is read beside it, in the panel, not as a file of its own.
+    if (isNotes(path) && files.has(notedPath(path))) { if (tab !== 'comments') showTab('comments'); return goto(notedPath(path)); }
     const turn = ++opening;
     const type = typeFor(path, settings());
     const extensions = await languageFor(type, () => engineMarks, (content) => shapeProblems(path, content), { host: markdownHost(path), visual: !mdAsText });
@@ -542,7 +559,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       grid?.destroy();
       put(stage);
       grid = mountView(stage, { path, project: asProject, text: () => files.get(path)?.toString() ?? '', open: (target, anchor) => openAt(target, anchor), readOnly: !info.canEdit,
-        write: (target, edits) => { const into = files.get(target); if (into && info.canEdit) doc.transact(() => { for (const edit of [...edits].sort((a, b) => b.from - a.from)) { if (edit.to > edit.from) into.delete(edit.from, edit.to - edit.from); if (edit.insert) into.insert(edit.from, edit.insert); } }); } });
+        write: (target, edits) => { if (isNotes(target) && !files.has(target) && files.has(notedPath(target)) && info.canEdit) files.set(target, new Y.Text()); const into = files.get(target); if (into && info.canEdit) doc.transact(() => { for (const edit of [...edits].sort((a, b) => b.from - a.from)) { if (edit.to > edit.from) into.delete(edit.from, edit.to - edit.from); if (edit.insert) into.insert(edit.from, edit.insert); } }); } });
     } else if (asTable) {
       view?.destroy();
       view = null;
@@ -553,6 +570,9 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       mount(text.toString(), [keymap.of(yUndoManagerKeymap), language.of(extensions), yCollab(text, awareness, { undoManager: new Y.UndoManager(text) }),
         ...(info.canEdit ? [] : [EditorState.readOnly.of(true)])]);
     }
+    statusSlot.hidden = !(view && type.format === 'talk' && info.canEdit);
+    lastRow = null;
+    refreshMarks();
     watchSchema(path);
     // A link from the game to a line: the address said which, and main.ts kept it for the file that opens.
     const at = sample ? null : sessionStorage.getItem('beeduck-at');
@@ -563,7 +583,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     drawer(false);
     renderTree();
     void checkReports();
-    if (tab === 'history' || tab === 'links') void renderPanel();
+    if (tab === 'history' || tab === 'links' || tab === 'comments') void renderPanel();
     if (sample) {
       if (!playButton.hidden && !playing) startPlay();
       sample.opened(path);
@@ -716,7 +736,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   /** Start a schema file for a type, with one rule to show the way, and open it. */
   function createSchema(type: FileType): void {
     if (!type.schema || files.has(type.schema) || !info.canEdit) return;
-    if (files.size >= info.limits.files) return void toast(`This project has ${files.size} files, and ${allowance()} allows ${info.limits.files}. Delete a file to add another.${upgrade()}`, { error: true });
+    if (fileCount() >= info.limits.files) return void toast(`This project has ${fileCount()} files, and ${allowance()} allows ${info.limits.files}. Delete a file to add another.${upgrade()}`, { error: true });
     const one = { type: 'object', required: ['id'], properties: { id: { type: 'string', minLength: 1 } } };
     const starter = type.format === 'csv'
       ? { description: `What every row of a ${type.name} file must look like. Each row is an object named by the header row.`, type: 'array', items: one }
@@ -796,7 +816,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
 
   function createFile(path: string, starter = ''): void {
     if (!info.canEdit) throw new Error(VIEW_ONLY);
-    if (!files.has(path) && files.size >= info.limits.files) throw new Error(`This project has ${files.size} files, and ${allowance()} allows ${info.limits.files}. Delete a file to add another.${upgrade()}`);
+    if (!files.has(path) && fileCount() >= info.limits.files) throw new Error(`This project has ${fileCount()} files, and ${allowance()} allows ${info.limits.files}. Delete a file to add another.${upgrade()}`);
     if (!validPath(path)) throw new Error(PATH_RULES);
     if (!files.has(path)) files.set(path, new Y.Text(starter));
     goto(path);
@@ -812,6 +832,231 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     names: () => new Map<string, Value | Data>([...startsNow(), ...dataNow()]),
   };
   const markdownHost = (path: string): MarkdownHost => ({ path, project: asProject, open: (target, anchor) => openAt(target, anchor), search: (words) => searchFor(words) });
+
+
+  // ---- comments, and the status of dialogue lines ---------------------------------
+
+  /** Comments are over the whole project in the panel, or over the open file. */
+  let commentsAll = false;
+  /** Each person's own choice not to see the stripes of line status. */
+  let statusHidden = localStorage.getItem(`beeduck-status-${projectId}`) === 'hidden';
+  /** The row of a table last stood in, by its first cell, for a comment on it. */
+  let lastRow: string | null = null;
+  const statusesNow = (): Statuses => { try { return cleanStatuses(JSON.parse(settingsMap.get('statuses') ?? 'null')); } catch { return DEFAULT_STATUSES; } };
+  asProject.statuses = statusesNow;
+  const notesOf = (path: string): Notes => readNotes(files.get(notesPath(path))?.toString());
+  const short = (words: string, most = 60): string => (words.length > most ? `${words.slice(0, most - 1)}…` : words);
+
+  /** Change what is kept beside a file. An editor's change is theirs to make; a viewer's comment goes through the server. */
+  function writeNotes(path: string, make: (source: string) => TextEdit[]): void {
+    if (!info.canEdit || !files.has(path)) return;
+    doc.transact(() => {
+      let into = files.get(notesPath(path));
+      if (!into) files.set(notesPath(path), into = new Y.Text());
+      for (const change of [...make(into.toString())].sort((a, b) => b.from - a.from)) { if (change.to > change.from) into.delete(change.from, change.to - change.from); if (change.insert) into.insert(change.from, change.insert); }
+    });
+  }
+  async function say(path: string, on: Place, words: string, answering: string | null): Promise<boolean> {
+    const said = { by: user.login, at: Date.now(), text: words.trim() };
+    if (said.text === '') return false;
+    if (info.canEdit) {
+      writeNotes(path, (source) => (answering ? replyToThread(source, answering, said) : startThread(source, newNoteId((n) => Math.floor(Math.random() * n), new Set(readNotes(source).threads.map((thread) => thread.id))), on, said)));
+      return true;
+    }
+    try { await api('POST', `/projects/${projectId}/comments`, { path, text: said.text, ...(answering ? { reply: answering } : { on }) }); return true; } catch (e) { toast(errorMessage(e), { error: true }); return false; }
+  }
+
+  /** What a new comment would be on: the line the cursor is in, the words selected, the row stood in, or the file. */
+  function placeNow(): { on: Place; label: string } {
+    if (!openPath) return { on: null, label: 'the whole file' };
+    const format = typeFor(openPath, settings()).format;
+    if (view) {
+      const text = view.state.doc.toString();
+      const chosen = view.state.selection.main;
+      if (format === 'talk') {
+        const line = parseTalk(text).lines.find((entry) => entry.from <= chosen.head && chosen.head <= entry.to && entry.key && (entry.kind === 'line' || entry.kind === 'choice'));
+        if (line) return { on: { key: line.key! }, label: `line ${line.number + 1}: ${short(`${line.speaker ? `${line.speaker}: ` : ''}${line.text ?? ''}`, 48)}` };
+      }
+      if (!chosen.empty) return { on: quoteAt(text, chosen.from, chosen.to), label: `“${short(text.slice(chosen.from, chosen.to).replace(/\s+/g, ' '), 48)}”` };
+    } else if (grid && format === 'csv' && lastRow !== null) return { on: { row: lastRow }, label: `the row ${short(lastRow, 40)}` };
+    return { on: null, label: 'the whole file' };
+  }
+
+  /** Where in a file's text a thread is, and what to call the place. */
+  function whereIs(path: string, thread: Thread, text: string, talk: Talk | null): { at: number; to: number; label: string; gone: boolean } {
+    const on = thread.on;
+    if (!on) return { at: -1, to: -1, label: 'The whole file', gone: false };
+    if ('key' in on) {
+      const line = talk?.lines.find((entry) => entry.key === on.key);
+      return line ? { at: line.from, to: line.from, label: short(`${line.speaker ? `${line.speaker}: ` : ''}${line.text ?? ''}`), gone: false } : { at: -1, to: -1, label: '', gone: true };
+    }
+    if ('row' in on) {
+      const at = typeFor(path, settings()).format === 'csv' ? placeOf(text, 'csv', on.row)?.at : undefined;
+      return at === undefined ? { at: -1, to: -1, label: `Row ${on.row}`, gone: true } : { at, to: at, label: `Row ${short(on.row, 50)}`, gone: false };
+    }
+    const found = findQuote(text, on);
+    return found ? { at: found.from, to: found.to, label: `“${short(on.quote.replace(/\s+/g, ' '))}”`, gone: false } : { at: -1, to: -1, label: `“${short(on.quote.replace(/\s+/g, ' '))}”`, gone: true };
+  }
+  function goToThread(path: string, thread: Thread): void {
+    if (narrow.matches) showTab(null);
+    const on = thread.on;
+    if (!on) return openAt(path, '');
+    if ('key' in on) return openAt(path, on.key);
+    if ('row' in on) {
+      openAt(path, on.row);
+      // A table is not text with a caret: stand in the row's first cell.
+      if (path === openPath && grid) { const rows = readCsv(files.get(path)?.toString() ?? ''); const row = rows.findIndex((entry, i) => i > 0 && entry.cells[0]?.value.trim() === on.row); stage.querySelector<HTMLInputElement>(`input[data-row="${row}"][data-column="0"]`)?.focus(); }
+      return;
+    }
+    const found = findQuote(files.get(path)?.toString() ?? '', on);
+    if (!found) return openAt(path, '');
+    openAt(path, `@${found.from}`);
+    if (path === openPath && view) view.dispatch({ selection: { anchor: found.from, head: found.to } });
+  }
+
+  /** The margin of the open text, worked out again: stripes of status, marks where comments are. */
+  let marksTimer: ReturnType<typeof setTimeout> | undefined;
+  function refreshMarks(): void {
+    if (!view || !openPath || previewing || isNotes(openPath)) return;
+    const path = openPath;
+    const text = view.state.doc.toString();
+    const format = typeFor(path, settings()).format;
+    const notes = notesOf(path);
+    const talk = format === 'talk' ? parseTalk(text) : null;
+    const marks: Marks = { stripes: [], threads: [], quotes: [] };
+    if (talk && !statusHidden && notes.lines.size > 0) {
+      const statuses = statusesNow();
+      for (const line of talk.lines) {
+        if ((line.kind !== 'line' && line.kind !== 'choice') || !line.key || !(line.text ?? '').trim()) continue;
+        const state = stateOfLine(notes.lines.get(line.key), line.text ?? '', statuses);
+        marks.stripes.push({ at: line.from, color: state.status.color, changed: state.changed, title: `${state.status.name}${state.changed ? ', changed since' : ''}${state.owner ? ` · ${state.owner}` : ''}` });
+      }
+    }
+    const counts = new Map<number, number>();
+    for (const thread of notes.threads) {
+      if (thread.archived) continue;
+      const where = whereIs(path, thread, text, talk);
+      if (where.gone || where.at < 0) continue;
+      const lineFrom = view.state.doc.lineAt(Math.min(where.at, text.length)).from;
+      counts.set(lineFrom, (counts.get(lineFrom) ?? 0) + 1);
+      if (where.to > where.at) marks.quotes.push({ from: where.at, to: where.to });
+    }
+    marks.threads = [...counts].map(([at, count]) => ({ at, count }));
+    view.dispatch({ effects: setMarks.of(marks) });
+  }
+  const marksSoon = (): void => { clearTimeout(marksTimer); marksTimer = setTimeout(refreshMarks, 250); };
+
+  /** The lines of dialogue the selection touches, that have keys to note things by. */
+  function chosenLines(): { key: string; words: string }[] {
+    if (!view) return [];
+    const ranges = view.state.selection.ranges;
+    return parseTalk(view.state.doc.toString()).lines.filter((line) => (line.kind === 'line' || line.kind === 'choice') && line.key && ranges.some((range) => line.from <= range.to && range.from <= line.to))
+      .map((line) => ({ key: line.key!, words: line.text ?? '' }));
+  }
+  function noteLines(change: { status?: string; owner?: string }): void {
+    const path = openPath;
+    const lines = chosenLines();
+    if (!path || lines.length === 0) return void toast('Put the cursor on a line of dialogue, or select several. A line just typed takes a moment to be ready.');
+    const statuses = statusesNow();
+    // One change, each line's worked out against what the ones before it made of the file.
+    doc.transact(() => { for (const line of lines) writeNotes(path, (source) => setLine(source, line.key, change, line.words, (id) => id === statuses.default, (id) => statuses.list.some((entry) => entry.id === id && entry.watch))); });
+    if (statusHidden) { statusHidden = false; localStorage.removeItem(`beeduck-status-${projectId}`); }
+    refreshMarks();
+  }
+  let editingStatuses = false;
+  const statusTrigger = h('button', { type: 'button', class: 'tool', title: 'The status and the owner of the lines selected', 'aria-haspopup': 'true', 'aria-expanded': 'false' }, 'Status ▾');
+  const statusMenu = menuButton(statusTrigger, (close) => {
+    const statuses = statusesNow();
+    const redraw = (): void => { statusTrigger.click(); statusTrigger.click(); };
+    if (editingStatuses) {
+      const save = (next: Statuses): void => { settingsMap.set('statuses', JSON.stringify(next)); redraw(); marksSoon(); };
+      return [h('div', { class: 'menu-legend' }, 'The statuses of this project'),
+        ...statuses.list.map((status, i) => h('div', { class: 'status-edit' },
+          h('input', { type: 'text', value: status.name, 'aria-label': 'Name', maxlength: '24', onchange: (event: Event) => save({ ...statuses, list: statuses.list.map((entry, at) => (at === i ? { ...entry, name: (event.target as HTMLInputElement).value.trim() || entry.id } : entry)) }) }),
+          h('select', { 'aria-label': `Colour of ${status.name}`, onchange: (event: Event) => save({ ...statuses, list: statuses.list.map((entry, at) => (at === i ? { ...entry, color: (event.target as HTMLSelectElement).value } : entry)) }) },
+            ...STATUS_COLORS.map((color) => h('option', { value: color, selected: color === status.color ? '' : undefined }, color))),
+          h('label', { class: 'status-check', title: 'New lines, and lines nothing is said about, have this status' }, h('input', { type: 'radio', name: 'status-default', checked: status.id === statuses.default ? '' : undefined, onchange: () => save({ ...statuses, default: status.id }) }), 'usual'),
+          h('label', { class: 'status-check', title: 'Mark a line whose words change after it is given this status' }, h('input', { type: 'checkbox', checked: status.watch ? '' : undefined, onchange: (event: Event) => save({ ...statuses, list: statuses.list.map((entry, at) => (at === i ? { ...entry, watch: (event.target as HTMLInputElement).checked } : entry)) }) }), 'watch'),
+          statuses.list.length > 1 && iconButton('trash', `Remove ${status.name}`, () => save({ list: statuses.list.filter((_, at) => at !== i), default: statuses.default === status.id ? statuses.list.find((_, at) => at !== i)!.id : statuses.default })))),
+        h('div', { class: 'talk-starts' },
+          statuses.list.length < 12 && h('button', { type: 'button', class: 'tool', onclick: () => { let n = statuses.list.length + 1; while (statuses.list.some((entry) => entry.id === `status${n}`)) n++; save({ ...statuses, list: [...statuses.list, { id: `status${n}`, name: 'New status', color: 'blue' }] }); } }, 'Add a status'),
+          h('button', { type: 'button', class: 'tool', onclick: () => { editingStatuses = false; redraw(); } }, 'Done'))];
+    }
+    const lines = chosenLines();
+    return [h('div', { class: 'menu-legend' }, lines.length === 0 ? 'No line of dialogue is selected' : lines.length === 1 ? 'This line is' : `These ${lines.length} lines are`),
+      h('div', { class: 'talk-starts' }, ...statuses.list.map((status) => h('button', { type: 'button', class: 'tool', disabled: lines.length === 0, onclick: () => { close(); noteLines({ status: status.id }); } }, h('span', { class: `status-dot status-${status.color}` }), status.name))),
+      h('div', { class: 'menu-legend' }, 'Whose to write'),
+      (() => { const pick = h('select', { 'aria-label': 'Owner', disabled: lines.length === 0 }, h('option', { value: '', selected: '', disabled: '' }, 'Choose…'), h('option', { value: '-' }, 'Nobody'), ...info.members.map((member) => h('option', { value: member.login }, member.login)));
+        pick.addEventListener('change', () => { close(); noteLines({ owner: pick.value === '-' ? '' : pick.value }); }); return pick; })(),
+      h('div', { class: 'talk-starts' },
+        h('button', { type: 'button', class: 'tool', onclick: () => { statusHidden = !statusHidden; if (statusHidden) localStorage.setItem(`beeduck-status-${projectId}`, 'hidden'); else localStorage.removeItem(`beeduck-status-${projectId}`); close(); refreshMarks(); } }, statusHidden ? 'Show the stripes' : 'Hide the stripes'),
+        h('button', { type: 'button', class: 'tool', onclick: () => { editingStatuses = true; redraw(); } }, 'Edit statuses…'))];
+  });
+  statusMenu.classList.add('status-menu');
+  statusSlot.append(statusMenu);
+
+  /** A comment's words, with the people it names made to stand out. */
+  function saidWords(words: string): Node[] {
+    return words.split(/(@[A-Za-z0-9][A-Za-z0-9_-]{0,38})/).map((part, i) => (i % 2 ? h('b', { class: part.slice(1).toLowerCase() === user.login.toLowerCase() ? 'mention me' : 'mention' }, part) : document.createTextNode(part)));
+  }
+  function threadCard(path: string, thread: Thread, where: { label: string; gone: boolean }): HTMLElement {
+    const spoken = (said: { by: string; at: number; text: string }): HTMLElement => h('div', { class: 'thread-said' }, h('div', { class: 'thread-by' }, h('b', {}, said.by || 'someone'), h('span', { class: 'note' }, timeAgo(said.at))), h('p', {}, ...saidWords(said.text)));
+    const answer = h('input', { type: 'text', class: 'thread-answer', placeholder: 'Reply', 'aria-label': 'Reply', maxlength: '4000' });
+    const send = async (): Promise<void> => { const words = answer.value; if (words.trim() === '') return; answer.value = ''; if (!(await say(path, null, words, thread.id))) answer.value = words; };
+    answer.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); void send(); } });
+    return h('article', { class: `thread${thread.archived ? ' archived' : ''}`, 'data-thread': thread.id },
+      h('button', { type: 'button', class: `thread-on${where.gone ? ' gone' : ''}`, title: 'Go there', onclick: () => goToThread(path, thread) }, where.gone ? `${where.label ? `${where.label} · ` : ''}the text this was about is gone` : where.label),
+      spoken(thread), ...thread.replies.map(spoken),
+      !thread.archived && h('div', { class: 'thread-reply' }, answer, h('button', { type: 'button', class: 'tool', onclick: () => void send() }, 'Reply')),
+      info.canEdit && h('button', { type: 'button', class: 'quiet thread-archive', title: thread.archived ? 'Bring this thread back' : 'Put this thread away. It is kept, and History shows when.',
+        onclick: () => writeNotes(path, (source) => archiveThread(source, thread.id, !thread.archived, { by: user.login, at: Date.now() })) }, thread.archived ? 'Restore' : 'Archive'));
+  }
+  let threadsLater: ReturnType<typeof setTimeout> | undefined;
+  function renderThreads(): void {
+    const list = panel.querySelector<HTMLElement>('.thread-list');
+    if (tab !== 'comments' || !list) return;
+    // Not from under someone typing a reply.
+    clearTimeout(threadsLater);
+    if (list.contains(document.activeElement) && (document.activeElement as HTMLInputElement).value) { threadsLater = setTimeout(renderThreads, 1500); return; }
+    const mine = (thread: Thread): boolean => [thread, ...thread.replies].some((said) => mentions(said.text).includes(user.login.toLowerCase()));
+    const cardsFor = (path: string): { open: { thread: Thread; card: HTMLElement; at: number }[]; archived: HTMLElement[] } => {
+      const text = (path === openPath && view ? view.state.doc.toString() : files.get(path)?.toString()) ?? '';
+      const talk = typeFor(path, settings()).format === 'talk' ? parseTalk(text) : null;
+      const open = [], archived = [];
+      for (const thread of notesOf(path).threads) {
+        const where = whereIs(path, thread, text, talk);
+        if (thread.archived) archived.push(threadCard(path, thread, where)); else open.push({ thread, card: threadCard(path, thread, where), at: where.gone ? Infinity : where.at });
+      }
+      return { open: open.sort((a, b) => a.at - b.at || a.thread.at - b.thread.at), archived };
+    };
+    if (commentsAll) {
+      const all = [...files.keys()].filter((path) => isNotes(path) && files.has(notedPath(path))).map((path) => ({ path: notedPath(path), ...cardsFor(notedPath(path)) })).filter((entry) => entry.open.length > 0)
+        .sort((a, b) => Number(b.open.some((entry) => mine(entry.thread))) - Number(a.open.some((entry) => mine(entry.thread))) || a.path.localeCompare(b.path));
+      put(list, all.length === 0 && h('p', { class: 'note' }, 'No open comments in this project.'),
+        ...all.map((entry) => h('div', { class: 'thread-file' }, h('button', { type: 'button', class: 'found-file', onclick: () => openAt(entry.path, '') }, entry.path, entry.open.some((one) => mine(one.thread)) && h('span', { class: 'pill' }, 'names you')), ...entry.open.map((one) => one.card))));
+      return;
+    }
+    if (!openPath || isNotes(openPath)) return put(list, h('p', { class: 'note' }, 'Open a file to see what has been said about it.'));
+    const { open, archived } = cardsFor(openPath);
+    const kept = list.querySelector<HTMLDetailsElement>('details')?.open ?? false;
+    put(list, open.length === 0 && h('p', { class: 'note' }, 'Nothing has been said about this file yet.'), ...open.map((entry) => entry.card),
+      archived.length > 0 && h('details', { class: 'thread-archived', open: kept ? '' : undefined }, h('summary', {}, `Archived (${archived.length})`), ...archived));
+  }
+  function showTarget(): void {
+    const target = panel.querySelector<HTMLElement>('.thread-target');
+    if (tab === 'comments' && target) target.textContent = `On ${placeNow().label}`;
+  }
+  function renderComments(): void {
+    const words = h('textarea', { class: 'thread-words', rows: '3', placeholder: 'Say something. @name names someone.', 'aria-label': 'New comment', maxlength: '4000' });
+    const send = async (): Promise<void> => { if (!openPath) return; const typed = words.value; if (typed.trim() === '') return void words.focus(); const place = placeNow(); words.value = ''; if (!(await say(openPath, place.on, typed, null))) words.value = typed; };
+    words.addEventListener('keydown', (event) => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); void send(); } });
+    const scope = (all: boolean, label: string): HTMLElement => h('button', { type: 'button', 'aria-pressed': String(commentsAll === all), onclick: () => { commentsAll = all; renderComments(); } }, label);
+    panelFrame('Comments', h('div', { class: 'seg', role: 'group', 'aria-label': 'Which comments' }, scope(false, 'This file'), scope(true, 'Whole project')),
+      !commentsAll && openPath && !isNotes(openPath) && h('div', { class: 'thread-new' }, h('p', { class: 'note thread-target' }), words, h('button', { type: 'button', class: 'primary', onclick: () => void send() }, 'Comment')),
+      h('div', { class: 'thread-list' }));
+    showTarget();
+    renderThreads();
+  }
 
   /** Open a file at a place in it: a heading, a dialogue line's key or a label, a row of a table. */
   function openAt(path: string, anchor: string): void {
@@ -842,6 +1087,8 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       view.dispatch({ effects: projectChanged.of(null) });
       relint(view);
     }, 400);
+    marksSoon();
+    if (tab === 'comments') { clearTimeout(threadsLater); threadsLater = setTimeout(renderThreads, 300); }
     if (tab === 'links' || (tab === 'search' && searchWords.trim() !== '')) { clearTimeout(panelTimer); panelTimer = setTimeout(() => { if (tab === 'links') void renderPanel(); else if (tab === 'search') { const list = panel.querySelector<HTMLElement>('.found-list'); if (list) renderSearch(list); } }, 600); }
   });
 
@@ -872,6 +1119,9 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
         fileTypes.set(to, chosen);
         fileTypes.delete(from);
       }
+      // What is said about the file goes with it.
+      const beside = files.get(notesPath(from));
+      if (beside && !isNotes(from) && !files.has(notesPath(to))) { files.set(notesPath(to), new Y.Text(beside.toString())); files.delete(notesPath(from)); }
     });
     selfChange = null;
     if (wasOpen) goto(to);
@@ -881,15 +1131,18 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     if (!info.canEdit) return;
     const content = files.get(path)?.toString() ?? '';
     const chosen = fileTypes.get(path);
+    const beside = isNotes(path) ? undefined : files.get(notesPath(path))?.toString();
     selfChange = 'delete';
     doc.transact(() => {
       files.delete(path);
       fileTypes.delete(path);
+      if (beside !== undefined) files.delete(notesPath(path));
     });
     selfChange = null;
     toast(`Deleted ${path}.`, { action: { label: 'Undo', run: () => {
       if (files.has(path)) return toast(`${path} exists again, so nothing was restored.`);
       replaceText(path, content);
+      if (beside !== undefined && !files.has(notesPath(path))) replaceText(notesPath(path), beside);
       if (chosen !== undefined) fileTypes.set(path, chosen);
     } } });
   }
@@ -977,6 +1230,8 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     const query = filter.value.trim().toLowerCase();
     const top: Folder = { path: '', folders: new Map(), files: [] };
     for (const path of [...files.keys()].filter(validPath).sort((a, b) => a.localeCompare(b))) {
+      // What is said about a file is not listed as a file, unless the file it was about is gone.
+      if (isNotes(path) && files.has(notedPath(path))) continue;
       if (query && !path.toLowerCase().includes(query)) continue;
       let at = top;
       const parts = path.split('/');
@@ -1094,6 +1349,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
 
   async function renderPanel(): Promise<void> {
     const showing = tab;
+    if (showing === 'comments') return renderComments();
     if (showing === 'search') {
       const list = h('div', { class: 'found-list' });
       const input = h('input', { type: 'search', class: 'file-filter', value: searchWords, placeholder: 'Words, or #tag', 'aria-label': 'Search the project', autocomplete: 'off', spellcheck: 'false' });

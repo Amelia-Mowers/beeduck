@@ -154,6 +154,11 @@ function client(config: Config, token: string) {
   };
 }
 
+/** What a pull asks for: a version, and the comments kept beside files unless told to leave them. */
+function pullQuery(flags: Flags): string {
+  const version = versionQuery(flags);
+  return flags['no-comments'] ? version : `${version}${version ? '&' : '?'}comments=1`;
+}
 function versionQuery(flags: Flags): string {
   if (flags.snapshot !== undefined && flags.version !== undefined) throw new CliError('Use --snapshot or --version, not both.');
   if (typeof flags.snapshot === 'string') return `?snapshot=${encodeURIComponent(flags.snapshot)}`;
@@ -455,7 +460,7 @@ async function status(cwd: string, flags: Flags, out: (line: string) => void): P
   const config = await loadConfig(cwd);
   const root = resolve(cwd, config.dir);
   const lock = await readJson<Lock>(join(cwd, LOCK_FILE));
-  const manifest = await client(config, approvedToken(config, await loadToken(cwd, flags))).manifest(versionQuery(flags));
+  const manifest = await client(config, approvedToken(config, await loadToken(cwd, flags))).manifest(pullQuery(flags));
   const p = await plan(root, lock, manifest);
   const target = typeof flags.snapshot === 'string' ? `snapshot ${flags.snapshot} (version ${manifest.version})` : `version ${manifest.version}`;
   out(lock ? `Pulled: version ${lock.version}${lock.snapshot ? ` (snapshot ${lock.snapshot})` : ''}. Upstream: ${target}.` : `Nothing pulled yet. Upstream: ${target}.`);
@@ -477,7 +482,7 @@ async function pull(cwd: string, flags: Flags, out: (line: string) => void): Pro
   if (lock && (lock.project !== config.project || lock.server !== config.server) && !flags.force) {
     throw new CliError(`${LOCK_FILE} was written for another server or project. Delete it, or pull with --force, if the change is intended.`);
   }
-  const manifest = await api.manifest(versionQuery(flags));
+  const manifest = await api.manifest(pullQuery(flags));
   const p = await plan(root, lock, manifest);
 
   if (p.conflicts.length && !flags.force) {
@@ -540,8 +545,8 @@ Usage:
   beeduck init --create [name] [--server <url>] [--dir content] [--no-browser]
   beeduck login [--no-browser]
   beeduck trust [--token <token>]
-  beeduck status [--snapshot <name> | --version <n>]
-  beeduck pull   [--snapshot <name> | --version <n>] [--force]
+  beeduck status [--snapshot <name> | --version <n>] [--no-comments]
+  beeduck pull   [--snapshot <name> | --version <n>] [--force] [--no-comments]
 
 "init --project" sets this folder up for a project that exists. "init --create"
 makes a new project from the text files in the content folder: it says what it
@@ -556,7 +561,10 @@ person running it approves that code in the browser, signed in as a member of th
 given by --token or BEEDUCK_TOKEN is for --server or BEEDUCK_SERVER (the
 public server when neither is given). Servers must be HTTPS unless they are
 on this computer. "pull" exits with 2 and changes nothing when it would
-overwrite local edits; --force discards them.`;
+overwrite local edits; --force discards them. Comments made in the editor are
+kept beside the files they are about (gate.bdtalk.comments) and are pulled
+with them; --no-comments leaves them out, for a repository that should not
+carry the team's discussion.`;
 
 export async function run(argv: string[], cwd: string, out: (line: string) => void = console.log): Promise<number> {
   const [command, ...rest] = argv;

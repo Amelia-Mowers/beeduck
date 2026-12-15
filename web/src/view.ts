@@ -102,6 +102,7 @@ export function mountView(parent: HTMLElement, host: ViewHost): { destroy(): voi
       ...paths.filter((path) => host.project.format(path) === 'csv' || host.project.format(path) === 'json').map((path): [string, string] => [path, path]),
       ...folders.map((folder): [string, string] => folder === '' ? ['documents', 'Documents at the top of the project and below'] : [`documents in ${folder}`, `Documents in ${folder}`]),
       ...(folders.length > 0 ? [['tasks', 'Tasks: the checklist items in documents'] as [string, string]] : []),
+      ...(paths.some((path) => host.project.format(path) === 'talk') ? [['lines', 'Lines: every line of dialogue, with its status and owner'] as [string, string]] : []),
     ];
     if (chosen.from !== '' && !sources.some(([from]) => from === chosen.from)) chosen.from = '';
     const found = chosen.from === '' ? null : readView(host.path, `from ${chosen.from}`, host.project);

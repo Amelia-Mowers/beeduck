@@ -733,3 +733,40 @@ span.md-block { display: inline-block; vertical-align: top; margin: 0; }
 .view-field > span, .view-field > legend { font-weight: 600; font-size: 12.5px; padding: 0; }
 .view-field select { max-width: 100%; }
 .view-check { display: inline-flex; align-items: center; gap: 4px; margin-right: 14px; font-weight: 400; }
+
+/* Comments, and the status of dialogue lines */
+.note-gutter { min-width: 0; }
+.note-gutter .cm-gutterElement { padding: 0; cursor: pointer; }
+.note-mark { display: flex; align-items: stretch; height: 100%; gap: 3px; padding-right: 3px; }
+.note-stripe { width: 4px; border-radius: 2px; margin: 1px 0; }
+.note-stripe.changed { background-image: repeating-linear-gradient(135deg, transparent 0 3px, var(--bg) 3px 5px); }
+.note-bubble { align-self: center; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px 8px 8px 2px; background: var(--accent); color: var(--accentInk); font-weight: 700; font-size: 10.5px; line-height: 16px; text-align: center; }
+.note-quote { background: color-mix(in srgb, var(--accent) 26%, transparent); border-bottom: 1px solid var(--accent); }
+.status-red { background-color: #cc241d; } .status-orange { background-color: #d65d0e; } .status-yellow { background-color: #d79921; } .status-green { background-color: #689d6a; }
+.status-blue { background-color: #458588; } .status-purple { background-color: #b16286; } .status-grey { background-color: #928374; }
+.status-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }
+.status-menu .menu { width: 320px; }
+.status-menu select { width: 100%; }
+.status-edit { display: grid; grid-template-columns: 1fr 86px; gap: 6px; align-items: center; }
+.status-edit input[type="text"] { min-width: 0; }
+.status-check { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--muted); }
+.thread-new { display: grid; gap: 8px; }
+.thread-new .note { margin: 0; }
+.thread-words { width: 100%; resize: vertical; font: inherit; color: var(--ink, inherit); padding: 6px 9px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
+.thread-list { display: grid; gap: 12px; }
+.thread { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.thread.archived { opacity: .75; }
+.thread-on { text-align: left; font-size: 12.5px; color: var(--muted); border: 0; border-left: 3px solid var(--accent); border-radius: 0; padding: 1px 8px; background: none; min-height: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread-on:hover { color: var(--ink, inherit); }
+.thread-on.gone { border-left-color: var(--line); font-style: italic; white-space: normal; }
+.thread-said p { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.thread-by { display: flex; gap: 8px; align-items: baseline; font-size: 13px; }
+.thread .mention { color: var(--accent); }
+.thread .mention.me { background: var(--tint); border-radius: 4px; padding: 0 3px; }
+.thread-reply { display: flex; gap: 6px; }
+.thread-reply input { flex: 1; min-width: 0; }
+.thread-archive { justify-self: start; font-size: 12.5px; min-height: 0; padding: 0; }
+.thread-archived summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.thread-archived[open] { display: grid; gap: 12px; }
+.thread-file { display: grid; gap: 8px; }
+.thread-file .pill { margin-left: 8px; }

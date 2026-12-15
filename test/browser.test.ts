@@ -1114,6 +1114,13 @@ test('browser: a viewer reads a document as it is drawn, and cannot tick its box
 test('browser: the homepage demo holds a design document that reads the sample\'s own data', { skip }, async () => {
   const visitor = await person(null);
   await visitor.goto('/');
+  // The sample's dialogue has something said about it, and lines with a status: the margin shows both, and the tree does not list where they are kept.
+  await visitor.js(`document.getElementById('demo').scrollIntoView()`);
+  await visitor.until(`document.querySelector('#demo .note-stripe.status-green') && document.querySelector('#demo .note-stripe.status-red + .note-bubble')?.textContent === '1'`, 'stripes and a comment in the sample');
+  assert.equal(await visitor.js(`[...document.querySelectorAll('#demo .tree .row-main')].some((e) => e.title.endsWith('.comments'))`), false);
+  await visitor.click('#demo .topbar .tool', 'Comments');
+  await visitor.until(`document.querySelector('#demo .thread .thread-on')?.textContent === 'Keeper: It shines for ships that never came home.'`, 'the sample thread');
+  await visitor.click('#demo .panel .icon-button', 'Close panel');
   // The documents section's own button opens it.
   await visitor.click('#try-doc');
   await visitor.until(`document.querySelector('#demo .cm-editor.md-visual .md-h1') && document.querySelector('#demo .md-query')`, 'the document to be drawn');
@@ -1277,6 +1284,118 @@ test('browser: a translation table brings in the dialogue\'s lines, is translate
   // The same file is still a table, and text.
   await mia.click('.filebar .seg button', 'Table');
   await mia.until(`document.querySelector('.grid input')`, 'the plain table');
+  await clean();
+});
+
+test('browser: comments are made on lines, words and rows, answered by a viewer, archived, and lines are given a status', { skip }, async () => {
+  const made = await project('Reviewed', { 'gate.bdtalk': 'Guard: Halt.\n- Pay.\n    Guard: Thanks.\n', 'lore.md': '# Lore\n\nThe maul is slow.\n', 'items.csv': 'id,damage\nmaul,30\nsword,12\n' }, { sam: 'viewer' });
+  const mia = await person('mia');
+  await open(mia, made.id, 'gate.bdtalk');
+  await eventually(() => assert.match(made.text('gate.bdtalk') ?? '', /\[[a-z0-9]{6}\] Guard: Thanks/));
+  const keyOf = (line: string): string => new RegExp(`\\[([a-z0-9]{6})\\] ${line}`).exec(made.text('gate.bdtalk')!)![1];
+  const notes = (path: string): string => made.text(`${path}.comments`) ?? '';
+  const threads = (page: Page): Promise<string[][]> => page.js(`[...document.querySelectorAll('.thread-list > .thread')].map((t) => [t.querySelector('.thread-on').textContent, ...[...t.querySelectorAll('.thread-said')].map((s) => s.querySelector('b').textContent + ': ' + s.querySelector('p').textContent)])`);
+
+  // A comment on the line the cursor is in.
+  await mia.click('.cm-line', 'Thanks');
+  await mia.click('.topbar .tool', 'Comments');
+  await mia.until(`document.querySelector('.thread-target')?.textContent.startsWith('On line 3: Guard: Thanks.')`, 'what the comment would be on');
+  await mia.click('.thread-words');
+  await mia.type('Too polite? @sam what do you think');
+  await mia.click('.thread-new button', 'Comment');
+  await mia.until(`document.querySelectorAll('.thread-list > .thread').length === 1`, 'the thread');
+  assert.deepEqual(await threads(mia), [['Guard: Thanks.', 'mia: Too polite? @sam what do you think']]);
+  await eventually(() => assert.match(notes('gate.bdtalk'), new RegExp(`^\\{"thread":"[a-z0-9]{6}","on":\\{"key":"${keyOf('Guard: Thanks')}"\\},"by":"mia","at":\\d+,"text":"Too polite\\? @sam what do you think"\\}\\n$`)));
+  // It is marked in the margin, and the file tree does not list where it is kept.
+  await mia.until(`document.querySelector('.note-bubble')?.textContent === '1' && document.querySelector('.note-bubble').closest('.cm-gutterElement') !== null`, 'the mark in the margin');
+  assert.deepEqual(await mia.js(`[...document.querySelectorAll('.tree .row-main')].map((e) => e.title)`), ['gate.bdtalk', 'items.csv', 'lore.md']);
+
+  // A viewer cannot change the file, and can answer and start a thread of their own.
+  const sam = await person('sam');
+  await open(sam, made.id, 'gate.bdtalk');
+  await sam.click('.topbar .tool', 'Comments');
+  await sam.until(`document.querySelector('.thread .mention.me')?.textContent === '@sam'`, 'the thread, naming them');
+  assert.equal(await sam.sees('.thread-archive'), false, 'archiving is for those who can edit');
+  await sam.click('.thread-answer');
+  await sam.type('It is fine.');
+  await sam.press('Enter');
+  await mia.until(`document.querySelectorAll('.thread-said').length === 2`, 'the answer');
+  assert.deepEqual(await threads(mia), [['Guard: Thanks.', 'mia: Too polite? @sam what do you think', 'sam: It is fine.']]);
+  await sam.click('.cm-line', 'Halt');
+  await sam.click('.thread-words');
+  await sam.type('Shouty.');
+  await sam.click('.thread-new button', 'Comment');
+  await mia.until(`document.querySelectorAll('.thread-list > .thread').length === 2`, 'the viewer\'s thread');
+  assert.deepEqual((await threads(mia)).map((thread) => thread[0]), ['Guard: Halt.', 'Guard: Thanks.'], 'in the order of the file');
+  if (process.env.BEEDUCK_SHOT_COMMENTS) writeFileSync(process.env.BEEDUCK_SHOT_COMMENTS, Buffer.from((await mia.send('Page.captureScreenshot')).data, 'base64'));
+
+  // Archived: put away, kept, and brought back.
+  await mia.click('.thread-archive', 'Archive');
+  await mia.until(`document.querySelectorAll('.thread-list > .thread').length === 1 && document.querySelector('.thread-archived summary')?.textContent === 'Archived (1)'`, 'one put away');
+  assert.match(notes('gate.bdtalk'), /Shouty\./, 'nothing is deleted');
+  assert.match(notes('gate.bdtalk'), /\{"archive":"[a-z0-9]{6}","by":"mia","at":\d+\}/);
+  await mia.click('.thread-archived summary');
+  await mia.click('.thread-archived .thread-archive', 'Restore');
+  await mia.until(`document.querySelectorAll('.thread-list > .thread').length === 2`, 'brought back');
+
+  // The line a thread was on is deleted: the thread stays, and says so.
+  made.link.write('gate.bdtalk', made.text('gate.bdtalk')!.replace(/\[[a-z0-9]{6}\] Guard: Halt\.\n/, ''));
+  await mia.until(`document.querySelector('.thread-on.gone')?.textContent === 'the text this was about is gone'`, 'the thread whose line is gone');
+
+  // Status: the lines selected are given one, and a stripe in the margin shows every line's.
+  await mia.click('.cm-line', 'Thanks');
+  await mia.click('.filebar .tool', 'Status ▾');
+  await mia.until(`document.querySelector('.status-menu .menu-legend')?.textContent === 'This line is'`, 'the menu, for one line');
+  await mia.click('.status-menu .menu .tool', 'Final');
+  await mia.until(`document.querySelectorAll('.note-stripe.status-green').length === 1 && document.querySelectorAll('.note-stripe.status-orange').length === 1`, 'a green stripe, and the other line the usual orange');
+  await eventually(() => assert.match(notes('gate.bdtalk'), new RegExp(`\\{"line":"${keyOf('Guard: Thanks')}","status":"final","final":"Thanks\\."\\}`)));
+  await mia.click('.filebar .tool', 'Status ▾');
+  await mia.js(`(() => { const s = document.querySelector('.status-menu select[aria-label="Owner"]'); s.value = 'sam'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await eventually(() => assert.match(notes('gate.bdtalk'), /"status":"final","owner":"sam","final":"Thanks\."/));
+  // Its words change after it was called final: the stripe says so.
+  await mia.click('.cm-line', 'Thanks');
+  await mia.press('End');
+  await mia.type('!');
+  await mia.until(`document.querySelector('.note-stripe.status-green.changed')`, 'the stripe of a final line that changed');
+  if (process.env.BEEDUCK_SHOT_STATUS) writeFileSync(process.env.BEEDUCK_SHOT_STATUS, Buffer.from((await mia.send('Page.captureScreenshot')).data, 'base64'));
+
+  // Words of a document: quoted, and tinted where they stand.
+  await open(mia, made.id, 'lore.md');
+  await mia.click('.filebar .seg button', 'Text');
+  await mia.until(`document.querySelector('.cm-content')?.textContent.includes('# Lore')`, 'the document as text');
+  await mia.click('.cm-line', 'The maul is slow');
+  await mia.press('Home');
+  await mia.press('End', { shift: true });
+  await mia.until(`document.querySelector('.thread-target')?.textContent === 'On “The maul is slow.”'`, 'the words selected');
+  await mia.click('.thread-words');
+  await mia.type('Is it?');
+  await mia.click('.thread-new button', 'Comment');
+  await mia.until(`document.querySelector('.note-quote')?.textContent === 'The maul is slow.'`, 'the words tinted');
+  assert.match(notes('lore.md'), /"on":\{"quote":"The maul is slow\.","before":"# Lore\\n\\n","after":"\\n"\}/);
+
+  // A row of a table, by its first cell.
+  await open(mia, made.id, 'items.csv');
+  await mia.click('.stage input[data-row="2"][data-column="1"]');
+  await mia.until(`document.querySelector('.thread-target')?.textContent === 'On the row sword'`, 'the row stood in');
+  await mia.click('.thread-words');
+  await mia.type('Too weak.');
+  await mia.click('.thread-new button', 'Comment');
+  await mia.until(`document.querySelector('.thread-list .thread-on')?.textContent === 'Row sword'`, 'the thread on the row');
+  assert.match(notes('items.csv'), /"on":\{"row":"sword"\}/);
+
+  // The whole project: every file with open threads.
+  await mia.click('.panel .seg button', 'Whole project');
+  await mia.until(`document.querySelectorAll('.thread-file').length === 3`, 'the three files');
+  assert.deepEqual(await mia.js(`[...document.querySelectorAll('.thread-file > .found-file')].map((e) => e.firstChild.textContent)`), ['gate.bdtalk', 'items.csv', 'lore.md']);
+
+  // What is said about a file goes with it when it is renamed.
+  await mia.click('.panel .seg button', 'This file');
+  await mia.click('.tree button', 'Rename or move items.csv');
+  await mia.until(`document.activeElement?.matches('.tree input') && document.activeElement.value === 'items.csv'`, 'the name to be editable');
+  await mia.press('a', { control: true });
+  await mia.type('data/items.csv');
+  await mia.press('Enter');
+  await eventually(() => { assert.match(notes('data/items.csv'), /Too weak\./); assert.equal(made.text('items.csv.comments'), undefined); });
   await clean();
 });
 

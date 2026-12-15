@@ -105,6 +105,17 @@ export async function mount(root: HTMLElement, controls: HTMLElement[], opened: 
   const history: SampleProject['history'] = new Map();
   for (const [name,text] of Object.entries(samples)) files.set(name,new Y.Text(text));
   assignKeys();
+  // Something said about the harbor scene, and two of its lines given a status, kept beside it as comments are.
+  {
+    const key = (line: string): string => new RegExp(`\\[([a-z0-9]+)\\] ${line}`).exec(files.get('harbor.bdtalk')!.toString())?.[1] ?? '';
+    const day = Date.now() - 86_400_000;
+    files.set('harbor.bdtalk.comments', new Y.Text([
+      { thread: 'k3f9q2', on: { key: key('Keeper: It shines') }, by: 'dana', at: day, text: 'Keep this line. @mia can the ferry price come up here too?' },
+      { reply: 'k3f9q2', by: 'mia', at: day + 3_600_000, text: 'Yes, once the fares are settled.' },
+      { line: key('Keeper: The last ferry'), status: 'final', owner: 'mia', final: 'The last ferry leaves at dusk.' },
+      { line: key('Keeper: It shines'), status: 'outline', owner: 'dana' },
+    ].map((entry) => JSON.stringify(entry)).join('\n') + '\n'));
+  }
   save();
   doc.on('update', (_,origin)=>{
     if(origin!==assignKeys) queueMicrotask(assignKeys);

@@ -288,6 +288,12 @@ user-facing account is the Documents chapter of the docs; how it is built:
   `TranslationServer` and `BeeDuckTalk.words()` looks lines up by key, and
   speakers by `speaker/Name`. The preview plays in a language through
   `Play.words`.
+- Comments and line status (`shared/notes.ts`): kept beside a file in
+  `<path>.comments`, one JSON object per line (thread, reply, archive, line).
+  Editors write it as any file; a viewer's comment goes through
+  `POST /api/projects/:id/comments`. The manifest leaves these files out
+  unless asked with `?comments=1`, which `beeduck pull` does (`--no-comments`
+  to skip). `from lines` in a view reads dialogue lines with status and owner.
 - F9 in the game (`BeeDuck.show_in_editor()`): the position report carries a
   `show` counter; an open editor of that person goes to the line, and if the
   server answers `editors: 0` the game opens `/app#/p/<id>/<path>?at=<key>`.

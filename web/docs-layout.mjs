@@ -10,6 +10,7 @@ export const CHAPTERS = [
   ['boards', 'Boards'],
   ['views', 'Views'],
   ['translations', 'Translations'],
+  ['comments', 'Comments and line status'],
   ['scripts', 'Scripts'],
   ['releases', 'Releases and playtests'],
   ['godot-reference', 'Addon reference'],

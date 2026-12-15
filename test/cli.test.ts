@@ -188,7 +188,7 @@ test('the token goes only to the server it was approved for, whatever the config
     point(elsewhere);
     assert.equal((await beeduck('trust')).code, 0);
     await beeduck('status');
-    assert.deepEqual(heard, [`/raw/${projectId}/manifest Bearer ${token}`]);
+    assert.deepEqual(heard, [`/raw/${projectId}/manifest?comments=1 Bearer ${token}`]);
     assert.equal(JSON.stringify([local('dialogue/intro.txt'), readFileSync(join(repo, 'beeduck.lock'), 'utf8')]), before, 'no file changed through any of it');
   } finally {
     delete process.env.BEEDUCK_TOKEN;
