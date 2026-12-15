@@ -67,4 +67,34 @@ The addon's code, its documentation and this listing were written with an AI cod
 | --- | --- |
 | Version name | 0.4.0 |
 | Minimum Godot version | 4.6 |
-| Changelog | 0.4.0: A Connect button on the BeeDuck tab: it opens a page in your browser where you pick the project (or name a new one) and approve, and the tab fills itself in and saves. No token to copy; pasting one by hand is still there under "Enter a token by hand". 0.3.0: BeeDuck Talk, a dialogue language (.bdtalk files) that can be edited while the game is in the middle of a conversation: BeeDuck.open_dialogue(path) gives a dialogue, start() a conversation that keeps its place through edits, with conditions, values and changes written as GDScript expressions an example box (res://addons/beeduck/talk_box.gd), the editor marks the line your running game is on, and a button there takes the game to the line under the cursor; live scripts no longer need to be allowed on each computer: a project that marks its scripts live is trusting its editors as a repository trusts its contributors (set BEEDUCK_SCRIPTS=off to opt a computer out); a check that runs once and quits, for build machines (res://addons/beeduck/check.tscn, or BeeDuck.check_all()), with a GitHub action that runs it. 0.2.0: the game checks data against the project's schema; edits arrive at once (the server tells the game, no more asking every 3 seconds); project scripts can run live with BeeDuck.load_script(), off unless you allow it on your computer; scripts that do not compile are reported with the line; reports say which commit of the game made them. 0.1.1: the read token is sent only to the server it was saved for, and only over HTTPS unless the server is on this computer. 0.1.0: first release. |
+| Changelog | The block below, pasted as it is: one line per change |
+
+**Changelog**
+
+```
+0.4.0
+- A Connect button on the BeeDuck tab. It opens a page in your browser where you pick the project (or name a new one) and approve; the tab fills itself in and saves.
+- No token to copy. Pasting one by hand is still there under "Enter a token by hand".
+
+0.3.0
+- BeeDuck Talk, a dialogue language (.bdtalk files) that can be edited while the game is in the middle of a conversation.
+- BeeDuck.open_dialogue(path) gives a dialogue; start() gives a conversation that keeps its place through edits.
+- Conditions, values and changes in dialogue are GDScript expressions.
+- An example dialogue box: res://addons/beeduck/talk_box.gd.
+- The editor marks the line your running game is on, and a button there takes the game to the line under the cursor.
+- Live scripts no longer need to be allowed on each computer. A project that marks its scripts live is trusting its editors as a repository trusts its contributors. Set BEEDUCK_SCRIPTS=off to opt a computer out.
+- A check that runs once and quits, for build machines: res://addons/beeduck/check.tscn, or BeeDuck.check_all(). A GitHub action runs it.
+
+0.2.0
+- The game checks data against the project's schema.
+- Edits arrive at once: the server tells the game, with no more asking every 3 seconds.
+- Project scripts can run live with BeeDuck.load_script().
+- Scripts that do not compile are reported with the line.
+- Reports say which commit of the game made them.
+
+0.1.1
+- The read token is sent only to the server it was saved for, and only over HTTPS unless the server is on this computer.
+
+0.1.0
+- First release.
+```
