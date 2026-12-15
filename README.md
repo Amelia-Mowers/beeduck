@@ -494,6 +494,21 @@ Guard: [#stern] Halt. You have {{player.gold}} gold.
   parsers refuse a property that is not closed; a backslash makes a character
   plain. The example box draws parts as BBCode letter by letter, knows `wait`
   and `speed`, and has `styles` for properties of the game's own.
+- Variables: `var gold = 10` declares one for the whole project, `set gold -= 3`
+  changes it using variables only, and `$>` may not. The game holds them in
+  `BeeDuck.memory` (`beeduck_memory.gd`), which records every change, so
+  `run.back()` can show the line before with the variables as they were when
+  the conversation left it. The game reports the values with its place; the
+  editor shows them beside each `var` line and can ask the asker's own game to
+  set one or go back (`POST /api/projects/:id/ask`, a short queue delivered on
+  the game's wait under `asks`, only to an addon that sends `ask=`).
+- Preview: `shared/talk-play.ts` plays a file in the browser with variables
+  and no game, and `shared/talk-expr.ts` works out the variable-only part of
+  an expression, with what is the game's as an unknown: `false and game.x()`
+  is false, `true and game.x()` cannot be told. `preview` is true there and
+  false in the game. `test/talk-expr-cases.json` holds the evaluator and
+  Godot to the same answers, and the variable-only plays in
+  `test/talk-plays.json` are run by both.
 - `BeeDuck.open_dialogue(path)` gives a `BeeDuckTalk`; `start(section, names)`
   gives a `BeeDuckTalkRun` with `line_shown`, `line_changed`, `waiting_changed`
   and `ended`. `test/talk-plays.json` is the record of what each edit does to

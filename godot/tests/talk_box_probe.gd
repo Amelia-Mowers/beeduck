@@ -58,4 +58,24 @@ func _ready() -> void:
 	run.begin()
 	BeeDuck.unregister_name("main")
 	_say("freed", { "problem": gone })
+
+	# Variables: kept with the place for a save file, put back from one (a value for a variable not
+	# declared yet waits for it), and the Back button takes a line and its changes back.
+	box.allow_back = true
+	var shop: BeeDuckTalk = BeeDuckTalk.from_text("var gold = 10\nOne {{gold}}.\nset gold -= 3\nTwo {{gold}}.\n")
+	box.play(shop.start())
+	await get_tree().process_frame
+	var back_at_first: bool = box._back.visible
+	box.run.advance()
+	await get_tree().process_frame
+	var kept: Dictionary = box.save_place()
+	var back_at_second: bool = box._back.visible
+	box._back.pressed.emit()
+	await get_tree().process_frame
+	var after_back: String = box._text.get_parsed_text()
+	BeeDuck.memory.restore({ "gold": 4.0, "later": true, "list": [1] })
+	await get_tree().process_frame
+	var later: BeeDuckTalk = BeeDuckTalk.from_text("var later = false\n")
+	_say("memory", { "back": [back_at_first, back_at_second], "kept": kept["memory"], "after_back": after_back, "restored": box._text.get_parsed_text(), "whole": BeeDuck.memory.gold is int, "later": BeeDuck.memory.later, "all": BeeDuck.memory.save() })
+	later = null
 	get_tree().quit()

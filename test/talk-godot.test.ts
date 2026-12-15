@@ -47,6 +47,8 @@ test('talk in Godot: the same cases, and conversations that keep their place thr
     // A styled property draws as its BBCode; an unknown one shows as written; a save holds the file and the place.
     { kind: 'box', what: 'styled', text: 'psst x [nope]y[/nope] [z]', place: ['memory', 'path', 'position'], resumed: false, button: 'Go.' },
     { kind: 'box', what: 'freed', problem: ['this dialogue line 1: "main" was given to this conversation, but the object has since been freed. Register it again when it is made, or call BeeDuck.unregister_name("main").'] },
+    // Variables go into a save with the place and come back from one; Back shows only when there is a line to go back to.
+    { kind: 'box', what: 'memory', back: [false, true], kept: { gold: 7 }, after_back: 'One 10.', restored: 'One 4.', whole: true, later: true, all: { gold: 4, later: true } },
   ], boxed.stdout + boxed.stderr);
 
   // The demo's talk scene, from the local copy of the content, played with key presses.

@@ -42,9 +42,11 @@ func declare(source: String, starts: Dictionary) -> void:
 			if not _starts.has(name):
 				_starts[name] = _sources[from][name]
 	for name: String in _starts:
-		if not _values.has(name) or (before.has(name) and _same(_values[name], before[name]) and not _same(before[name], _starts[name])):
+		if not _values.has(name) or _kind(_values[name]) != _kind(_starts[name]) or (before.has(name) and _same(_values[name], before[name]) and not _same(before[name], _starts[name])):
 			_values[name] = _starts[name]
 			changed.emit(name, _starts[name])
+		elif _starts[name] is int and _values[name] is float and _values[name] == floorf(_values[name]):
+			_values[name] = int(_values[name])
 
 
 static func _same(a: Variant, b: Variant) -> bool:
@@ -142,10 +144,18 @@ func restore(saved: Dictionary) -> void:
 		if not _same(_values[name], value):
 			_values[name] = value
 			changed.emit(name, value)
+	# A value for a variable not declared yet is kept for when it is: the save may be read
+	# before the project's files have all arrived.
+	for name: Variant in saved:
+		if name is String and not _starts.has(name) and _kind(saved[name]) != "":
+			_values[name] = saved[name]
 
 
 ## Every variable back to its starting value.
 func reset() -> void:
+	for name: String in _values.keys():
+		if not _starts.has(name):
+			_values.erase(name)
 	restore({})
 
 
