@@ -6,6 +6,7 @@ import { EditorState, type Extension, Prec, type Range, StateEffect, StateField 
 import { Decoration, type DecorationSet, EditorView, keymap, ViewPlugin, type ViewUpdate, WidgetType } from '@codemirror/view';
 import { expressionIn, parse, readLine, type SpanKind, withoutKeys } from '../../shared/talk.ts';
 import { asLiteral, type Data, gameNames, kindOf, literal, toText, type Value } from '../../shared/talk-expr.ts';
+import { autocompletion, completionStatus, startCompletion, type Completion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
 import type { Problem } from './checks.ts';
 
 const CLASSES: Record<Exclude<SpanKind, 'key'>, string> = {
@@ -31,6 +32,11 @@ export type World = {
   /** With the data files dialogue names, so what reads one is not taken for the game's. */
   declared: ReadonlyMap<string, Value | Data>;
   values: { where: string; of: ReadonlyMap<string, Value>; set: (name: string, value: Value) => void } | null;
+  /**
+   * What this file can point at: the lines of itself and of the files it imports, by key, with their
+   * words and the file they are in ('' for this one); the places a jump can go; and how to go to a line.
+   */
+  near?: { lines: ReadonlyMap<string, { words: string; path: string }>; targets: readonly string[]; go: (path: string, key: string) => void };
 };
 export const worldIs = StateEffect.define<World>();
 const world = StateField.define<World>({
@@ -105,6 +111,61 @@ class ValueWidget extends WidgetType {
   ignoreEvent(): boolean { return true; }
 }
 
+/** The key inside seen("...") shown as the words of the line it is the key of. Click to go there. */
+class LineChip extends WidgetType {
+  readonly key: string;
+  readonly words: string | null;
+  readonly path: string;
+  readonly go: ((path: string, key: string) => void) | null;
+  constructor(key: string, words: string | null, path: string, go: ((path: string, key: string) => void) | null) {
+    super();
+    this.key = key;
+    this.words = words;
+    this.path = path;
+    this.go = go;
+  }
+  eq(other: LineChip): boolean { return other.key === this.key && other.words === this.words && other.path === this.path; }
+  toDOM(): HTMLElement {
+    const chip = document.createElement('span');
+    chip.className = this.words === null ? 'talk-chip talk-chip-lost' : 'talk-chip';
+    chip.dataset.key = this.key;
+    chip.textContent = this.words === null ? this.key : this.words.length > 32 ? `${this.words.slice(0, 31)}…` : this.words || '(an empty line)';
+    chip.title = this.words === null ? 'No line of this file, or of a file it imports, has this key' : `${this.path ? `${this.path}: ` : ''}${this.words}\nClick to go to the line`;
+    if (this.words !== null && this.go) chip.addEventListener('mousedown', (event) => { event.preventDefault(); this.go!(this.path, this.key); });
+    return chip;
+  }
+  ignoreEvent(): boolean { return true; }
+}
+
+/** Offer the lines seen("") can ask about, and the places a jump can go, as they are typed. */
+function complete(context: CompletionContext): CompletionResult | null {
+  const near = context.state.field(world, false)?.near;
+  if (!near) return null;
+  const line = context.state.doc.lineAt(context.pos);
+  const before = line.text.slice(0, context.pos - line.from);
+  const asked = /\bseen\(\s*"?([^")]*)$/.exec(before);
+  if (asked) {
+    const from = context.pos - asked[1].length;
+    const quoted = asked[0].includes('"');
+    const options: Completion[] = [...near.lines].map(([key, found]) => ({
+      label: found.words || '(an empty line)',
+      detail: found.path || undefined,
+      // The key goes in, with its quotes and the bracket that closes it, wherever those are already.
+      apply: (view: EditorView, _completion: Completion, start: number, end: number) => {
+        const rest = view.state.sliceDoc(end, end + 2);
+        const insert = `${quoted ? '' : '"'}${key}${rest.startsWith('"') ? '' : '"'}${rest === '")' || rest.startsWith(')') ? '' : ')'}`;
+        view.dispatch({ changes: { from: start, to: end, insert }, selection: { anchor: start + insert.length + (rest === '")' ? 2 : rest.startsWith(')') || rest.startsWith('"') ? 1 : 0) }, userEvent: 'input.complete' });
+      },
+    }));
+    return { from, options, validFor: /^[^")]*$/ };
+  }
+  const jump = /=>(<?)\s*([A-Za-z0-9_/]*)$/.exec(before);
+  if (jump && (context.explicit || jump[2] !== '' || /=><?\s+$/.test(before))) {
+    return { from: context.pos - jump[2].length, options: [...near.targets, ...(jump[1] ? [] : ['END'])].map((label) => ({ label })), validFor: /^[A-Za-z0-9_/]*$/ };
+  }
+  return null;
+}
+
 const needsGame = Decoration.mark({ class: 'talk-game', attributes: { title: 'This asks the game, so the preview cannot work it out. Where the preview should take a side, add: or preview' } });
 
 function decorate(view: EditorView): { all: DecorationSet; keys: DecorationSet } {
@@ -122,6 +183,16 @@ function decorate(view: EditorView): { all: DecorationSet; keys: DecorationSet }
         else all.push(marks.get(span.kind)!.range(span.from, span.to));
         // A $> line is all the game's, and says so by itself. Anywhere else, what reaches into the game is marked.
         if (span.kind === 'code' && read.kind !== 'mutation' && read.kind !== 'var' && read.kind !== 'data' && read.kind !== 'import' && gameNames(expressionIn(line.text.slice(span.from - line.from, span.to - line.from)), known.declared).length > 0) all.push(needsGame.range(span.from, span.to));
+      }
+      // The key in seen("...") reads as the words of its line.
+      if (read.kind !== 'comment' && known.near) {
+        for (const asked of line.text.matchAll(/\bseen\(\s*"([^"]+)"\s*\)/g)) {
+          const start = line.from + asked.index + asked[0].indexOf('"') + 1;
+          const found = known.near.lines.get(asked[1]);
+          const chip = Decoration.replace({ widget: new LineChip(asked[1], found ? found.words : null, found?.path ?? '', known.near.go) }).range(start, start + asked[1].length);
+          all.push(chip);
+          keys.push(chip);
+        }
       }
       const now = read.kind === 'var' && read.name ? known.values?.of.get(read.name) : undefined;
       if (now !== undefined) all.push(Decoration.widget({ widget: new ValueWidget(read.name!, now, known.values!.where, known.values!.set), side: 1 }).range(line.to));
@@ -143,6 +214,14 @@ const plugin = ViewPlugin.fromClass(class {
   update(update: ViewUpdate): void {
     if (update.docChanged || update.viewportChanged || update.transactions.some((tr) => tr.effects.some((effect) => effect.is(gamesAt) || effect.is(worldIs)))) this.sets = decorate(update.view);
     if (update.selectionSet || update.docChanged) this.left(update);
+    // The server writes a key into a line as it is typed, and takes it out again when the line turns out to be a jump.
+    // Either closes a list of lines or labels that is open, so it is opened again.
+    if (update.docChanged && update.view.hasFocus && completionStatus(update.state) === null && update.transactions.some((tr) => tr.docChanged && !tr.isUserEvent('input') && !tr.isUserEvent('delete') && !tr.isUserEvent('undo') && !tr.isUserEvent('redo'))) {
+      const head = update.state.selection.main.head;
+      const line = update.state.doc.lineAt(head);
+      const before = line.text.slice(0, head - line.from);
+      if (/\bseen\(\s*"[^")]+$/.test(before) || /=><?\s*[A-Za-z0-9_/]+$/.test(before)) setTimeout(() => { if (update.view.hasFocus && completionStatus(update.view.state) === null) startCompletion(update.view); }, 0);
+    }
   }
   /**
    * A line emptied of its text keeps its key while the cursor is on it, so it can be
@@ -221,7 +300,7 @@ const aroundKeys = Prec.high(keymap.of([
 
 /** Colours, hidden keys, and a clipboard that carries no keys either way. */
 export function talk(): Extension {
-  return [games, world, plugin, aroundKeys, EditorView.clipboardOutputFilter.of(withoutKeys), EditorView.clipboardInputFilter.of(withoutKeys), EditorState.languageData.of(() => [{ commentTokens: { line: '#' } }])];
+  return [games, world, plugin, aroundKeys, autocompletion({ override: [complete], activateOnTyping: true, icons: false }), EditorView.clipboardOutputFilter.of(withoutKeys), EditorView.clipboardInputFilter.of(withoutKeys), EditorState.languageData.of(() => [{ commentTokens: { line: '#' } }])];
 }
 
 /** What is wrong with a dialogue file, as the editor's other checks report it. */

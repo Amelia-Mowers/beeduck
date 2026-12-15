@@ -16,6 +16,7 @@ const declared = (text: string, files: Record<string, string> = {}): Map<string,
 function start(text: string, at?: string, files: Record<string, string> = {}, chance: () => number = () => 0, before: Record<string, number> = {}, given: Record<string, number> = {}): { play: Play; memory: Memory } {
   const memory = new Memory();
   memory.declare(declared(text, files));
+  memory.watched = new Set([text, ...Object.values(files)].flatMap((file) => parse(file).watched));
   // The file played has no path, as a dialogue the game makes from text has none; the files it imports are read as they are when asked for.
   const play = new Play(parse(text), memory, '', (path) => path in files ? parse(files[path]) : null);
   // The data files it names are the demo game's own, as the game reads them from its local copy.
@@ -34,7 +35,7 @@ function start(text: string, at?: string, files: Record<string, string> = {}, ch
 /** What the game's record says of a line: who, the words, the choices, and where it is when it is inside a section. */
 const look = (line: Shown | null): unknown[] => line ? [line.speaker, line.plain, line.choices.map((choice) => choice.allowed ? choice.plain : `(${choice.plain})`), ...(line.sections.length > 0 ? [{ all: line.properties, label: line.label, sections: line.sections }] : [])] : [];
 
-for (const entry of plays.filter((play) => /^(variables: declared|back:|choices after a condition|sections:|data:|imports:|random:|temp:)/.test(play.name))) {
+for (const entry of plays.filter((play) => /^(variables: declared|back:|choices after a condition|sections:|data:|imports:|random:|temp:|once:)/.test(play.name))) {
   test(`preview, as in the game: ${entry.name}`, () => {
     const files = { ...entry.files };
     let text = entry.text;

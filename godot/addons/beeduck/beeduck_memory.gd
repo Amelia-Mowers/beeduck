@@ -21,6 +21,9 @@ var _starts: Dictionary = {}    # name -> starting value, across all of them
 var _values: Dictionary = {}
 var _data_sources: Dictionary = {}  # the file declaring -> { name: path of a data file }
 var _data: Dictionary = {}          # name -> path, across all of them
+var _watch_sources: Dictionary = {}  # the file declaring -> the keys it asks about with seen("...")
+var _watched: Dictionary = {}        # key -> true, across all of them
+var _seen: Dictionary = {}           # key -> true: lines shown and choices taken, among those asked about
 var _journal: Array = []        # [name, the value before], oldest first
 var _dropped: int = 0           # how many old entries were let go
 const JOURNAL_MAX := 4000
@@ -65,6 +68,34 @@ func declare_data(source: String, names: Dictionary) -> void:
 		for name: String in _data_sources[from]:
 			if not _data.has(name):
 				_data[name] = _data_sources[from][name]
+
+
+## The keys one dialogue file asks about with [code]seen("...")[/code], replacing what it asked
+## about before. Only these, and [code][once][/code] choices, are kept track of.
+func declare_watched(source: String, keys: Array) -> void:
+	if keys.is_empty():
+		_watch_sources.erase(source)
+	else:
+		_watch_sources[source] = keys
+	_watched = {}
+	for from: String in _watch_sources:
+		for key: String in _watch_sources[from]:
+			_watched[key] = true
+
+
+## A line was shown or a choice taken. Kept only if some dialogue asks about it, or
+## [param always] (a [code][once][/code] choice).
+func see(key: String, always: bool = false) -> void:
+	if _seen.has(key) or not (always or _watched.has(key)):
+		return
+	_seen[key] = true
+	_journal.append(["@seen:" + key, null])
+
+
+## Whether a line was shown or a choice taken, by its key: what [code]seen("...")[/code] in dialogue gives.
+## False for a key no dialogue asks about, which is not kept track of.
+func was_seen(key: String) -> bool:
+	return _seen.has(key)
 
 
 ## The file that declares a variable or names a data file, or "" if none does.
@@ -162,16 +193,28 @@ func mark() -> int:
 func undo_to(point: int) -> void:
 	while _dropped + _journal.size() > point and not _journal.is_empty():
 		var entry: Array = _journal.pop_back()
+		if entry[0].begins_with("@seen:"):
+			_seen.erase(entry[0].substr(6))
+			continue
 		if _starts.has(entry[0]) and not _same(_values[entry[0]], entry[1]):
 			_values[entry[0]] = entry[1]
 			changed.emit(entry[0], entry[1])
 
 
-## Every variable and its value, to keep in a save file.
-func save() -> Dictionary:
+## Every variable and its value.
+func variables() -> Dictionary:
 	var out: Dictionary = {}
 	for name: String in _starts:
 		out[name] = _values[name]
+	return out
+
+
+## Everything to keep in a save file: every variable and its value, and under "@seen" the keys
+## of the lines seen that dialogue asks about, when there are any.
+func save() -> Dictionary:
+	var out: Dictionary = variables()
+	if not _seen.is_empty():
+		out["@seen"] = _seen.keys()
 	return out
 
 
@@ -181,6 +224,10 @@ func save() -> Dictionary:
 func restore(saved: Dictionary) -> void:
 	_journal = []
 	_dropped = 0
+	_seen = {}
+	if saved.get("@seen") is Array:
+		for key: Variant in saved["@seen"]:
+			_seen[str(key)] = true
 	for name: String in _starts:
 		var value: Variant = saved.get(name, _starts[name])
 		if _kind(value) != _kind(_starts[name]):

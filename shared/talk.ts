@@ -88,6 +88,8 @@ export type TalkLine = {
   target?: string;
   returns?: boolean;
   all?: boolean;
+  /** On a choice: marked [once]. */
+  once?: boolean;
   /** On a var: declared with temp, so it starts again with each conversation. */
   temp?: boolean;
   /** On a label or a section: marked [entry]. */
@@ -98,7 +100,7 @@ export type TalkLine = {
 
 export type Jump = { target: string; returns: boolean; all: boolean; key: string | null; line: number };
 /** `code` is the condition for the choice to be allowed; `show` the condition for it to be offered at all. */
-export type Choice = { key: string | null; text: string; tags: string[]; code: string | null; show: string | null; body: Node[]; line: number };
+export type Choice = { key: string | null; text: string; tags: string[]; code: string | null; show: string | null; body: Node[]; line: number; once?: true };
 export type Node =
   | { kind: 'line'; key: string | null; speaker: string; text: string; tags: string[]; choices: Choice[]; line: number }
   | { kind: 'choices'; choices: Choice[]; line: number }
@@ -119,7 +121,9 @@ export type Var = { name: string; value: Value; line: number; temp?: true };
 export type DataName = { name: string; path: string; line: number };
 /** Another dialogue file this one imports: `import "market.bdtalk" as market`. */
 export type Import = { name: string; path: string; line: number };
-export type Talk = { sections: Section[]; vars: Var[]; data: DataName[]; imports: Import[]; problems: Problem[]; lines: TalkLine[]; text: string };
+export type Talk = { sections: Section[]; vars: Var[]; data: DataName[]; imports: Import[]; problems: Problem[]; lines: TalkLine[]; text: string;
+  /** The keys this file asks about with seen("..."): only these, and [once] choices, are kept track of. */
+  watched: string[] };
 
 /** Read one line. `from` is where it starts in the whole text. */
 export function readLine(raw: string, number: number, from: number, problems: Problem[] = []): TalkLine {
@@ -325,7 +329,11 @@ function readWhole(raw: string, number: number, from: number, problems: Problem[
     // The line ends with a jump, conditions, or both, in either order.
     // [if ...] says when a choice may be taken; [show_if ...] says when it is there at all.
     for (;;) {
-      if ((found = /\s*\[(if|show_if)(?:\s+([^\]]*))?\]\s*$/.exec(text))) {
+      if ((found = /\s*\[once\]\s*$/.exec(text))) {
+        // [once]: offered until it has been taken.
+        line.once = true;
+        span(1 + found.index + found[0].indexOf('['), 6, 'keyword');
+      } else if ((found = /\s*\[(if|show_if)(?:\s+([^\]]*))?\]\s*$/.exec(text))) {
         const code = (found[2] ?? '').trim();
         if (found[1] === 'if') line.code = code; else line.show = code;
         span(1 + found.index + found[0].indexOf('['), found[0].trimEnd().length - found[0].indexOf('['), 'code');
@@ -390,6 +398,19 @@ function readWhole(raw: string, number: number, from: number, problems: Problem[
 /** What a jump can name: a label or section of this file, or one of an imported file as name/label. */
 const TARGET = /^[A-Za-z_][A-Za-z0-9_]*(?:\/[A-Za-z_][A-Za-z0-9_]*)?$/;
 
+/** Every seen("key") written in a file, with where the key is. */
+function seenIn(lines: TalkLine[], text: string): { key: string; from: number; to: number }[] {
+  const found: { key: string; from: number; to: number }[] = [];
+  for (const line of lines) {
+    if (line.kind === 'comment' || line.kind === 'blank') continue;
+    for (const call of text.slice(line.from, line.to).matchAll(/\bseen\(\s*"([^"]*)"\s*\)/g)) {
+      const from = line.from + call.index + call[0].indexOf('"') + 1;
+      found.push({ key: call[1], from, to: from + call[1].length });
+    }
+  }
+  return found;
+}
+
 /** The labels and sections of a file marked [entry]: where the game starts its conversations. */
 export function entriesOf(talk: Talk): string[] {
   return talk.sections.flatMap((section) => [...(section.entry ? [section.name] : []), ...section.body.flatMap((node) => node.kind === 'open' && node.entry ? [node.name] : [])]);
@@ -427,6 +448,11 @@ export function importProblems(talk: Talk, path: string, load: (path: string) =>
     if (!other || labelsOf(other).has(label)) continue;
     const span = line.spans.findLast((candidate) => candidate.kind === 'target')!;
     problems.push({ from: span.from, to: span.to, message: `${talk.imports.find((entry) => entry.name === file)!.path} has no label or section named ${label}` });
+  }
+  // seen("key") asks about a line of this file or of a file it imports.
+  const near = new Set([talk, ...found.values()].flatMap((file) => file ? keysIn(file.text) : []));
+  for (const asked of seenIn(talk.lines, talk.text)) {
+    if (!near.has(asked.key)) problems.push({ from: asked.from, to: Math.max(asked.to, asked.from + 1), message: `No line of this file, or of a file it imports, has the key ${asked.key}.` });
   }
   return problems;
 }
@@ -546,7 +572,7 @@ export function parse(text: string): Talk {
         body.push({ kind: 'line', key: line.key, speaker: line.speaker ?? '', text: line.text ?? '', tags: line.tags ?? [], choices: [], line: line.number });
         break;
       case 'choice': {
-        const choice: Choice = { key: line.key, text: line.text ?? '', tags: line.tags ?? [], code: line.code ?? null, show: line.show ?? null, body: [], line: line.number };
+        const choice: Choice = { key: line.key, text: line.text ?? '', tags: line.tags ?? [], code: line.code ?? null, show: line.show ?? null, body: [], line: line.number, ...(line.once ? { once: true } : {}) };
         // Choices belong to the line before them. With no line there, they stand on their own.
         if (last?.kind === 'line' || last?.kind === 'choices') last.choices.push(choice);
         else body.push({ kind: 'choices', choices: [choice], line: line.number });
@@ -607,7 +633,8 @@ export function parse(text: string): Talk {
     problems.push({ from: span.from, to: span.to, message: `There is no label or section named ${line.target} in this file` });
   }
   problems.sort((a, b) => a.from - b.from);
-  return { sections, vars, data, imports, problems, lines, text };
+  const watched = [...new Set(seenIn(lines, text).map((found) => found.key))];
+  return { sections, vars, data, imports, problems, lines, text, watched };
 }
 
 /** Whether a line of this kind is something a conversation can be stopped on or come back to, and so carries a key. */

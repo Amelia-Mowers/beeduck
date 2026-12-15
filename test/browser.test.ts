@@ -182,6 +182,40 @@ test('browser: the line a game is on is marked, and carets are still shared whil
   await clean();
 });
 
+test('browser: seen() is given a line picked by its words, shows them where the key is, and goes there; a jump is offered the labels of imported files', { skip }, async () => {
+  const made = await project('Picked', {
+    'dialogue/gate.bdtalk': 'import "dialogue/market.bdtalk" as market\n[b2b2b2] Guard: Halt.\nif ',
+    'dialogue/market.bdtalk': '~ stalls\n[f5f5f5] Seller: Fresh pears!\n',
+  });
+  const mia = await person('mia');
+  await open(mia, made.id, 'dialogue/gate.bdtalk');
+  const gate = (): string => made.text('dialogue/gate.bdtalk') ?? '';
+  const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
+  await mia.until(`document.querySelectorAll('.cm-content .cm-line').length === 3`, 'the file');
+  await mia.js(`(() => { const view = document.querySelector('.cm-content'); view.focus(); const lines = view.querySelectorAll('.cm-line'); getSelection().selectAllChildren(lines[lines.length - 1]); getSelection().collapseToEnd(); })()`);
+  // The lines of the file and of the files it imports are offered by their words; the key is what is written.
+  await mia.type('seen("pear');
+  await mia.until(`document.querySelector('.cm-tooltip-autocomplete li')?.textContent.includes('Seller: Fresh pears!')`, 'the line to be offered by its words');
+  await pause(250);
+  await mia.press('Enter');
+  await eventually(() => assert.match(gate(), /\nif seen\("f5f5f5"\)$/));
+  // Where the key is, the words of the line are shown.
+  await mia.until(`document.querySelector('.talk-chip')?.textContent === 'Seller: Fresh pears!'`, 'the words in place of the key');
+  assert.deepEqual(await mia.js(`[...document.querySelectorAll('.cm-lintRange-error')].map((e) => e.textContent)`), []);
+  // A jump is offered this file's labels and those of the files it imports, under their names here.
+  await mia.press('Enter');
+  await mia.type('=> mar');
+  await mia.until(`document.querySelector('.cm-tooltip-autocomplete li')?.textContent === 'market/stalls'`, 'the label of the imported file');
+  await pause(250);
+  await mia.press('Enter');
+  await eventually(() => assert.match(gate(), /=> market\/stalls$/));
+  // Clicking the words goes to the line, in the file it is in, and the way back is offered.
+  await mia.js(`document.querySelector('.talk-chip').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))`);
+  await mia.until(`document.querySelector('.crumb .leaf')?.textContent === 'market.bdtalk'`, 'the file the line is in');
+  await mia.until(`!document.querySelector('.tool.return')?.hidden`, 'the way back');
+  if (process.env.BEEDUCK_SHOT_PICK) { await mia.click('.tool.return'); await mia.until(`document.querySelector('.talk-chip')`, 'the gate again'); writeFileSync(process.env.BEEDUCK_SHOT_PICK, Buffer.from((await mia.send('Page.captureScreenshot')).data, 'base64')); }
+});
+
 test('browser: a dialogue file is played in the editor with the project\'s variables, which can be set there; a running game\'s are shown and set too', { skip }, async () => {
   const SHOP = 'var gold = 10\n@shop [#location=shop]\nKeeper: [#calm] You have {{gold}} of {{purse.max}}.\n@end shop\n$> purse.open()\nset gold -= 3\n- Pay [b]now[/b]. [if gold >= 5]\n    set met = true\n    Keeper: Paid, {{gold}} left. {{met}}\n- Leave.\n    Keeper: Bye. {{items.sword.damage}} {{items.swrod.x}}\ndata items = "data/items.csv"\nimport "dialogue/flags.bdtalk" as flags\n';
   const made = await project('Played', { 'dialogue/flags.bdtalk': 'var met = false\n', 'dialogue/shop.bdtalk': SHOP, 'data/items.csv': ITEMS });

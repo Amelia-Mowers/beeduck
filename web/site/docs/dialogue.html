@@ -123,6 +123,29 @@ Guard: Move along.</code></pre>
       <li>Choices can sit under choices, as deep as you like.</li>
     </ul>
 
+    <h3 id="once">Once, and what has been seen</h3>
+<pre><code class="lang-talk">Guard: Well?
+- Ask about the war. [once]
+    Guard: It goes badly.
+- Ask about the gate. [if not seen("k3f9x2")]
+    Guard: It is shut.
+- Leave.</code></pre>
+    <table>
+      <tr><th>You write</th><th>It means</th></tr>
+      <tr><td><code>- Ask about the war. [once]</code></td><td>Offered until the player has taken it, and not again.</td></tr>
+      <tr><td><code>seen("k3f9x2")</code></td><td>In any condition or value: true once the line with that <a href="#keys">key</a> has been shown, or the choice with that key taken.</td></tr>
+    </table>
+    <ul>
+      <li><b>It lasts like a variable.</b> What has been seen is kept from one conversation to the next, goes into a <a href="#saving">save</a> with the variables, and is taken back by <a href="#back">going back</a>.</li>
+      <li><b>Only what is asked about is kept.</b> The game notes a line when some dialogue file has a <code>seen()</code> with its key, and a choice when it is marked <code>[once]</code>. Nothing is recorded for the rest, so a save does not grow with the script.</li>
+      <li>So a <code>seen()</code> written today is false for a line the player passed yesterday, before anything asked.</li>
+      <li><code>seen()</code> asks about a line of the same file, or of a file it <a href="#imports">imports</a>. A key that is in neither is a problem, shown in the editor.</li>
+      <li><code>[once]</code> goes at the end of the choice, with <code>[if …]</code> and a jump in any order.</li>
+      <li><b>You pick the line by its words, not its key.</b> Type <code>seen("</code> and some of the line’s words, and choose it from the list. The key is what is written in the file; the editor shows the line’s words in its place. Click them to go to the line.</li>
+      <li>A line cut and pasted gets a new key, so a <code>seen()</code> that asked about it is marked as a problem: pick the line again.</li>
+      <li>From the game’s code: <code>BeeDuck.memory.was_seen("k3f9x2")</code>.</li>
+    </ul>
+
     <h3 id="labels">Labels and jumps</h3>
 <pre><code class="lang-talk">~ gate
 Guard: Halt.
@@ -192,6 +215,7 @@ Guard: Back already?</code></pre>
       <li>Importing a file also gives this one <a href="#variables">its variables and data names</a>.</li>
       <li>An import of a file that is not there, and a jump to a label the file does not have, are problems, shown in the editor.</li>
       <li>An <code>import</code> line can be anywhere in the file. The top is where a reader looks for it.</li>
+      <li>After <code>=&gt;</code> the editor offers the labels and sections of this file and of the files it imports.</li>
     </ul>
 
     <h3 id="sections">Sections: properties for a stretch of the file</h3>
@@ -670,7 +694,9 @@ BeeDuck.memory.restore(save["memory"])</code></pre>
 
     <h2 id="limits">Not there yet</h2>
     <ul>
-      <li>Counting by itself: a choice offered only once, or how often a place was visited. Keep such things in a <a href="#variables">variable</a> and set it yourself.</li>
+      <li>Counting how often a place was visited. <a href="#once"><code>[once]</code> and <code>seen()</code></a> say whether; for how often, keep a <a href="#variables">variable</a> and set it yourself.</li>
+      <li><code>[once]</code> on a line that is not a choice. Put the line under <code>if not seen("…")</code>.</li>
+
       <li>Variables that hold lists, or anything but a number, true or false, or text.</li>
       <li>Conditions and changes in the middle of a line’s text.</li>
       <li>A word picked at random inside a line (<code>[[this|or this]]</code> in Dialogue Manager), loops and <code>match</code>.</li>

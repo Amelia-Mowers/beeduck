@@ -374,14 +374,17 @@ func _declare_from(path: String) -> void:
 		return
 	var starts: Dictionary = {}
 	var named: Dictionary = {}
+	var watched: Array = []
 	if has_file(path):
 		var parsed: Dictionary = BeeDuckTalk.Parser.parse(get_text(path))
+		watched = parsed["watched"]
 		for found: Dictionary in parsed["vars"]:
 			starts[found["name"]] = found["value"]
 		for found: Dictionary in parsed["data"]:
 			named[found["name"]] = found["path"]
 	BeeDuckTalk.memory.declare(path, starts)
 	BeeDuckTalk.memory.declare_data(path, named)
+	BeeDuckTalk.memory.declare_watched(path, watched)
 
 
 ## A data file as dialogue reads it: a copy that cannot be changed, in which a number with
@@ -473,7 +476,7 @@ func _start_place_timer() -> void:
 ## What the editor is told: the line, the variables, and whether the conversation can go back.
 func _place_now() -> Array:
 	var run: Variant = _last_run.get_ref() if _last_run != null else null
-	return [_place[0], _place[1], JSON.stringify(BeeDuckTalk.memory.save()), run != null and run.can_go_back]
+	return [_place[0], _place[1], JSON.stringify(BeeDuckTalk.memory.variables()), run != null and run.can_go_back]
 
 
 func _send_position() -> void:

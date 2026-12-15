@@ -140,7 +140,7 @@ function compileFile(program: Program, talk: Talk, file: string, root: boolean):
         step.tags = from.kind === 'line' ? from.tags : [];
         step.choices = from.choices.map((choice) => {
           program.keys.set(keyOf(choice), id);
-          return { key: keyOf(choice), text: choice.text, tags: choice.tags, code: choice.code, show: choice.show, line: choice.line, first: body(choice.body, next, section) };
+          return { key: keyOf(choice), text: choice.text, tags: choice.tags, code: choice.code, show: choice.show, once: choice.once === true, line: choice.line, first: body(choice.body, next, section) };
         });
         step.key = from.kind === 'line' ? keyOf(from) : step.choices[0].key;
         program.keys.set(step.key, id);
@@ -172,6 +172,16 @@ export class Memory {
   values = new Map<string, Value>();
   private starts = new Map<string, Value>();
   private journal: [string, Value][] = [];
+  /** The keys of lines shown and choices taken, among those something asks about. */
+  seen = new Set<string>();
+  /** The keys the project's dialogue asks about with seen("..."). */
+  watched: ReadonlySet<string> = new Set();
+  /** A line was shown or a choice taken. Kept only if something asks (or `always`: a [once] choice). */
+  see(key: string, always = false): void {
+    if (this.seen.has(key) || !(always || this.watched.has(key))) return;
+    this.seen.add(key);
+    this.journal.push([`@seen:${key}`, true]);
+  }
 
   /** Every variable the project declares, with the value it starts from. New ones start there at once. */
   declare(starts: ReadonlyMap<string, Value>): void {
@@ -198,10 +208,11 @@ export class Memory {
   undoTo(mark: number): void {
     while (this.journal.length > mark) {
       const [name, old] = this.journal.pop()!;
-      if (this.values.has(name)) this.values.set(name, old);
+      if (name.startsWith('@seen:')) this.seen.delete(name.slice(6));
+      else if (this.values.has(name)) this.values.set(name, old);
     }
   }
-  reset(): void { this.journal = []; this.values = new Map(this.starts); }
+  reset(): void { this.journal = []; this.values = new Map(this.starts); this.seen.clear(); }
   /** Put these back to what they start from: the temp variables, when a conversation starts. */
   restart(names: string[]): void { for (const name of names) if (this.starts.has(name)) this.set(name, this.starts.get(name)!); }
 }
@@ -217,6 +228,7 @@ export class Play {
   private id = -1;
   private stack: string[] = [];
   private firsts: number[] = [];
+  private onces: boolean[] = [];
   private history: { key: string; stack: string[]; mark: number; carried: string }[] = [];
   /** The key of the line whose words stay up while choices that stand alone are offered. */
   private carried = '';
@@ -233,6 +245,7 @@ export class Play {
     const scope = this.program.scope.get(this.file);
     return new Map<string, Value | Data>([...this.data, ...this.memory.values].filter(([name]) => !scope || scope.has(name)));
   }
+  private wasSeen = (key: string): boolean => this.memory.seen.has(key);
   /** The file the step being run is written in. */
   private file = '';
 
@@ -278,6 +291,7 @@ export class Play {
   choose(index: number): boolean {
     if (this.finished || !this.line?.choices[index]?.allowed) return false;
     this.leave();
+    this.memory.see(this.line.choices[index].key, this.onces[index]);
     this.go(this.firsts[index]);
     return true;
   }
@@ -332,7 +346,7 @@ export class Play {
     if (!this.said.some((said) => said.line === line && said.message === message)) this.said.push({ line, message, ...(skipped ? { skipped } : {}) });
   }
   private truth(code: string, line: number): boolean {
-    const result = evaluate(code, this.names);
+    const result = evaluate(code, this.names, undefined, this.wasSeen);
     if (!result.ok) this.say(line, `${result.why}. Counted as false: ${code}`);
     return result.ok && truthy(result.value);
   }
@@ -345,7 +359,7 @@ export class Play {
       const close = open < 0 ? -1 : text.indexOf('}}', open + 2);
       if (close < 0) return out + text.slice(from);
       const code = text.slice(open + 2, close).trim();
-      const result = evaluate(code, this.names);
+      const result = evaluate(code, this.names, undefined, this.wasSeen);
       if (!result.ok) this.say(line, `${result.why}. Left as written: {{${code}}}`);
       // What is left as written is made plain text, so its brackets are not read as anything.
       out += text.slice(from, open) + (result.ok ? toText(result.value) : `\\{\\{${code}\\}\\}`);
@@ -356,7 +370,7 @@ export class Play {
     const old = this.names.has(step.name) ? this.memory.values.get(step.name) : undefined;
     if (old === undefined && this.memory.values.has(step.name)) return this.say(step.line, `"${step.name}" is declared in a file this one does not import.`);
     if (old === undefined) return this.say(step.line, `There is no variable named "${step.name}". Declare it with: var ${step.name} = 0`);
-    const result = evaluate(step.code, this.names);
+    const result = evaluate(step.code, this.names, undefined, this.wasSeen);
     if (!result.ok) return this.say(step.line, `${result.why}. Not done: set ${step.name} ${step.op} ${step.code}`);
     const value = step.op === '=' ? result.value : operate(step.op[0], old, result.value);
     if (value instanceof Error) return this.say(step.line, `${value.message}.`);
@@ -424,8 +438,11 @@ export class Play {
     this.file = step.file;
     const choices: ShownChoice[] = [];
     const firsts: number[] = [];
-    for (const choice of step.choices as { key: string; text: string; tags: string[]; code: string | null; show: string | null; line: number; first: number }[]) {
+    const onces: boolean[] = [];
+    for (const choice of step.choices as { key: string; text: string; tags: string[]; code: string | null; show: string | null; once: boolean; line: number; first: number }[]) {
+      if (choice.once && this.memory.seen.has(choice.key)) continue;
       if (choice.show !== null && !this.truth(choice.show, choice.line)) continue;
+      onces.push(choice.once);
       choices.push({ ...readText(this.fill(choice.text, choice.line)), key: choice.key, tags: choice.tags, allowed: choice.code === null || this.truth(choice.code, choice.line) });
       firsts.push(choice.first);
     }
@@ -433,11 +450,13 @@ export class Play {
     if (step.kind === 'choices' && choices.length === 0) return false;
     this.id = id;
     this.firsts = firsts;
+    this.onces = onces;
     // Choices standing alone have no words of their own: they show those of the line before, if it is still there.
     const before = step.kind === 'choices' && this.carried !== '' ? this.program.nodes[this.program.keys.get(this.carried) ?? -1] : undefined;
     const words = before?.kind === 'line' ? before : step;
     this.line = { ...readText(this.fill(words.text, words.line)), key: step.key, speaker: readText(this.fill(words.speaker, words.line)).plain, tags: words.tags, properties: properties([...words.inherited, ...words.tags]), choices, label: step.section, sections: step.sections, line: step.line, repeated: words !== step };
     if (remember) {
+      if (step.kind === 'line') this.memory.see(step.key);
       this.history.push({ key: step.key, stack: [...this.stack], mark: this.memory.mark(), carried: this.carried });
       if (this.history.length > 500) this.history.shift();
     }

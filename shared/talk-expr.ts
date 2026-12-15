@@ -136,7 +136,8 @@ export function operate(op: string, a: Value, b: Value): Value | Error {
  * The value of an expression, from the variables alone. `preview` is true here and false in the game.
  * Fails, with the reason, when the answer depends on something only the game knows.
  */
-export function evaluate(code: string, vars: Vars, misses?: string[]): Result {
+/** `seen` says whether the line with a key has been shown, for seen("key"): without it, that is the game's to know. */
+export function evaluate(code: string, vars: Vars, misses?: string[], seen?: (key: string) => boolean): Result {
   const read = tokens(code);
   /** Something asked of the project's data that is not in it: said, and kept for the editor to mark. */
   const miss = (why: string): Part => { misses?.push(why); return fail(why); };
@@ -260,7 +261,13 @@ export function evaluate(code: string, vars: Vars, misses?: string[]): Result {
       if (!take(')')) return fail('A ( is never closed');
     } else if (token.kind === 'name') {
       const name = token.text;
-      if (peek().kind === 'op' && peek().text === '(' && Object.hasOwn(FUNCTIONS, name)) {
+      if (peek().kind === 'op' && peek().text === '(' && name === 'seen') {
+        at++;
+        const key = ternary();
+        if (!take(')')) return fail('A ( is never closed');
+        if (!known(key) || typeof key.value !== 'string') part = fail('seen() takes the key of a line, in quotes');
+        else part = seen ? { value: seen(key.value) } : { why: 'What has been seen is the game\'s to know, so this cannot be told here', game: true };
+      } else if (peek().kind === 'op' && peek().text === '(' && Object.hasOwn(FUNCTIONS, name)) {
         at++;
         const args: Part[] = [];
         if (!take(')')) {
@@ -354,7 +361,7 @@ export function gameNames(code: string, vars: Vars): string[] {
     const after = read[i + 1], before = read[i - 1];
     if (token.kind !== 'name' || (before?.kind === 'op' && before.text === '.')) return;
     if (vars.has(token.text) || token.text === 'preview') return;
-    if (Object.hasOwn(FUNCTIONS, token.text) && after?.kind === 'op' && after.text === '(') return;
+    if ((Object.hasOwn(FUNCTIONS, token.text) || token.text === 'seen') && after?.kind === 'op' && after.text === '(') return;
     names.add(token.text);
   });
   return [...names];

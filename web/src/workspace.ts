@@ -21,7 +21,7 @@ import { mountView } from './view.ts';
 import { STARTER as VIEW_STARTER } from '../../shared/view.ts';
 import { STARTER as BOARD_STARTER } from '../../shared/board.ts';
 import { backlinks, headingsIn, linksIn, placeOf, resolve as resolveLink, retarget, search, tagsOf, type Project as MarkdownProject } from '../../shared/md.ts';
-import { importProblems, parse as parseTalk, readLine, variableProblems, type NamedData, type Talk } from '../../shared/talk.ts';
+import { importProblems, labelsOf, parse as parseTalk, readLine, variableProblems, type NamedData, type Talk } from '../../shared/talk.ts';
 import { type Data, float, int, readData, type Value } from '../../shared/talk-expr.ts';
 import { Memory, Play, type Part } from '../../shared/talk-play.ts';
 import { mountGrid, type Grid } from './grid.ts';
@@ -1497,11 +1497,23 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       values = { where: 'your running game', of: held, set: (name, value) => void askGame({ set: { name, value: typeof value === 'object' ? value.n : value } }) };
     }
     const data = dataNow();
-    const now = JSON.stringify([[...starts], [...data].map(([name, found]) => [name, found.raw]), values?.where, [...(values?.of ?? [])]]);
+    // What the file can point at: its own lines and labels, and those of the files it imports.
+    const own = parseTalk(view.state.doc.toString());
+    const lines = new Map<string, { words: string; path: string }>();
+    const targets: string[] = [];
+    const reach = (talk: Talk, path: string, prefix: string): void => {
+      for (const line of talk.lines) if (line.key && (line.kind === 'line' || line.kind === 'choice') && !lines.has(line.key)) lines.set(line.key, { words: `${line.speaker ? `${line.speaker}: ` : line.kind === 'choice' ? '- ' : ''}${line.text ?? ''}`, path });
+      for (const name of labelsOf(talk)) targets.push(prefix + name);
+    };
+    reach(own, '', '');
+    for (const entry of own.imports) { const other = entry.path === openPath ? null : talkAt(entry.path); if (other) reach(other, entry.path, `${entry.name}/`); }
+    const here = openPath!;
+    const near = { lines, targets, go: (path: string, key: string) => openAt(path || here, key) };
+    const now = JSON.stringify([[...starts], [...data].map(([name, found]) => [name, found.raw]), values?.where, [...(values?.of ?? [])], [...lines], targets]);
     if (view === worldView && now === worldShown) return;
     worldView = view;
     worldShown = now;
-    view.dispatch({ effects: worldIs.of({ declared: new Map<string, Value | Data>([...data, ...starts]), values }) });
+    view.dispatch({ effects: worldIs.of({ declared: new Map<string, Value | Data>([...data, ...starts]), values, near }) });
   }
 
   /** Another dialogue file of the project, for a file that imports it. */
@@ -1512,6 +1524,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   function startPlay(fromCursor = false): void {
     if (!view || !openPath) return;
     playMemory.declare(startsNow());
+    playMemory.watched = new Set([...parsed.values()].flatMap((entry) => entry.talk.watched));
     if (!fromCursor) playMemory.reset();
     playing = new Play(parseTalk(view.state.doc.toString()), playMemory, openPath, talkAt);
     playing.data = dataNow();
@@ -1536,6 +1549,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     playTimer = setTimeout(() => {
       if (playing && view && openPath && !previewing) {
         playMemory.declare(startsNow());
+    playMemory.watched = new Set([...parsed.values()].flatMap((entry) => entry.talk.watched));
         playing.data = dataNow();
         playing.adopt(parseTalk(view.state.doc.toString()));
         renderPlay();

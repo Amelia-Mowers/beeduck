@@ -230,6 +230,11 @@ static func _read_whole(raw: String, number: int, problems: Array) -> Dictionary
 		# The line ends with a jump, conditions, or both, in either order.
 		# [if ...] says when a choice may be taken; [show_if ...] says when it is there at all.
 		while true:
+			if text.strip_edges(false, true).ends_with("[once]"):
+				# [once]: offered until it has been taken.
+				line["once"] = true
+				text = text.strip_edges(false, true).trim_suffix("[once]")
+				continue
 			found = _inline_if.search(text)
 			if found:
 				var code: String = found.get_string(2).strip_edges()
@@ -360,15 +365,21 @@ static func _check_values(text: String, problem: Callable) -> void:
 ## Read a whole file. Returns [code]{ "sections": [...], "problems": [...] }[/code]:
 ## the sections as a tree (the same shape the editor's parser gives), and what
 ## is wrong, each problem a [code]{ "line", "message" }[/code] with the line counted from 0.
+static var _seen: RegEx = RegEx.create_from_string("\\bseen\\(\\s*\"([^\"]*)\"\\s*\\)")
 static var _import: RegEx = RegEx.create_from_string("^import\\s+(\"(?:[^\"\\\\]|\\\\.)*\"?|\\S+(?=\\s+as\\s))\\s*(?:(as)\\b\\s*(.*))?$")
 ## What a jump can name: a label or section of this file, or one of an imported file as name/label.
 static var _target: RegEx = RegEx.create_from_string("^[A-Za-z_][A-Za-z0-9_]*(?:/[A-Za-z_][A-Za-z0-9_]*)?$")
 static func parse(text: String) -> Dictionary:
 	var problems: Array = []
 	var lines: Array = []
+	var watched: Array = []  # the keys asked about with seen("...")
 	var number := 0
 	for raw: String in text.split("\n"):
 		lines.append(read_line(raw.trim_suffix("\r"), number, problems))
+		if lines[-1]["kind"] != "comment":
+			for asked: RegExMatch in _seen.search_all(raw):
+				if not watched.has(asked.get_string(1)):
+					watched.append(asked.get_string(1))
 		number += 1
 
 	var sections: Array = []
@@ -503,6 +514,8 @@ static func parse(text: String) -> Dictionary:
 				body.append({ "kind": "line", "key": line["key"], "speaker": line["speaker"], "text": line["text"], "tags": line["tags"], "choices": [], "line": line["number"] })
 			"choice":
 				var choice: Dictionary = { "key": line["key"], "text": line["text"], "tags": line["tags"], "code": line.get("code"), "show": line.get("show"), "body": [], "line": line["number"] }
+				if line.has("once"):
+					choice["once"] = true
 				# Choices belong to the line before them. With no line there, they stand on their own.
 				if last != null and (last["kind"] == "line" or last["kind"] == "choices"):
 					last["choices"].append(choice)
@@ -556,4 +569,4 @@ static func parse(text: String) -> Dictionary:
 			continue
 		problems.append({ "line": line["number"], "message": "There is no label or section named %s in this file" % target })
 	problems.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["line"] < b["line"])
-	return { "sections": sections, "vars": vars, "data": data, "imports": imports, "problems": problems }
+	return { "sections": sections, "vars": vars, "data": data, "imports": imports, "watched": watched, "problems": problems }

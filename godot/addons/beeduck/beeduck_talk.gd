@@ -89,6 +89,7 @@ func set_text(text: String) -> bool:
 	for found: Dictionary in parsed["data"]:
 		named[found["name"]] = found["path"]
 	memory.declare_data(_source, named)
+	memory.declare_watched(_source, parsed["watched"])
 	_link()
 	text_changed.emit()
 	changed.emit()
@@ -171,6 +172,7 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE and _source.begins_with("@"):
 		memory.declare(_source, {})
 		memory.declare_data(_source, {})
+		memory.declare_watched(_source, [])
 
 
 ## The names of the labels, in the order written. Lines before the first label are under one named "".
@@ -518,7 +520,7 @@ func _compile_body(program: Dictionary, body: Array, after: int, section: String
 				var choices: Array = []
 				for choice: Dictionary in from["choices"]:
 					var key: String = _key_of(choice, program["prefix"])
-					choices.append({ "key": key, "text": choice["text"], "tags": choice.get("tags", []), "code": choice["code"], "show": choice["show"], "line": choice["line"], "first": _compile_body(program, choice["body"], next, section) })
+					choices.append({ "key": key, "once": choice.get("once", false), "text": choice["text"], "tags": choice.get("tags", []), "code": choice["code"], "show": choice["show"], "line": choice["line"], "first": _compile_body(program, choice["body"], next, section) })
 					program["keys"][key] = id
 				node["choices"] = choices
 				node["key"] = _key_of(from, program["prefix"]) if from["kind"] == "line" else choices[0]["key"]

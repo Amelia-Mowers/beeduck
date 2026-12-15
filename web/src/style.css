@@ -296,6 +296,9 @@ button.link { display: inline; min-height: 0; padding: 0; border: 0; background:
 
 /* Dialogue: variables beside where they are declared, what asks the game, and the preview. */
 .talk-game { text-decoration: underline dotted color-mix(in srgb, var(--ink) 55%, transparent); text-underline-offset: 3px; }
+.talk-chip { padding: 0 6px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--ink); cursor: pointer; font-family: var(--ui, inherit); font-size: 0.92em; }
+.talk-chip:hover { background: color-mix(in srgb, var(--accent) 32%, transparent); }
+.talk-chip-lost { background: color-mix(in srgb, var(--danger) 22%, transparent); cursor: default; }
 .talk-now { margin-left: 1.5em; font-size: 11.5px; color: var(--muted); user-select: none; }
 .talk-value { all: unset; cursor: pointer; padding: 0 6px; border-radius: 9px; font-family: var(--mono); font-size: 12px; color: var(--ink); background: var(--tint); border: 1px solid var(--line); }
 .talk-value:hover, .talk-value:focus-visible { border-color: var(--accent); }

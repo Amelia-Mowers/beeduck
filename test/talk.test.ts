@@ -163,4 +163,12 @@ test('talk: a file names the variables and data it declares and those of the fil
     [3, 'A file does not import itself: its own labels are jumped to by name alone.'],
     [6, 'market.bdtalk has no label or section named nowhere'],
   ]);
+
+  // seen("key") asks about a line of this file or of a file it imports: only those keys are kept track of there.
+  const keyed = parse('[f5f5f5] Seller: Pears!\n');
+  const asks = 'import "market.bdtalk" as market\n[b2b2b2] Guard: Hm.\nif seen("b2b2b2") and seen("f5f5f5") and seen("zzzzzz")\n    [c3c3c3] Guard: Ha.\n# seen("nope")\n';
+  assert.deepEqual(parse(asks).watched, ['b2b2b2', 'f5f5f5', 'zzzzzz']);
+  assert.deepEqual(importProblems(parse(asks), 'a.bdtalk', (path) => path === 'market.bdtalk' ? keyed : null).map((problem) => [asks.slice(problem.from, problem.to), problem.message]), [
+    ['zzzzzz', 'No line of this file, or of a file it imports, has the key zzzzzz.'],
+  ]);
 });

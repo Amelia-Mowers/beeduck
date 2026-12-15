@@ -53,6 +53,7 @@ var _start_section: String
 var _start_keys: Array
 var _id: int = -1
 var _choice_firsts: Array = []
+var _choice_onces: Array = []
 var _busy: bool = false
 var _history: Array = []   # the lines shown, oldest first: { key, stack, mark }, mark being the point in memory's record
 var _backing: bool = false
@@ -84,6 +85,10 @@ class Lookup extends RefCounted:
 	var scoped: bool = false
 	## Variables and data used that are declared in a file the one being run does not import.
 	var hidden: Array = []
+
+	## seen("k3f9x2") in an expression: whether that line was shown, or that choice taken.
+	func seen(key: String) -> bool:
+		return BeeDuckTalk.memory.was_seen(key)
 
 	func _get(property: StringName) -> Variant:
 		var name := String(property)
@@ -199,6 +204,7 @@ func choose(choice: Variant) -> bool:
 	if index < 0 or index >= _choice_firsts.size() or not line["choices"][index]["allowed"]:
 		return false
 	_leave()
+	BeeDuckTalk.memory.see(line["choices"][index]["key"], _choice_onces[index])
 	_go(_choice_firsts[index])
 	return true
 
@@ -424,7 +430,9 @@ func _show(id: int, again: bool) -> bool:
 		return false
 	_id = id
 	_choice_firsts = shown["_firsts"]
+	_choice_onces = shown["_onces"]
 	shown.erase("_firsts")
+	shown.erase("_onces")
 	var same: bool = again and shown == line
 	line = shown
 	if again:
@@ -432,6 +440,8 @@ func _show(id: int, again: bool) -> bool:
 			line_changed.emit(line)
 	else:
 		if not _backing:
+			if node["kind"] == "line":
+				BeeDuckTalk.memory.see(node["key"])
 			_history.append({ "key": line["key"], "stack": _stack.duplicate(), "mark": BeeDuckTalk.memory.mark(), "carried": _carried })
 			if _history.size() > 500:
 				_history.pop_front()
@@ -443,7 +453,10 @@ func _show(id: int, again: bool) -> bool:
 func _render(node: Dictionary) -> Dictionary:
 	var choices: Array = []
 	var firsts: Array = []
+	var onces: Array = []
 	for choice: Dictionary in node["choices"]:
+		if choice["once"] and BeeDuckTalk.memory.was_seen(choice["key"]):
+			continue
 		if choice["show"] != null and not _true(choice["show"], choice["line"]):
 			continue
 		var offered: Dictionary = BeeDuckTalk.read_text(_fill(choice["text"], choice["line"]))
@@ -453,6 +466,7 @@ func _render(node: Dictionary) -> Dictionary:
 		})
 		choices.append(offered)
 		firsts.append(choice["first"])
+		onces.append(choice["once"])
 	# Choices standing alone have no words of their own: they show those of the line before, if it is still there.
 	var words: Dictionary = node
 	var repeated: bool = node["kind"] == "choices" and _carried != "" and _program["keys"].has(_carried) and _program["nodes"][_program["keys"][_carried]]["kind"] == "line"
@@ -463,7 +477,7 @@ func _render(node: Dictionary) -> Dictionary:
 		"key": node["key"], "speaker": BeeDuckTalk.read_text(_fill(words["speaker"], words["line"]))["plain"],
 		# A line has the properties of the sections it is in, the innermost winning, and then its own.
 		"tags": words["tags"].duplicate(), "properties": _properties(words["inherited"] + words["tags"]), "repeated": repeated,
-		"choices": choices, "label": node["section"], "sections": node["sections"].duplicate(), "_firsts": firsts,
+		"choices": choices, "label": node["section"], "sections": node["sections"].duplicate(), "_firsts": firsts, "_onces": onces,
 	})
 	return shown
 
