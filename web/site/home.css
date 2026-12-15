@@ -185,3 +185,7 @@ video{display:block;width:100%;aspect-ratio:920/620}
 .cost span,.plans2 li,#pricing article p:not(.cost){font-size:16px;line-height:1.6}
 .plans2 ul{padding-left:20px}
 .resources a,#pricing a,.loading a{color:var(--name)}
+.reel>img{display:block;width:100%;height:auto}
+.points{margin:18px 0 0;padding-left:1.1em;max-width:48ch;font-size:16.5px;line-height:1.45;font-weight:600}
+.points li{margin:7px 0}
+.points li::marker{color:var(--name)}
