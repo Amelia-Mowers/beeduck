@@ -56,7 +56,7 @@ export type SpanKind = 'key' | 'comment' | 'section' | 'speaker' | 'tag' | 'code
 export type Span = { from: number; to: number; kind: SpanKind };
 export type Problem = { from: number; to: number; message: string };
 /** `section` is a label line (~ name); `region` and `region_end` open and close a section (@name, @end name). */
-export type LineKind = 'blank' | 'comment' | 'section' | 'region' | 'region_end' | 'line' | 'choice' | 'jump' | 'if' | 'elif' | 'else' | 'mutation' | 'var' | 'set' | 'data' | 'import';
+export type LineKind = 'blank' | 'comment' | 'section' | 'region' | 'region_end' | 'line' | 'choice' | 'jump' | 'if' | 'elif' | 'else' | 'mutation' | 'var' | 'set' | 'data' | 'import' | 'random';
 
 /** One line of the file as written. Offsets count from the start of the text. */
 export type TalkLine = {
@@ -88,6 +88,8 @@ export type TalkLine = {
   target?: string;
   returns?: boolean;
   all?: boolean;
+  /** The line began with %: it is one of a group of which one is picked. `code` is the condition for it to be among them. */
+  random?: { weight: number; code: string | null };
 };
 
 export type Jump = { target: string; returns: boolean; all: boolean; key: string | null; line: number };
@@ -99,6 +101,8 @@ export type Node =
   | { kind: 'if'; branches: { code: string | null; body: Node[]; line: number }[]; line: number }
   | { kind: 'mutation'; code: string; line: number }
   | { kind: 'set'; name: string; op: string; code: string; line: number }
+  /** A group of which one is picked each time, by weight, from those whose condition holds. */
+  | { kind: 'random'; options: { weight: number; code: string | null; body: Node[]; line: number }[]; line: number }
   /** Where a section opens, with the properties its lines get, and where it closes. */
   | { kind: 'open'; name: string; tags: string[]; line: number }
   | { kind: 'close'; name: string; line: number }
@@ -114,6 +118,11 @@ export type Talk = { sections: Section[]; vars: Var[]; data: DataName[]; imports
 
 /** Read one line. `from` is where it starts in the whole text. */
 export function readLine(raw: string, number: number, from: number, problems: Problem[] = []): TalkLine {
+  const line = readWhole(raw, number, from, problems);
+  if (line.random && line.kind !== 'line' && line.kind !== 'jump' && line.kind !== 'random') problems.push({ from: line.keyTo, to: Math.max(line.to, line.keyTo + 1), message: 'After % comes a line, a jump, or nothing, with what it stands for indented under it' });
+  return line;
+}
+function readWhole(raw: string, number: number, from: number, problems: Problem[]): TalkLine {
   const indentText = /^[ \t]*/.exec(raw)![0];
   let indent = 0;
   for (const c of indentText) indent += c === '\t' ? 4 : 1;
@@ -122,8 +131,8 @@ export function readLine(raw: string, number: number, from: number, problems: Pr
   const keyed = KEY_AT_START.exec(rest);
   const key = keyed && validKey(keyed[1]) ? keyed[1] : null;
   const keyLength = key ? keyed![0].length : 0;
-  const bodyFrom = afterIndent + keyLength;
-  const body = rest.slice(keyLength).replace(/\s+$/, '');
+  let bodyFrom = afterIndent + keyLength;
+  let body = rest.slice(keyLength).replace(/\s+$/, '');
   const line: TalkLine = { number, from, to: from + raw.length, indent, kind: 'blank', key, keyFrom: afterIndent, keyTo: bodyFrom, strays: [], spans: [] };
   if (key) line.spans.push({ from: afterIndent, to: bodyFrom, kind: 'key' });
   for (const found of rest.slice(keyLength).matchAll(KEY_ANYWHERE)) {
@@ -181,6 +190,19 @@ export function readLine(raw: string, number: number, from: number, problems: Pr
     for (const [at, name] of open.entries()) problem(`[${name}] is never closed with [/${name}]. For a real square bracket, write \\[${name}]`, start + openedAt[at], name.length + 2);
   };
 
+  // One of a group of which one is picked: %, %3 for three times the chance, and a condition for it to be among them.
+  const chance = /^%(\d*)(?![^\s[])\s*(?:\[if(?:\s+([^\]]*))?\]\s*)?/.exec(body);
+  if (chance) {
+    span(0, 1 + chance[1].length, 'keyword');
+    const at = chance[0].indexOf('[');
+    if (at >= 0) span(at, chance[0].trimEnd().length - at, 'code');
+    line.random = { weight: chance[1] === '' ? 1 : Number(chance[1]), code: at >= 0 ? (chance[2] ?? '').trim() : null };
+    if (line.random.weight < 1) problem('The number after % is how many times the chance it has: 1 or more', 0, 1 + chance[1].length);
+    if (line.random.code === '') problem('This [if] has no condition in it', at, chance[0].trimEnd().length - at);
+    bodyFrom += chance[0].length;
+    body = body.slice(chance[0].length);
+    if (body === '') { line.kind = 'random'; return line; }
+  }
   if (body === '') {
     // A line emptied of its text is still that line while it has its key: someone is rewriting it.
     if (key) Object.assign(line, { kind: 'line', speaker: '', tags: [], text: '' });
@@ -418,8 +440,13 @@ export function parse(text: string): Talk {
   /** Every section opened, and the ones not closed yet, outermost first. */
   const regions: { name: string; line: number }[] = [];
   const unclosed: string[] = [];
+  /** Whether an empty line came just before this one: it ends a group of % lines. */
+  let gap = false;
   for (const line of lines) {
+    if (line.kind === 'blank') gap = true;
     if (line.kind === 'blank' || line.kind === 'comment') continue;
+    const afterGap = gap;
+    gap = false;
     if (line.kind === 'var') {
       // Wherever it is written, a variable is declared for the whole project: it is not a step of the conversation.
       if (vars.some((other) => other.name === line.name)) at(line, `There is already a variable named ${line.name}`);
@@ -485,8 +512,18 @@ export function parse(text: string): Talk {
       if (line.indent !== top.indent) at(line, 'This line does not line up with any line above it');
     }
     awaiting = null;
-    const body = top.body;
+    let body = top.body;
     const last = body[body.length - 1];
+    if (line.random) {
+      // % lines one after another are one group; an empty line starts another.
+      const group = last?.kind === 'random' && !afterGap ? last : { kind: 'random' as const, options: [], line: line.number };
+      if (group !== last) body.push(group);
+      const option = { weight: Math.max(line.random.weight, 1), code: line.random.code, body: [] as Node[], line: line.number };
+      group.options.push(option);
+      if (line.kind === 'random') { awaiting = option.body; continue; }
+      if (line.kind !== 'line' && line.kind !== 'jump') continue;
+      body = option.body;
+    }
     switch (line.kind) {
       case 'line':
         body.push({ kind: 'line', key: line.key, speaker: line.speaker ?? '', text: line.text ?? '', tags: line.tags ?? [], choices: [], line: line.number });

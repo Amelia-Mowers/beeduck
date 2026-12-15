@@ -35,6 +35,9 @@ static var memory: BeeDuckMemory = BeeDuckMemory.new()
 ## Gives the dialogue file at a path, for a file that imports it, or null if the project has none
 ## there. The BeeDuck autoload sets it; a game that makes its dialogue from text can set its own.
 static var loader: Callable = Callable()
+## What picks among [code]%[/code] lines: called for a number from 0 up to, not including, 1.
+## Godot's [method @GlobalScope.randf] unless the game gives its own, as one with a seed would.
+static var chance: Callable = Callable()
 
 ## Path of the file in the project, or "" for one made with [method from_text].
 var path: String = ""
@@ -225,6 +228,10 @@ func expression_problems() -> Array:
 				for branch: Dictionary in node["branches"]:
 					if branch["code"] != null:
 						_note(found, [branch["code"]], branch["line"])
+			"random":
+				for option: Dictionary in node["options"]:
+					if option["code"] != null:
+						_note(found, [option["code"]], option["line"])
 			"set":
 				codes.append(node["code"])
 			"mutation":
@@ -504,6 +511,11 @@ func _compile_body(program: Dictionary, body: Array, after: int, section: String
 				for branch: Dictionary in from["branches"]:
 					branches.append({ "code": branch["code"], "line": branch["line"], "first": _compile_body(program, branch["body"], next, section) })
 				node["branches"] = branches
+			"random":
+				var options: Array = []
+				for option: Dictionary in from["options"]:
+					options.append({ "weight": option["weight"], "code": option["code"], "line": option["line"], "first": _compile_body(program, option["body"], next, section) })
+				node["options"] = options
 			"mutation":
 				node["code"] = from["code"]
 			"set":
@@ -532,3 +544,6 @@ func _note_order(program: Dictionary, body: Array, section: String) -> void:
 			"if":
 				for branch: Dictionary in from["branches"]:
 					_note_order(program, branch["body"], section)
+			"random":
+				for option: Dictionary in from["options"]:
+					_note_order(program, option["body"], section)

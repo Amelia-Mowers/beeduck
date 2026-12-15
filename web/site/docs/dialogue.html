@@ -220,6 +220,32 @@ else
       <li><code>elif</code> and <code>else</code> are optional and line up with their <code>if</code>.</li>
     </ul>
 
+    <h3 id="random">Random lines</h3>
+<pre><code class="lang-talk">Guard: Halt.
+% Guard: Move along.
+% Guard: Nothing to see here.
+%3 Guard: Cold night.
+% [if gold &gt; 50] Guard: Nice purse.
+%
+    Guard: You again.
+    Guard: I never forget a face.
+Guard: Well?</code></pre>
+    <table>
+      <tr><th>You write</th><th>It means</th></tr>
+      <tr><td><code>% Guard: Move along.</code></td><td>One of a group. Each time the conversation gets here, one of the group is said, and it goes on after the group.</td></tr>
+      <tr><td><code>%3 Guard: Cold night.</code></td><td>Three times the chance of a plain <code>%</code>.</td></tr>
+      <tr><td><code>% [if gold &gt; 50] …</code></td><td>Among them only when the condition holds.</td></tr>
+      <tr><td><code>%</code> alone</td><td>Stands for the lines indented under it, all of them, in order.</td></tr>
+      <tr><td><code>% =&gt; rumours</code></td><td>A jump can be one of the group.</td></tr>
+    </table>
+    <ul>
+      <li><b>A group is <code>%</code> lines one after another.</b> An empty line ends it, so two groups are written with an empty line between them.</li>
+      <li>If no line of the group has a condition that holds, none is said.</li>
+      <li>After a <code>%</code> comes a line, a jump, or nothing. Choices, conditions and changes go under a bare <code>%</code>.</li>
+      <li>The <a href="#preview">preview</a> picks as the game does. Going <a href="#back">back</a> past a group and forward again picks afresh.</li>
+      <li>A game that wants the same picks every time, from a seed, gives its own: <code>BeeDuckTalk.chance = func() -&gt; float: return my_rng.randf()</code>.</li>
+    </ul>
+
     <h3>Values, changes and comments</h3>
 <pre><code class="lang-talk"># The toll scene
 Guard: That will be {{toll.price}} gold. You have {{player.gold}}.
@@ -601,7 +627,7 @@ BeeDuck.memory.restore(save["memory"])</code></pre>
     <p>An exported game reads dialogue from the copy that <a href="/docs/releases"><code>beeduck pull</code></a> puts in the game’s folder, like every other file. The same code plays it; nothing is live.</p>
 
     <h2 id="dm">Coming from Dialogue Manager</h2>
-    <p>BeeDuck Talk is written to be readable by anyone who knows Dialogue Manager’s language. What is the same: <code>~</code> labels that conversations walk through, <code>=&gt;</code>, <code>=&gt;&lt;</code>, <code>=&gt; END</code> and <code>=&gt; END!</code>, <code>- </code> choices attached to the line above, <code>if</code> / <code>elif</code> / <code>else</code>, <code>{{ }}</code>, <code>[#tags]</code>, BBCode in the text and <code>$&gt;</code>.</p>
+    <p>BeeDuck Talk is written to be readable by anyone who knows Dialogue Manager’s language. What is the same: <code>~</code> labels that conversations walk through, <code>=&gt;</code>, <code>=&gt;&lt;</code>, <code>=&gt; END</code> and <code>=&gt; END!</code>, <code>- </code> choices attached to the line above, <code>if</code> / <code>elif</code> / <code>else</code>, <code>{{ }}</code>, <code>[#tags]</code>, BBCode in the text, <code>$&gt;</code>, <code>%</code> <a href="#random">random lines</a> with their weights and conditions, and <a href="#imports"><code>import … as name</code></a> with <code>=&gt; name/label</code>.</p>
     <table>
       <tr><th>Different here</th><th>How</th></tr>
       <tr><td>Line IDs</td><td>Written for you on every line, and hidden. No <code>[ID:…]</code> to type.</td></tr>
@@ -617,7 +643,7 @@ BeeDuck.memory.restore(save["memory"])</code></pre>
       <li>Counting by itself: a choice offered only once, or how often a place was visited. Keep such things in a <a href="#variables">variable</a> and set it yourself.</li>
       <li>Variables that hold lists, or anything but a number, true or false, or text.</li>
       <li>Conditions and changes in the middle of a line’s text.</li>
-      <li>Random lines, loops and <code>match</code>.</li>
+      <li>A word picked at random inside a line (<code>[[this|or this]]</code> in Dialogue Manager), loops and <code>match</code>.</li>
       <li>Translation export. Every line already has the key it will use.</li>
       <li>Engines other than Godot.</li>
     </ul>

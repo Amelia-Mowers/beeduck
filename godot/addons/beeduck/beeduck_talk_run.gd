@@ -336,6 +336,19 @@ func _go(id: int) -> void:
 			"set":
 				_set_variable(node)
 				id = node["next"]
+			"random":
+				# One of those whose condition holds, each with as much of the chance as its weight.
+				var among: Array = node["options"].filter(func(option: Dictionary) -> bool: return option["code"] == null or _true(option["code"], option["line"]))
+				var total: float = 0.0
+				for option: Dictionary in among:
+					total += option["weight"]
+				var left: float = (float(BeeDuckTalk.chance.call()) if BeeDuckTalk.chance.is_valid() else randf()) * total
+				id = node["next"] if among.is_empty() else among[-1]["first"]
+				for option: Dictionary in among:
+					left -= option["weight"]
+					if left < 0:
+						id = option["first"]
+						break
 			"if":
 				var chosen: int = node["next"]
 				for branch: Dictionary in node["branches"]:

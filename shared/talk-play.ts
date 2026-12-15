@@ -149,6 +149,7 @@ function compileFile(program: Program, talk: Talk, file: string, root: boolean):
           step.next = program.nodes[next].next;
         }
       } else if (from.kind === 'if') step.branches = from.branches.map((branch) => ({ code: branch.code, line: branch.line, first: body(branch.body, next, section) }));
+      else if (from.kind === 'random') step.options = from.options.map((option) => ({ weight: option.weight, code: option.code, line: option.line, first: body(option.body, next, section) }));
       else if (from.kind === 'jump') {
         Object.assign(step, { target: from.target, returns: from.returns, all: from.all, key: keyOf(from) });
         if (from.returns) program.returns.set(step.key, id);
@@ -220,6 +221,8 @@ export class Play {
   private path: string;
   private load: Load;
   readonly memory: Memory;
+  /** What picks among % lines: a number from 0 up to, not including, 1. */
+  chance: () => number = Math.random;
   /** The project's data files that dialogue names, to read from. */
   data: ReadonlyMap<string, Data> = new Map();
   /** Everything an expression can name here: the data, and the variables as they are now. */
@@ -389,6 +392,11 @@ export class Play {
         const came = this.program.returns.get(this.stack[this.stack.length - 1] ?? '');
         if (came !== undefined && this.aim(this.program.nodes[came].file, this.program.nodes[came].target) === this.program.starts.get(place(step.file, step.name))) { this.stack.pop(); id = this.program.nodes[came].next; }
         else id = step.next;
+      } else if (step.kind === 'random') {
+        // One of those whose condition holds, each with as much of the chance as its weight.
+        const among = (step.options as { weight: number; code: string | null; line: number; first: number }[]).filter((option) => option.code === null || this.truth(option.code, option.line));
+        let left = this.chance() * among.reduce((sum, option) => sum + option.weight, 0);
+        id = (among.find((option) => (left -= option.weight) < 0) ?? among[among.length - 1])?.first ?? step.next;
       } else if (step.kind === 'if') {
         const branch = (step.branches as { code: string | null; line: number; first: number }[]).find((found) => found.code === null || this.truth(found.code, found.line));
         id = branch ? branch.first : step.next;

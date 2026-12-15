@@ -54,7 +54,15 @@ static func valid_key(key: String) -> bool:
 
 
 ## One line as written: its kind, its key, and the parts of it.
+static var _chance: RegEx = RegEx.create_from_string("^%(\\d*)(?![^\\s\\[])\\s*(?:(\\[if(?:\\s+([^\\]]*))?\\])\\s*)?")
 static func read_line(raw: String, number: int, problems: Array) -> Dictionary:
+	var line: Dictionary = _read_whole(raw, number, problems)
+	if line.has("random") and not line["kind"] in ["line", "jump", "random"]:
+		problems.append({ "line": number, "message": "After % comes a line, a jump, or nothing, with what it stands for indented under it" })
+	return line
+
+
+static func _read_whole(raw: String, number: int, problems: Array) -> Dictionary:
 	var indent := 0
 	var at := 0
 	while at < raw.length() and (raw[at] == " " or raw[at] == "\t"):
@@ -71,6 +79,20 @@ static func read_line(raw: String, number: int, problems: Array) -> Dictionary:
 	var line: Dictionary = { "number": number, "indent": indent, "kind": "blank", "key": key }
 	var problem := func(message: String) -> void:
 		problems.append({ "line": number, "message": message })
+	# One of a group of which one is picked: %, %3 for three times the chance, and a condition for it to be among them.
+	var chance: RegExMatch = _chance.search(body)
+	if chance:
+		var weight: int = 1 if chance.get_string(1) == "" else int(chance.get_string(1))
+		var code: Variant = chance.get_string(3).strip_edges() if chance.get_string(2) != "" else null
+		line["random"] = { "weight": weight, "code": code }
+		if weight < 1:
+			problem.call("The number after % is how many times the chance it has: 1 or more")
+		if code is String and code == "":
+			problem.call("This [if] has no condition in it")
+		body = body.substr(chance.get_string(0).length())
+		if body == "":
+			line["kind"] = "random"
+			return line
 	if body == "":
 		# A line emptied of its text is still that line while it has its key: someone is rewriting it.
 		if key != null:
@@ -352,10 +374,15 @@ static func parse(text: String) -> Dictionary:
 	var imports: Array = []
 	var regions: Dictionary = {}  # every section opened: name -> its line
 	var unclosed: Array = []      # the ones not closed yet, outermost first
+	var gap: bool = false  # whether an empty line came just before this one: it ends a group of % lines
 	for line: Dictionary in lines:
 		var kind: String = line["kind"]
+		if kind == "blank":
+			gap = true
 		if kind == "blank" or kind == "comment":
 			continue
+		var after_gap: bool = gap
+		gap = false
 		if kind == "var":
 			# Wherever it is written, a variable is declared for the whole project: it is not a step of the conversation.
 			if vars.any(func(other: Dictionary) -> bool: return other["name"] == line["name"]):
@@ -439,6 +466,22 @@ static func parse(text: String) -> Dictionary:
 		awaiting = null
 		var body: Array = top["body"]
 		var last: Variant = body[-1] if not body.is_empty() else null
+		if line.has("random"):
+			# % lines one after another are one group; an empty line starts another.
+			var group: Dictionary
+			if last != null and last["kind"] == "random" and not after_gap:
+				group = last
+			else:
+				group = { "kind": "random", "options": [], "line": line["number"] }
+				body.append(group)
+			var option: Dictionary = { "weight": maxi(line["random"]["weight"], 1), "code": line["random"]["code"], "body": [], "line": line["number"] }
+			group["options"].append(option)
+			if kind == "random":
+				awaiting = option["body"]
+				continue
+			if kind != "line" and kind != "jump":
+				continue
+			body = option["body"]
 		match kind:
 			"line":
 				body.append({ "kind": "line", "key": line["key"], "speaker": line["speaker"], "text": line["text"], "tags": line["tags"], "choices": [], "line": line["number"] })

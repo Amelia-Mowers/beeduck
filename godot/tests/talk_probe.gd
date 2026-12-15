@@ -87,6 +87,8 @@ func _play(play: Dictionary) -> void:
 			others[path].path = path
 			others[path].set_text(play["files"][path])
 		return others[path]
+	var chance: Array = [play.get("chance", 0.0)]
+	BeeDuckTalk.chance = func() -> float: return chance[0]
 	var talk := BeeDuckTalk.from_text(play["text"])
 	BeeDuckTalk.registered = { "world": guard } if play.get("register", false) else {}
 	var names: Dictionary = { "guard": guard, "seen": 0 } if play.get("names", true) else {}
@@ -133,9 +135,12 @@ func _play(play: Dictionary) -> void:
 			said.append(["choose", run.choose(int(step["choose"]) if step["choose"] is float else step["choose"])])
 		elif step is Dictionary and step.has("edit"):
 			said.append(["edit", talk.set_text(step["edit"])])
+		elif step is Dictionary and step.has("chance"):
+			chance[0] = step["chance"]
 		elif step is Dictionary and step.has("edit_file"):
 			said.append(["edit", (BeeDuckTalk.loader.call(step["edit_file"][0]) as BeeDuckTalk).set_text(step["edit_file"][1])])
 		elif step is Dictionary and step.has("wait"):
 			await get_tree().create_timer(step["wait"]).timeout
 	BeeDuckTalk.loader = Callable()
+	BeeDuckTalk.chance = Callable()
 	print("BD|", JSON.stringify({ "kind": "play", "name": play["name"], "said": said, "trust": guard.trust, "gold": guard.gold, "flags": guard.flags, "log": guard.log, "seen": names.get("seen"), "choice_tags": choice_tags, "memory": BeeDuckTalk.memory.save(), "expression_problems": talk.expression_problems() }))

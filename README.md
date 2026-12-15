@@ -557,6 +557,10 @@ Guard: [#stern] Halt. You have {{player.gold}} gold.
   parsers refuse a property that is not closed; a backslash makes a character
   plain. The example box draws parts as BBCode letter by letter, knows `wait`
   and `speed`, and has `styles` for properties of the game's own.
+- Random lines: `%`, `%3` and `% [if cond]` before a line or a jump, or a bare
+  `%` over indented lines, Dialogue Manager's form. The parser makes one
+  `random` node of `%` lines that follow each other; `Play.chance` and
+  `BeeDuckTalk.chance` are what picks, so tests and seeded games give their own.
 - Imports: `import "town/market.bdtalk" as market` and `=> market/stalls`,
   Dialogue Manager's form. Both runtimes make one program of a file and every
   file it reaches through imports, each file once (so cycles are fine), with
