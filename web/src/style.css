@@ -627,3 +627,4 @@ span.md-block { display: inline-block; vertical-align: top; margin: 0; }
 .md-table-add { all: unset; cursor: pointer; font-size: 12px; font-weight: 700; color: var(--muted); padding: 2px 8px; border-radius: 6px; border: 1px dashed var(--line); }
 .md-table-add:hover { color: var(--ink); background: var(--hover); }
 @media (pointer: coarse) { .md-table-tools, .md-edit { opacity: 1; } }
+.tool.return { flex: none; max-width: 14em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: 8px; }

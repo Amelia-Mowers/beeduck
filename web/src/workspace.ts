@@ -301,8 +301,30 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     } catch (error) { toast(error instanceof Error ? error.message : 'The game could not be reached.', { error: true }); }
   }
   const playButton = h('button', { type: 'button', class: 'tool', hidden: true, 'aria-pressed': 'false', title: 'Play this file here, without the game', onclick: () => { if (playing) stopPlay(); else startPlay(); } }, 'Preview');
+  /** Where links and search results were followed from, latest last, so one press goes back there. */
+  const trail: { path: string; at: number }[] = [];
+  const returnButton = h('button', { type: 'button', class: 'tool return', hidden: true, onclick: () => goBack() });
+  function showReturn(): void {
+    while (trail.length && !files.has(trail[trail.length - 1].path)) trail.pop();
+    const last = trail[trail.length - 1];
+    returnButton.hidden = !last;
+    if (!last) return;
+    const name = last.path.slice(last.path.lastIndexOf('/') + 1);
+    returnButton.textContent = `← ${last.path === openPath ? 'Back' : name}`;
+    returnButton.title = `Back to where you were${last.path === openPath ? '' : ` in ${last.path}`} (Alt+←)`;
+  }
+  function goBack(): boolean {
+    showReturn();
+    const last = trail.pop();
+    if (!last) return false;
+    if (last.path === openPath && !previewing) goToPlace(`@${last.at}`);
+    else { wantedPlace = { path: last.path, anchor: `@${last.at}` }; goto(last.path); }
+    showReturn();
+    return true;
+  }
+  root.addEventListener('keydown', (event) => { if (event.altKey && event.key === 'ArrowLeft' && !event.ctrlKey && !event.metaKey && trail.length && goBack()) event.preventDefault(); });
   const filebar = h('div', { class: 'filebar', hidden: true },
-    h('div', { class: 'file-state' }, crumb, h('span', { class: 'spacer' }), gamePill, saved),
+    h('div', { class: 'file-state' }, returnButton, crumb, h('span', { class: 'spacer' }), gamePill, saved),
     h('div', { class: 'file-actions' }, playButton, backButton, jumpButton, viewPick, !sample && typePick));
   const banner = h('div', { class: 'notice', hidden: true });
   /** What the game said is wrong with the open file, in words, where a phone or a table can show it too. */
@@ -456,6 +478,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     watchSchema(path);
     if (wantedPlace?.path === path) goToPlace(wantedPlace.anchor);
     wantedPlace = null;
+    showReturn();
     drawer(false);
     renderTree();
     void checkReports();
@@ -691,6 +714,8 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
 
   /** Open a file at a place in it: a heading, a dialogue line's key or a label, a row of a table. */
   function openAt(path: string, anchor: string): void {
+    if (openPath && !previewing && (path !== openPath || anchor !== '')) { trail.push({ path: openPath, at: view?.state.selection.main.head ?? 0 }); if (trail.length > 50) trail.shift(); }
+    queueMicrotask(showReturn);
     if (path === openPath && !previewing) return goToPlace(anchor);
     wantedPlace = anchor ? { path, anchor } : null;
     goto(path);

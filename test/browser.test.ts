@@ -926,6 +926,10 @@ test('browser: a viewer reads a document as it is drawn, and cannot tick its box
   // Links still lead somewhere.
   await sam.click('.md-link', 'Combat');
   await sam.until(`location.hash.endsWith('/docs/Combat.md')`, 'the link to be followed');
+  // One press goes back to where the link was, and then there is nothing more to go back to.
+  await sam.click('.filebar .return', '← GDD.md');
+  await sam.until(`location.hash.endsWith('/docs/GDD.md') && document.querySelector('.md-h1')?.textContent.includes('Lantern Coast')`, 'the document the link was in');
+  await sam.until(`document.querySelector('.filebar .return').hidden`, 'the back button to go away');
   if (process.env.BEEDUCK_SHOT_LIGHT) { await sam.goto(`/app?fresh=1#/p/${made.id}/docs/GDD.md`); await sam.until(`document.querySelector('.md-query')`, 'the document again'); writeFileSync(process.env.BEEDUCK_SHOT_LIGHT, Buffer.from((await sam.send('Page.captureScreenshot')).data, 'base64')); }
   await sam.close();
 });
@@ -943,6 +947,8 @@ test('browser: the homepage demo holds a design document that reads the sample\'
   // A link leads to the scene it names.
   await visitor.click('#demo .md-link', 'the fares table');
   await visitor.until("document.querySelector('#demo .grid input')", 'the fares table');
-  if (process.env.BEEDUCK_SHOT_DEMO) { await visitor.click('#demo .tree .row-main', 'design.md'); await visitor.until(`document.querySelector('#demo .md-query')`, 'the document again'); await visitor.js(`document.querySelector('#demo').scrollIntoView()`); await new Promise((done) => setTimeout(done, 400)); writeFileSync(process.env.BEEDUCK_SHOT_DEMO, Buffer.from((await visitor.send('Page.captureScreenshot')).data, 'base64')); }
+  await visitor.click('#demo .filebar .return', '← design.md');
+  await visitor.until(`document.querySelector('#demo .md-query')`, 'the document, by the back button');
+  if (process.env.BEEDUCK_SHOT_DEMO) { await visitor.click('#demo .md-link', 'the fares table'); await visitor.until("document.querySelector('#demo .grid input')", 'the table again'); await visitor.js(`document.querySelector('#demo').scrollIntoView()`); await new Promise((done) => setTimeout(done, 400)); writeFileSync(process.env.BEEDUCK_SHOT_DEMO, Buffer.from((await visitor.send('Page.captureScreenshot')).data, 'base64')); }
   await clean();
 });
