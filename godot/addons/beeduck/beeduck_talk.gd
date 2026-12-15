@@ -466,6 +466,7 @@ static func _key_of(node: Dictionary, file: String = "") -> String:
 ## conversation is a walk from one step to the next.
 func _compile(program: Dictionary, tree: Array, file: String, root: bool) -> void:
 	program["regions"] = []
+	program["within"] = []  # the keys of the once blocks the step being made is inside
 	program["file"] = file
 	program["prefix"] = "" if root else file
 	# Sections: each from the line that opens it to the line that closes it, outer ones first.
@@ -500,7 +501,7 @@ func _compile_body(program: Dictionary, body: Array, after: int, section: String
 	for i: int in range(body.size() - 1, -1, -1):
 		var from: Dictionary = body[i]
 		var id: int = nodes.size()
-		var node: Dictionary = { "kind": from["kind"], "line": from["line"], "next": next, "section": section, "file": program["file"], "sections": [], "inherited": [] }
+		var node: Dictionary = { "kind": from["kind"], "line": from["line"], "next": next, "section": section, "file": program["file"], "within": program["within"].duplicate(), "sections": [], "inherited": [] }
 		for region: Dictionary in program["regions"]:
 			if region["from"] < from["line"] and from["line"] < region["to"]:
 				node["sections"].append(region["name"])
@@ -517,6 +518,7 @@ func _compile_body(program: Dictionary, body: Array, after: int, section: String
 				node["speaker"] = from.get("speaker", "")
 				node["text"] = from.get("text", "")
 				node["tags"] = from.get("tags", [])
+				node["once"] = from.get("once", false)
 				var choices: Array = []
 				for choice: Dictionary in from["choices"]:
 					var key: String = _key_of(choice, program["prefix"])
@@ -535,10 +537,19 @@ func _compile_body(program: Dictionary, body: Array, after: int, section: String
 				for branch: Dictionary in from["branches"]:
 					branches.append({ "code": branch["code"], "line": branch["line"], "first": _compile_body(program, branch["body"], next, section) })
 				node["branches"] = branches
+			"once":
+				node["key"] = _key_of(from, program["prefix"])
+				program["within"].append(node["key"])
+				node["first"] = _compile_body(program, from["body"], next, section)
+				program["within"].pop_back()
 			"random":
 				var options: Array = []
 				for option: Dictionary in from["options"]:
-					options.append({ "weight": option["weight"], "code": option["code"], "line": option["line"], "first": _compile_body(program, option["body"], next, section) })
+					# A % line marked [once] leaves the group when it has been said.
+					var spent: Variant = null
+					if option["body"].size() == 1 and (option["body"][0]["kind"] == "once" or (option["body"][0]["kind"] == "line" and option["body"][0].get("once", false))):
+						spent = _key_of(option["body"][0], program["prefix"])
+					options.append({ "weight": option["weight"], "code": option["code"], "line": option["line"], "spent": spent, "first": _compile_body(program, option["body"], next, section) })
 				node["options"] = options
 			"mutation":
 				node["code"] = from["code"]
@@ -571,3 +582,5 @@ func _note_order(program: Dictionary, body: Array, section: String) -> void:
 			"random":
 				for option: Dictionary in from["options"]:
 					_note_order(program, option["body"], section)
+			"once":
+				_note_order(program, from["body"], section)

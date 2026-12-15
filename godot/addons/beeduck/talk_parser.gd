@@ -160,6 +160,10 @@ static func _read_whole(raw: String, number: int, problems: Array) -> Dictionary
 		if line["code"] == "":
 			problem.call("This %s has no condition after it" % line["kind"])
 		return line
+	if body == "once":
+		# The lines indented under it are gone through once, and passed over after that.
+		line["kind"] = "once"
+		return line
 	if body == "else":
 		line["kind"] = "else"
 		return line
@@ -284,6 +288,10 @@ static func _read_whole(raw: String, number: int, problems: Array) -> Dictionary
 				tags.append(name)
 		said = said.substr(found.get_end())
 		found = _tags.search(said)
+	# [once] at the end: said the first time the conversation comes to it, and passed over after that.
+	if said.strip_edges(false, true).ends_with("[once]"):
+		line["once"] = true
+		said = said.strip_edges(false, true).trim_suffix("[once]").strip_edges(false, true)
 	line["tags"] = tags
 	line["text"] = said
 	_check_values(said, problem)
@@ -512,6 +520,12 @@ static func parse(text: String) -> Dictionary:
 		match kind:
 			"line":
 				body.append({ "kind": "line", "key": line["key"], "speaker": line["speaker"], "text": line["text"], "tags": line["tags"], "choices": [], "line": line["number"] })
+				if line.has("once"):
+					body[-1]["once"] = true
+			"once":
+				var block: Dictionary = { "kind": "once", "key": line["key"], "body": [], "line": line["number"] }
+				body.append(block)
+				awaiting = block["body"]
 			"choice":
 				var choice: Dictionary = { "key": line["key"], "text": line["text"], "tags": line["tags"], "code": line.get("code"), "show": line.get("show"), "body": [], "line": line["number"] }
 				if line.has("once"):

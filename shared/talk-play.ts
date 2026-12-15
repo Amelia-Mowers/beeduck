@@ -126,18 +126,21 @@ function compileFile(program: Program, talk: Talk, file: string, root: boolean):
       if (at >= 0) unclosed.splice(at, 1)[0].to = from.line;
     }
   }
+  /** The keys of the once blocks the step being made is inside, outermost first. */
+  const within: string[] = [];
   const body = (nodes: Node[], after: number, section: string): number => {
     let next = after;
     for (const from of [...nodes].reverse()) {
       const id = program.nodes.length;
       const inside = regions.filter((region) => region.from < from.line && from.line < region.to);
-      const step: Step = { kind: from.kind, line: from.line, next, section, file, sections: inside.map((region) => region.name), inherited: inside.flatMap((region) => region.tags) };
+      const step: Step = { kind: from.kind, line: from.line, next, section, file, within: [...within], sections: inside.map((region) => region.name), inherited: inside.flatMap((region) => region.tags) };
       program.nodes.push(step);
       if (from.kind === 'open') program.starts.set(place(file, from.name), id);
       if (from.kind === 'line' || from.kind === 'choices') {
         step.speaker = from.kind === 'line' ? from.speaker : '';
         step.text = from.kind === 'line' ? from.text : '';
         step.tags = from.kind === 'line' ? from.tags : [];
+        step.once = from.kind === 'line' && from.once === true;
         step.choices = from.choices.map((choice) => {
           program.keys.set(keyOf(choice), id);
           return { key: keyOf(choice), text: choice.text, tags: choice.tags, code: choice.code, show: choice.show, once: choice.once === true, line: choice.line, first: body(choice.body, next, section) };
@@ -150,7 +153,16 @@ function compileFile(program: Program, talk: Talk, file: string, root: boolean):
           step.next = program.nodes[next].next;
         }
       } else if (from.kind === 'if') step.branches = from.branches.map((branch) => ({ code: branch.code, line: branch.line, first: body(branch.body, next, section) }));
-      else if (from.kind === 'random') step.options = from.options.map((option) => ({ weight: option.weight, code: option.code, line: option.line, first: body(option.body, next, section) }));
+      else if (from.kind === 'once') {
+        step.key = keyOf(from);
+        within.push(step.key);
+        step.first = body(from.body, next, section);
+        within.pop();
+      } else if (from.kind === 'random') step.options = from.options.map((option) => {
+        // A % line marked [once] leaves the group when it has been said.
+        const only = option.body.length === 1 ? option.body[0] : null;
+        return { weight: option.weight, code: option.code, line: option.line, spent: only && (only.kind === 'once' || (only.kind === 'line' && only.once)) ? keyOf(only) : null, first: body(option.body, next, section) };
+      });
       else if (from.kind === 'jump') {
         Object.assign(step, { target: from.target, returns: from.returns, all: from.all, key: keyOf(from) });
         if (from.returns) program.returns.set(step.key, id);
@@ -395,7 +407,12 @@ export class Play {
       }
       const step = this.program.nodes[id];
       this.file = step.file;
-      if (step.kind === 'line' || step.kind === 'choices') {
+      if (step.kind === 'once') {
+        // Gone through the first time, and passed over after that.
+        if (this.memory.seen.has(step.key)) id = step.next;
+        else { this.memory.see(step.key, true); id = step.first; }
+      } else if (step.kind === 'line' && step.once && this.memory.seen.has(step.key)) id = step.next;
+      else if (step.kind === 'line' || step.kind === 'choices') {
         if (step.kind === 'line') this.carried = '';
         else if (this.line && !this.line.repeated) this.carried = this.line.key;
         if (this.show(id, true)) return;
@@ -414,7 +431,7 @@ export class Play {
         else id = step.next;
       } else if (step.kind === 'random') {
         // One of those whose condition holds, each with as much of the chance as its weight.
-        const among = (step.options as { weight: number; code: string | null; line: number; first: number }[]).filter((option) => option.code === null || this.truth(option.code, option.line));
+        const among = (step.options as { weight: number; code: string | null; line: number; spent: string | null; first: number }[]).filter((option) => !(option.spent !== null && this.memory.seen.has(option.spent)) && (option.code === null || this.truth(option.code, option.line)));
         let left = this.chance() * among.reduce((sum, option) => sum + option.weight, 0);
         id = (among.find((option) => (left -= option.weight) < 0) ?? among[among.length - 1])?.first ?? step.next;
       } else if (step.kind === 'if') {
@@ -455,8 +472,10 @@ export class Play {
     const before = step.kind === 'choices' && this.carried !== '' ? this.program.nodes[this.program.keys.get(this.carried) ?? -1] : undefined;
     const words = before?.kind === 'line' ? before : step;
     this.line = { ...readText(this.fill(words.text, words.line)), key: step.key, speaker: readText(this.fill(words.speaker, words.line)).plain, tags: words.tags, properties: properties([...words.inherited, ...words.tags]), choices, label: step.section, sections: step.sections, line: step.line, repeated: words !== step };
+    // Being inside a once block, however the conversation got there, is having gone through it.
+    for (const key of step.within as string[]) this.memory.see(key, true);
     if (remember) {
-      if (step.kind === 'line') this.memory.see(step.key);
+      if (step.kind === 'line') this.memory.see(step.key, step.once);
       this.history.push({ key: step.key, stack: [...this.stack], mark: this.memory.mark(), carried: this.carried });
       if (this.history.length > 500) this.history.shift();
     }

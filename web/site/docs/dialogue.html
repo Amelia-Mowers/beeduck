@@ -129,10 +129,17 @@ Guard: Move along.</code></pre>
     Guard: It goes badly.
 - Ask about the gate. [if not seen("k3f9x2")]
     Guard: It is shut.
-- Leave.</code></pre>
+- Leave.
+    Guard: One thing before you go. [once]
+    once
+        Guard: Sit down. This takes a while.
+        Guard: It began at the river.
+    Guard: Safe roads.</code></pre>
     <table>
       <tr><th>You write</th><th>It means</th></tr>
       <tr><td><code>- Ask about the war. [once]</code></td><td>Offered until the player has taken it, and not again.</td></tr>
+      <tr><td><code>Guard: One thing… [once]</code></td><td>A line said the first time the conversation comes to it, and passed over after that.</td></tr>
+      <tr><td><code>once</code> alone</td><td>The lines indented under it are gone through the first time, and passed over after that. It can be anywhere a line can, inside a choice or a condition too.</td></tr>
       <tr><td><code>seen("k3f9x2")</code></td><td>In any condition or value: true once the line with that <a href="#keys">key</a> has been shown, or the choice with that key taken.</td></tr>
     </table>
     <ul>
@@ -140,7 +147,10 @@ Guard: Move along.</code></pre>
       <li><b>Only what is asked about is kept.</b> The game notes a line when some dialogue file has a <code>seen()</code> with its key, and a choice when it is marked <code>[once]</code>. Nothing is recorded for the rest, so a save does not grow with the script.</li>
       <li>So a <code>seen()</code> written today is false for a line the player passed yesterday, before anything asked.</li>
       <li><code>seen()</code> asks about a line of the same file, or of a file it <a href="#imports">imports</a>. A key that is in neither is a problem, shown in the editor.</li>
-      <li><code>[once]</code> goes at the end of the choice, with <code>[if …]</code> and a jump in any order.</li>
+      <li><code>[once]</code> goes at the end of a line, and at the end of a choice with <code>[if …]</code> and a jump in any order.</li>
+      <li><b>A <code>once</code> block counts as gone through as soon as the conversation is inside it</b>, whether it walked in, was put there by a jump from the editor, or was picked up there from a save. A player who leaves halfway does not get it again from the top.</li>
+      <li>In a group of <a href="#random"><code>%</code> lines</a>, a line marked <code>[once]</code> leaves the group when it has been said: <code>% Guard: Cold night. [once]</code>. So does a <code>%</code> with nothing under it but a <code>once</code> block. When every line of the group has been said, none is.</li>
+      <li>A line that is the word once and nothing else is written <code>\once</code>.</li>
       <li><b>You pick the line by its words, not its key.</b> Type <code>seen("</code> and some of the line’s words, and choose it from the list. The key is what is written in the file; the editor shows the line’s words in its place. Click them to go to the line.</li>
       <li>A line cut and pasted gets a new key, so a <code>seen()</code> that asked about it is marked as a problem: pick the line again.</li>
       <li>From the game’s code: <code>BeeDuck.memory.was_seen("k3f9x2")</code>.</li>
@@ -695,7 +705,6 @@ BeeDuck.memory.restore(save["memory"])</code></pre>
     <h2 id="limits">Not there yet</h2>
     <ul>
       <li>Counting how often a place was visited. <a href="#once"><code>[once]</code> and <code>seen()</code></a> say whether; for how often, keep a <a href="#variables">variable</a> and set it yourself.</li>
-      <li><code>[once]</code> on a line that is not a choice. Put the line under <code>if not seen("…")</code>.</li>
 
       <li>Variables that hold lists, or anything but a number, true or false, or text.</li>
       <li>Conditions and changes in the middle of a line’s text.</li>

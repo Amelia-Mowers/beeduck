@@ -557,7 +557,9 @@ Guard: [#stern] Halt. You have {{player.gold}} gold.
   parsers refuse a property that is not closed; a backslash makes a character
   plain. The example box draws parts as BBCode letter by letter, knows `wait`
   and `speed`, and has `styles` for properties of the game's own.
-- `[once]` on a choice and `seen("key")` in expressions. Tracking is lazy:
+- `[once]` on a choice or a line, an indented `once` block (a node with a key;
+  every step inside one carries `within`, so being shown inside it marks it),
+  and `seen("key")` in expressions. Tracking is lazy:
   the parser lists the keys a file asks about (`watched`), the memory keeps a
   line seen only if its key is watched or the choice is `[once]`, and the
   record goes into `save()` under `@seen` and through the journal, so `back()`

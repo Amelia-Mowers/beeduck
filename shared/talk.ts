@@ -56,7 +56,7 @@ export type SpanKind = 'key' | 'comment' | 'section' | 'speaker' | 'tag' | 'code
 export type Span = { from: number; to: number; kind: SpanKind };
 export type Problem = { from: number; to: number; message: string };
 /** `section` is a label line (~ name); `region` and `region_end` open and close a section (@name, @end name). */
-export type LineKind = 'blank' | 'comment' | 'section' | 'region' | 'region_end' | 'line' | 'choice' | 'jump' | 'if' | 'elif' | 'else' | 'mutation' | 'var' | 'set' | 'data' | 'import' | 'random';
+export type LineKind = 'blank' | 'comment' | 'section' | 'region' | 'region_end' | 'line' | 'choice' | 'jump' | 'if' | 'elif' | 'else' | 'mutation' | 'var' | 'set' | 'data' | 'import' | 'random' | 'once';
 
 /** One line of the file as written. Offsets count from the start of the text. */
 export type TalkLine = {
@@ -88,7 +88,7 @@ export type TalkLine = {
   target?: string;
   returns?: boolean;
   all?: boolean;
-  /** On a choice: marked [once]. */
+  /** On a choice or a line: marked [once]. */
   once?: boolean;
   /** On a var: declared with temp, so it starts again with each conversation. */
   temp?: boolean;
@@ -102,7 +102,9 @@ export type Jump = { target: string; returns: boolean; all: boolean; key: string
 /** `code` is the condition for the choice to be allowed; `show` the condition for it to be offered at all. */
 export type Choice = { key: string | null; text: string; tags: string[]; code: string | null; show: string | null; body: Node[]; line: number; once?: true };
 export type Node =
-  | { kind: 'line'; key: string | null; speaker: string; text: string; tags: string[]; choices: Choice[]; line: number }
+  | { kind: 'line'; key: string | null; speaker: string; text: string; tags: string[]; choices: Choice[]; line: number; once?: true }
+  /** Lines gone through once: the first time the conversation comes to them. */
+  | { kind: 'once'; key: string | null; body: Node[]; line: number }
   | { kind: 'choices'; choices: Choice[]; line: number }
   | { kind: 'if'; branches: { code: string | null; body: Node[]; line: number }[]; line: number }
   | { kind: 'mutation'; code: string; line: number }
@@ -265,6 +267,10 @@ function readWhole(raw: string, number: number, from: number, problems: Problem[
     span(0, found[1].length, 'keyword');
     span(body.length - line.code.length, line.code.length, 'code');
     if (line.code === '') problem(`This ${found[1]} has no condition after it`);
+  } else if (body === 'once') {
+    // The lines indented under it are gone through once, and passed over after that.
+    line.kind = 'once';
+    span(0, 4, 'keyword');
   } else if (body === 'else') {
     line.kind = 'else';
     span(0, 4, 'keyword');
@@ -377,6 +383,9 @@ function readWhole(raw: string, number: number, from: number, problems: Problem[
       at += found[0].length;
       text = text.slice(found[0].length);
     }
+    // [once] at the end: said the first time the conversation comes to it, and passed over after that.
+    const marked = /\s*\[once\]$/.exec(text);
+    if (marked) { line.once = true; span(at + marked.index + marked[0].indexOf('['), 6, 'keyword'); text = text.slice(0, marked.index); }
     line.text = text;
     words(text, at);
   }
@@ -569,7 +578,7 @@ export function parse(text: string): Talk {
     }
     switch (line.kind) {
       case 'line':
-        body.push({ kind: 'line', key: line.key, speaker: line.speaker ?? '', text: line.text ?? '', tags: line.tags ?? [], choices: [], line: line.number });
+        body.push({ kind: 'line', key: line.key, speaker: line.speaker ?? '', text: line.text ?? '', tags: line.tags ?? [], choices: [], line: line.number, ...(line.once ? { once: true } : {}) });
         break;
       case 'choice': {
         const choice: Choice = { key: line.key, text: line.text ?? '', tags: line.tags ?? [], code: line.code ?? null, show: line.show ?? null, body: [], line: line.number, ...(line.once ? { once: true } : {}) };
@@ -590,6 +599,12 @@ export function parse(text: string): Talk {
       case 'set':
         body.push({ kind: 'set', name: line.name ?? '', op: line.op ?? '=', code: line.code ?? '', line: line.number });
         break;
+      case 'once': {
+        const block = { kind: 'once' as const, key: line.key, body: [] as Node[], line: line.number };
+        body.push(block);
+        awaiting = block.body;
+        break;
+      }
       case 'if': {
         const branch = { code: line.code ?? '', body: [] as Node[], line: line.number };
         body.push({ kind: 'if', branches: [branch], line: line.number });
@@ -639,7 +654,7 @@ export function parse(text: string): Talk {
 
 /** Whether a line of this kind is something a conversation can be stopped on or come back to, and so carries a key. */
 export function wantsKey(line: TalkLine): boolean {
-  return line.kind === 'line' || line.kind === 'choice' || (line.kind === 'jump' && line.returns === true);
+  return line.kind === 'line' || line.kind === 'choice' || line.kind === 'once' || (line.kind === 'jump' && line.returns === true);
 }
 
 export type Edit = { from: number; to: number; insert: string };

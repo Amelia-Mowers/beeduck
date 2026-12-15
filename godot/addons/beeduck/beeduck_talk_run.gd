@@ -339,7 +339,17 @@ func _go(id: int) -> void:
 			continue
 		var node: Dictionary = _program["nodes"][id]
 		_enter(node)
+		if node["kind"] == "line" and node["once"] and BeeDuckTalk.memory.was_seen(node["key"]):
+			id = node["next"]  # said once already
+			continue
 		match node["kind"]:
+			"once":
+				# Gone through the first time, and passed over after that.
+				if BeeDuckTalk.memory.was_seen(node["key"]):
+					id = node["next"]
+				else:
+					BeeDuckTalk.memory.see(node["key"], true)
+					id = node["first"]
 			"line", "choices":
 				# Choices that stand alone (something ran between them and the line before) are offered
 				# under the words already on screen.
@@ -370,7 +380,7 @@ func _go(id: int) -> void:
 				id = node["next"]
 			"random":
 				# One of those whose condition holds, each with as much of the chance as its weight.
-				var among: Array = node["options"].filter(func(option: Dictionary) -> bool: return option["code"] == null or _true(option["code"], option["line"]))
+				var among: Array = node["options"].filter(func(option: Dictionary) -> bool: return not (option["spent"] != null and BeeDuckTalk.memory.was_seen(option["spent"])) and (option["code"] == null or _true(option["code"], option["line"])))
 				var total: float = 0.0
 				for option: Dictionary in among:
 					total += option["weight"]
@@ -433,6 +443,9 @@ func _show(id: int, again: bool) -> bool:
 	_choice_onces = shown["_onces"]
 	shown.erase("_firsts")
 	shown.erase("_onces")
+	# Being inside a once block, however the conversation got there, is having gone through it.
+	for key: String in node["within"]:
+		BeeDuckTalk.memory.see(key, true)
 	var same: bool = again and shown == line
 	line = shown
 	if again:
@@ -441,7 +454,7 @@ func _show(id: int, again: bool) -> bool:
 	else:
 		if not _backing:
 			if node["kind"] == "line":
-				BeeDuckTalk.memory.see(node["key"])
+				BeeDuckTalk.memory.see(node["key"], node["once"])
 			_history.append({ "key": line["key"], "stack": _stack.duplicate(), "mark": BeeDuckTalk.memory.mark(), "carried": _carried })
 			if _history.size() > 500:
 				_history.pop_front()
