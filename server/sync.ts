@@ -11,6 +11,7 @@ import { cleanTypes, DEFAULT_TYPES, type Settings, typeFor } from '../shared/fil
 import { keyEdits, keysIn, newKey } from '../shared/talk.ts';
 import { randomInt } from 'node:crypto';
 import { validPresence } from '../shared/presence.ts';
+import { compact } from './compact.ts';
 
 const MESSAGE_SYNC = 0;
 const MESSAGE_AWARENESS = 1;
@@ -417,12 +418,26 @@ export class Rooms {
   open(projectId: string): Room {
     let room = this.rooms.get(projectId);
     if (!room) this.rooms.set(projectId, room = new Room(this.db, projectId, this.flushMs, () => this.limitsOf(projectId)));
-    room.recorded = (version) => this.recorded(projectId, version);
+    room.recorded = (version) => { this.recorded(projectId, version); this.tidy(projectId); };
     return room;
   }
 
   get(projectId: string): Room | undefined {
     return this.rooms.get(projectId);
+  }
+
+  /** When each project's history was last thinned. */
+  private tidied = new Map<string, number>();
+  /** Thin a project's old history: when its last editor leaves, and no more than once an hour while it is being edited. */
+  private tidy(projectId: string, leaving = false): void {
+    const now = Date.now();
+    if (leaving) this.tidied.delete(projectId);
+    else {
+      const last = this.tidied.get(projectId);
+      if (last === undefined || now - last < 60 * 60 * 1000) { if (last === undefined) this.tidied.set(projectId, now); return; }
+      this.tidied.set(projectId, now);
+    }
+    try { compact(this.db, projectId, now); } catch (error) { console.error(`could not thin the history of ${projectId}`, error); }
   }
 
   /** End every live connection made under one sign-in, in whatever project. */
@@ -438,6 +453,7 @@ export class Rooms {
     if (room.conns.size === 0) {
       room.close();
       this.rooms.delete(projectId);
+      this.tidy(projectId, true);
     }
   }
 

@@ -192,7 +192,12 @@ The first admin is named from outside the site: on Cloudflare with the
   the engine's own error on the line it named. The server works out the last
   version that passed, and a game can ask for only that.
 - A new version is recorded two seconds after edits stop, with the logins that
-  edited. The History panel shows a file's versions and can restore one.
+  edited. The History panel shows a file's versions as sittings (saves
+  less than half an hour apart), shows each as the change it made, with lines
+  added marked and lines taken out struck through, and can restore one.
+  History is kept whole for a day, then one state an hour for a month, then
+  one a day (`server/compact.ts`); snapshots and the text a game last passed
+  are never dropped.
 - Named snapshots tag the project at its current version.
 - Export downloads every file as a zip.
 - Read tokens for machines. Raw files are served as plain text and need a

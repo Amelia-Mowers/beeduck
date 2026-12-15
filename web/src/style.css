@@ -628,3 +628,15 @@ span.md-block { display: inline-block; vertical-align: top; margin: 0; }
 .md-table-add:hover { color: var(--ink); background: var(--hover); }
 @media (pointer: coarse) { .md-table-tools, .md-edit { opacity: 1; } }
 .tool.return { flex: none; max-width: 14em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: 8px; }
+.cm-line.change-added { background: color-mix(in srgb, var(--ok, #2e9e6b) 16%, transparent); box-shadow: inset 3px 0 var(--ok, #2e9e6b); }
+.change-words { background: color-mix(in srgb, var(--ok, #2e9e6b) 30%, transparent); border-radius: 2px; }
+.change-removed { padding: 0 2px 0 10px; background: color-mix(in srgb, var(--danger) 13%, transparent); box-shadow: inset 3px 0 var(--danger); color: var(--muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--danger) 70%, transparent); white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); }
+.session { display: grid; gap: 4px; }
+.session-saves { all: unset; cursor: pointer; font-size: 12px; color: var(--muted); padding: 2px 10px; border-radius: 6px; justify-self: start; }
+.session-saves:hover { color: var(--ink); background: var(--hover); }
+.session-saves:focus-visible { outline: 2px solid var(--accent); }
+.session .list { margin-left: 12px; }
+.change-count { font-family: var(--mono); font-size: 12px; white-space: nowrap; }
+.change-count .plus { color: var(--ok, #2e9e6b); }
+.change-count .minus { color: var(--danger); }
+.notice label.check { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }

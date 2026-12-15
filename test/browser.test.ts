@@ -372,14 +372,25 @@ test('browser: history shows each version and who made it, an old one opens read
 
   await open(mia, made.id, 'data/enemies.json');
   await mia.click('button.tool', 'History');
-  await mia.until(`document.querySelectorAll('.panel .list .item').length === 3`, 'the current file and two versions in the list');
+  // The two saves were minutes apart: one sitting, by both of them, which opens out into its saves.
+  await mia.until(`document.querySelectorAll('.panel .list .item').length === 2`, 'the current file and one sitting in the list');
   const entries: string[] = await mia.js(`[...document.querySelectorAll('.panel .list .item')].map((e) => e.textContent)`);
   assert.match(entries[0], /^Current/);
-  assert.match(entries[1], /^Version 2dana/);
-  assert.match(entries[2], /^Version 1mia/);
+  assert.match(entries[1], /^Today, \d\d:\d\d.*dana, mia/);
+  await mia.click('.panel .session-saves', '2 saves');
+  await mia.until(`document.querySelectorAll('.panel .session .list .item').length === 2`, 'the two saves');
   // The first version, as it was: it cannot be typed into.
-  await mia.click('.panel .item', 'Version 1');
+  await mia.js(`[...document.querySelectorAll('.panel .session .list .item')].at(-1).click()`);
   await mia.until(`document.querySelector('.cm-content')?.textContent.includes('"health": 120 }') && document.querySelector('.cm-content').getAttribute('contenteditable') === 'false'`, 'version 1, read-only');
+  // The second, as the change it made: the line as it became is marked, and the line it replaced is shown struck out.
+  await mia.js(`document.querySelector('.panel .session .list .item').click()`);
+  await mia.until(`document.querySelector('.cm-line.change-added')?.textContent.includes('1200') && document.querySelector('.change-removed')?.textContent.includes('"health": 120 }')`, 'what dana changed');
+  assert.equal(await mia.js(`document.querySelectorAll('.cm-line.change-added').length`), 1);
+  assert.equal(await mia.js(`document.querySelector('.notice .change-count').textContent`), '+1 −1');
+  assert.equal(await mia.js(`document.querySelector('.change-words')?.textContent`), '0');
+  if (process.env.BEEDUCK_SHOT_HISTORY) writeFileSync(process.env.BEEDUCK_SHOT_HISTORY, Buffer.from((await mia.send('Page.captureScreenshot')).data, 'base64'));
+  await mia.click('.notice label', 'Show changes');
+  await mia.until(`!document.querySelector('.change-added') && document.querySelector('.cm-content')?.textContent.includes('1200')`, 'the same version without the marks');
   await mia.click('.panel .item', 'Current');
   await mia.until(`document.querySelector('.cm-content')?.textContent.includes('"health": 1200') && document.querySelector('.cm-content').getAttribute('contenteditable') === 'true'`, 'the live file again');
   await mia.click('.panel button', 'Close panel');
@@ -629,7 +640,8 @@ test('browser: homepage demo edits and switches files locally and shares its the
   await visitor.until("document.querySelector('.talk-play-text')?.textContent.includes('A new crossing')", 'the local edit to survive switching files');
   await visitor.until("document.querySelector('.saved')?.textContent.includes('version 2')", 'a local revision');
   await visitor.click('button', 'History');
-  await visitor.click('.panel button.item', 'Version 1');
+  await visitor.click('.panel .session-saves', '2 saves');
+  await visitor.js(`[...document.querySelectorAll('.panel .session .list .item')].at(-1).click()`);
   await visitor.click('button', 'Restore this version');
   await visitor.until("document.querySelector('.talk-play-text')?.textContent.includes('last ferry')", 'the original greeting to return');
   assert.equal(await visitor.js("performance.getEntriesByType('resource').some(r=>new URL(r.name).pathname.startsWith('/api/'))"), false);

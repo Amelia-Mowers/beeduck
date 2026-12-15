@@ -14,6 +14,8 @@ import { cleanType, cleanTypes, DEFAULT_TYPES, takenLive, typeFor, validPattern,
 import { dataProblems } from './checks.ts';
 import { gamesAt, talk, talkProblems, valueButton, worldIs } from './talk.ts';
 import { markdownEditor, mdProblems, projectChanged, setVisual, type Host as MarkdownHost } from './markdown.ts';
+import { changeSize, lineChanges } from '../../shared/diff.ts';
+import { shownChanges } from './changes.ts';
 import { backlinks, headingsIn, linksIn, placeOf, resolve as resolveLink, retarget, search, tagsOf, type Project as MarkdownProject } from '../../shared/md.ts';
 import { parse as parseTalk, readLine, variableProblems, type NamedData, type Talk } from '../../shared/talk.ts';
 import { type Data, float, int, readData, type Value } from '../../shared/talk-expr.ts';
@@ -43,6 +45,33 @@ type ProjectInfo = {
   sells?: boolean;
 };
 type HistoryEntry = { version: number; authors: string[]; created_at: number; deleted: number };
+
+/** A time in the history, as a person would say it: "Today, 14:05", "12 Dec, 09:30"; with a second time, a stretch. */
+function when(from: number, to = from): string {
+  const day = (t: number): string => {
+    const date = new Date(t), today = new Date();
+    if (date.toDateString() === today.toDateString()) return 'Today';
+    if (date.toDateString() === new Date(today.getTime() - 86400000).toDateString()) return 'Yesterday';
+    return date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(date.getFullYear() === today.getFullYear() ? {} : { year: 'numeric' }) });
+  };
+  const time = (t: number): string => new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+  return `${day(from)}, ${time(from)}${time(to) === time(from) ? '' : `–${time(to)}`}`;
+}
+
+/**
+ * A file's versions, newest first, as sittings: saves less than half an hour apart
+ * on one day are one. `since` is the version before the sitting, which its changes are counted from.
+ */
+export function sessionsOf(entries: HistoryEntry[]): { saves: HistoryEntry[]; since: HistoryEntry | null }[] {
+  const sessions: { saves: HistoryEntry[]; since: HistoryEntry | null }[] = [];
+  for (const entry of entries) {
+    const last = sessions[sessions.length - 1];
+    const previous = last?.saves[last.saves.length - 1];
+    if (last && previous && !previous.deleted && !entry.deleted && previous.created_at - entry.created_at < 30 * 60 * 1000 && new Date(previous.created_at).toDateString() === new Date(entry.created_at).toDateString()) last.saves.push(entry);
+    else { if (last) last.since = entry; sessions.push({ saves: [entry], since: null }); }
+  }
+  return sessions;
+}
 type Token = { id: number; label: string; created_at: number; last_used_at: number | null; holder: string | null; mine: number };
 type Tab = 'search' | 'links' | 'history' | 'snapshots' | 'types' | 'access';
 type GrammarInfo = { id: string; name: string };
@@ -169,6 +198,9 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   /** A place in a file to go to once that file is open: a heading, a dialogue key, a row. */
   let wantedPlace: { path: string; anchor: string } | null = null;
   let previewing: HistoryEntry | null = null;
+  let previewedSince: HistoryEntry | null = null;
+  /** Which sessions of the history are opened out into their saves, by the version of their newest. */
+  const openSessions = new Set<number>();
   /** The preview of a dialogue file, while one is playing here, and the variables it plays with. */
   let playing: Play | null = null;
   const playMemory = new Memory();
@@ -499,25 +531,44 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     });
   }
 
-  async function preview(path: string, entry: HistoryEntry): Promise<void> {
-    let content = '';
-    try {
-      if (sample) content = sample.history.get(path)?.find(e => e.version === entry.version)?.content ?? '';
-      else if (!entry.deleted) ({ content } = await api('GET', `/projects/${projectId}/file?path=${encodeURIComponent(path)}&version=${entry.version}`));
-    } catch (e) { return toast(errorMessage(e), { error: true }); }
+  /** The text of a file at one of its versions; nothing if it was deleted then, or there was no version. */
+  async function textAt(path: string, entry: HistoryEntry | null): Promise<string> {
+    if (!entry || entry.deleted) return '';
+    if (sample) return sample.history.get(path)?.find(e => e.version === entry.version)?.content ?? '';
+    return (await api<{ content: string }>('GET', `/projects/${projectId}/file?path=${encodeURIComponent(path)}&version=${entry.version}`)).content;
+  }
+
+  /** Whether a version in the history is shown with what it changed marked. Kept for the visit. */
+  let markChanges = true;
+  /** Show a version of the open file. `since` is the version its changes are counted from: the one before it, or before its session. */
+  async function preview(path: string, entry: HistoryEntry, since: HistoryEntry | null = null): Promise<void> {
+    let content = '', before = '';
+    try { [content, before] = await Promise.all([textAt(path, entry), textAt(path, since)]); } catch (e) { return toast(errorMessage(e), { error: true }); }
+    const changes = lineChanges(before, content);
+    const size = changeSize(changes);
     const extensions = await languageFor(typeFor(path, settings()));
     if (openPath !== path) return;
     if (playing) stopPlay();
     playButton.disabled = jumpButton.disabled = true;
     previewing = entry;
+    previewedSince = since;
     engineMarks = [];
     checkedText = null;
     gamePill.hidden = gameSays.hidden = true;
     viewPick.hidden = true;
-    mount(content, [extensions, EditorState.readOnly.of(true), EditorView.editable.of(false)]);
+    // As written, so that a changed line is a line: a document is not drawn as a page here.
+    mount(content, [typeFor(path, settings()).format === 'markdown' ? await languageFor({ ...typeFor(path, settings()), format: '' }) : extensions, EditorState.readOnly.of(true), EditorView.editable.of(false), markChanges ? shownChanges(changes) : []]);
+    if (markChanges && changes.length && view) {
+      const first = view.state.doc.line(Math.min(view.state.doc.lines, changes[0].at + 1)).from;
+      view.dispatch({ effects: EditorView.scrollIntoView(first, { y: 'start', yMargin: 80 }) });
+    }
     banner.hidden = false;
+    const toggle = h('input', { type: 'checkbox', checked: markChanges });
+    toggle.addEventListener('change', () => { markChanges = toggle.checked; void preview(path, entry, since); });
     put(banner,
-      h('span', {}, entry.deleted ? `In version ${entry.version} this file was deleted.` : `Viewing version ${entry.version} from ${timeAgo(entry.created_at)}. Read-only.`),
+      h('span', {}, entry.deleted ? `Here the file was deleted, ${when(entry.created_at)}.` : `Viewing the file as it was ${when(entry.created_at)}. Read-only.`),
+      !entry.deleted && h('span', { class: 'change-count', title: since ? 'Lines added and taken out since the version before' : 'The first version of this file' }, h('span', { class: 'plus' }, `+${size.added}`), ' ', h('span', { class: 'minus' }, `−${size.removed}`)),
+      !entry.deleted && h('label', { class: 'check' }, toggle, ' Show changes'),
       h('span', { class: 'spacer' }),
       !entry.deleted && info.canEdit && h('button', { type: 'button', class: 'primary', onclick: () => {
         const before = files.get(path)?.toString() ?? '';
@@ -999,13 +1050,23 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       } catch (e) { return panelFrame('History', h('p', { class: 'field-error' }, errorMessage(e))); }
       if (tab !== showing || path !== openPath) return;
       panelFrame('History',
-        h('p', { class: 'note' }, `Versions of ${path}. A version is saved about two seconds after typing stops.`),
+        h('p', { class: 'note' }, `How ${path.slice(path.lastIndexOf('/') + 1)} came to be as it is. Choose a time to see what changed then. After a day, saves are kept by the hour; after a month, by the day.`),
         h('ol', { class: 'list' },
           h('li', {}, h('button', { type: 'button', class: 'item', 'aria-current': String(!previewing), onclick: () => { if (sample) showTab(null); void open(path); } },
             h('strong', {}, 'Current'), h('small', {}, sample ? 'Your local edits' : 'The live file everyone is editing'))),
-          ...entries.map((entry) => h('li', {}, h('button', { type: 'button', class: 'item', 'aria-current': String(previewing?.version === entry.version), onclick: () => { if (sample || narrow.matches) showTab(null); void preview(path, entry); } },
-            h('strong', {}, `Version ${entry.version}${entry.deleted ? ' · deleted' : ''}`),
-            h('small', {}, `${entry.authors.join(', ') || 'unknown'} · ${timeAgo(entry.created_at)}`))))),
+          ...sessionsOf(entries).map(({ saves, since }) => {
+            const newest = saves[0], oldest = saves[saves.length - 1];
+            const authors = [...new Set(saves.flatMap((save) => save.authors))].sort();
+            const opened = openSessions.has(newest.version);
+            const show = (entry: HistoryEntry, from: HistoryEntry | null): void => { if (sample || narrow.matches) showTab(null); void preview(path, entry, from); };
+            return h('li', { class: 'session' },
+              h('button', { type: 'button', class: 'item', title: `Version ${newest.version}`, 'aria-current': String(previewing?.version === newest.version && previewedSince?.version === since?.version), onclick: () => show(newest, since) },
+                h('strong', {}, `${when(oldest.created_at, newest.created_at)}${newest.deleted ? ' · deleted' : ''}`),
+                h('small', {}, `${authors.join(', ') || 'unknown'} · ${timeAgo(newest.created_at)}`)),
+              saves.length > 1 && h('button', { type: 'button', class: 'session-saves', 'aria-expanded': String(opened), onclick: () => { if (opened) openSessions.delete(newest.version); else openSessions.add(newest.version); void renderPanel(); } }, `${opened ? '▾' : '▸'} ${saves.length} saves`),
+              opened && h('ol', { class: 'list' }, ...saves.map((save, i) => h('li', {}, h('button', { type: 'button', class: 'item', title: `Version ${save.version}`, 'aria-current': String(previewing?.version === save.version && previewedSince?.version === (saves[i + 1] ?? since)?.version), onclick: () => show(save, saves[i + 1] ?? since) },
+                h('strong', {}, `${when(save.created_at)}${save.deleted ? ' · deleted' : ''}`), h('small', {}, save.authors.join(', ') || 'unknown'))))));
+          })),
         !entries.length && h('p', { class: 'note' }, 'Nothing saved for this file yet.'));
     } else if (showing === 'snapshots') {
       try { await refreshInfo(); } catch { /* show what we have */ }
