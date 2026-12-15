@@ -55,7 +55,7 @@ var data: Array = []
 ## A jump into one is written [code]=> name/label[/code].
 var imports: Array = []
 
-var _program: Dictionary = { "nodes": [], "keys": {}, "returns": {}, "starts": {}, "order": [], "first": "", "imports": {}, "scope": {} }
+var _program: Dictionary = { "nodes": [], "keys": {}, "returns": {}, "starts": {}, "order": [], "first": "", "imports": {}, "scope": {}, "temps": [] }
 var _linked: Array = []   # WeakRef to each file this one's program is made with, besides itself: whoever loads them keeps them
 var _missing: Array = []  # paths imported, here or further on, that the project has no file at
 var _expressions: Dictionary = {}
@@ -136,8 +136,12 @@ func _link() -> void:
 		if not other.text_changed.is_connected(_on_import_changed):
 			other.text_changed.connect(_on_import_changed)
 	_linked = files.map(func(other: BeeDuckTalk) -> WeakRef: return weakref(other))
-	var program: Dictionary = { "nodes": [], "keys": {}, "returns": {}, "starts": {}, "order": [], "first": "", "regions": [], "imports": {}, "scope": {} }
+	var program: Dictionary = { "nodes": [], "keys": {}, "returns": {}, "starts": {}, "order": [], "first": "", "regions": [], "imports": {}, "scope": {}, "temps": [] }
 	var all: Array = [self] + files
+	for file: BeeDuckTalk in all:
+		for found: Dictionary in file.vars:
+			if found.get("temp", false):
+				program["temps"].append(found["name"])
 	# What a file can name: the variables and data it declares, and those of the files it imports itself.
 	var declares: Dictionary = {}
 	for file: BeeDuckTalk in all:
@@ -210,9 +214,12 @@ func has_line(key: String) -> bool:
 ## given). [param names] are objects this conversation's expressions can use
 ## by name, on top of the registered ones and the autoloads. Connect to the
 ## run's signals, then call [method BeeDuckTalkRun.begin].
-func start(section: String = "", names: Dictionary = {}) -> BeeDuckTalkRun:
+## [param values] are variables to set as the conversation starts: [code]{ "gold": 12 }[/code].
+## Each has to be declared in a dialogue file, and keeps its kind.
+func start(section: String = "", names: Dictionary = {}, values: Dictionary = {}) -> BeeDuckTalkRun:
 	var run := BeeDuckTalkRun.new(self, names, section if section != "" else _program["first"], [])
 	run._named_start = section != ""
+	run._start_values = values
 	return run
 
 

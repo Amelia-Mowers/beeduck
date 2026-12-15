@@ -557,6 +557,10 @@ Guard: [#stern] Halt. You have {{player.gold}} gold.
   parsers refuse a property that is not closed; a backslash makes a character
   plain. The example box draws parts as BBCode letter by letter, knows `wait`
   and `speed`, and has `styles` for properties of the game's own.
+- `temp asked = 0` declares a variable that starts again with each
+  conversation (`temps` in the program, reset in `begin`); a `var` persists.
+  `start(section, names, values)` sets variables first, and `run.values()`
+  gives those the file can name.
 - Entries: `~ gate [entry]` and `@cellar [entry]` mark where the game starts
   conversations (`entriesOf`, `entry_names()`). Sections mean nothing more than
   they did. The Godot project setting `beeduck/talk_entries` (off, warn,

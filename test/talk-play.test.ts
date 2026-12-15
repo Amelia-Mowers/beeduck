@@ -9,11 +9,11 @@ import { parse } from '../shared/talk.ts';
 import { Memory, Play, readText, type Shown } from '../shared/talk-play.ts';
 
 type Step = 'advance' | 'back' | { choose: number } | { edit: string } | { edit_file: [string, string] } | { chance: number } | { memory: Record<string, number> };
-const plays = JSON.parse(readFileSync(new URL('./talk-plays.json', import.meta.url), 'utf8')) as { name: string; text: string; chance?: number; files?: Record<string, string>; section?: string; steps: Step[]; expect: { said: unknown[][]; state?: { memory?: Record<string, unknown> } } }[];
+const plays = JSON.parse(readFileSync(new URL('./talk-plays.json', import.meta.url), 'utf8')) as { name: string; text: string; before?: Record<string, number>; values?: Record<string, number>; chance?: number; files?: Record<string, string>; section?: string; steps: Step[]; expect: { said: unknown[][]; state?: { memory?: Record<string, unknown> } } }[];
 
 /** What the file played and the other files of its project declare. */
 const declared = (text: string, files: Record<string, string> = {}): Map<string, Value> => new Map([text, ...Object.values(files)].flatMap((file) => parse(file).vars.map((found) => [found.name, found.value] as [string, Value])));
-function start(text: string, at?: string, files: Record<string, string> = {}, chance: () => number = () => 0): { play: Play; memory: Memory } {
+function start(text: string, at?: string, files: Record<string, string> = {}, chance: () => number = () => 0, before: Record<string, number> = {}, given: Record<string, number> = {}): { play: Play; memory: Memory } {
   const memory = new Memory();
   memory.declare(declared(text, files));
   // The file played has no path, as a dialogue the game makes from text has none; the files it imports are read as they are when asked for.
@@ -27,18 +27,19 @@ function start(text: string, at?: string, files: Record<string, string> = {}, ch
     return data ? [[named.name, data] as [string, Data]] : [];
   }));
   play.chance = chance;
-  play.begin(at);
+  for (const [name, value] of Object.entries(before)) memory.set(name, int(value));
+  play.begin(at, new Map(Object.entries(given).map(([name, value]) => [name, int(value)])));
   return { play, memory };
 }
 /** What the game's record says of a line: who, the words, the choices, and where it is when it is inside a section. */
 const look = (line: Shown | null): unknown[] => line ? [line.speaker, line.plain, line.choices.map((choice) => choice.allowed ? choice.plain : `(${choice.plain})`), ...(line.sections.length > 0 ? [{ all: line.properties, label: line.label, sections: line.sections }] : [])] : [];
 
-for (const entry of plays.filter((play) => /^(variables: declared|back:|choices after a condition|sections:|data:|imports:|random:)/.test(play.name))) {
+for (const entry of plays.filter((play) => /^(variables: declared|back:|choices after a condition|sections:|data:|imports:|random:|temp:)/.test(play.name))) {
   test(`preview, as in the game: ${entry.name}`, () => {
     const files = { ...entry.files };
     let text = entry.text;
     let chance = entry.chance ?? 0;
-    const { play, memory } = start(entry.text, entry.section, files, () => chance);
+    const { play, memory } = start(entry.text, entry.section, files, () => chance, entry.before, entry.values);
     const said: unknown[][] = [['shown', ...look(play.line)]];
     for (const step of entry.steps) {
       const before = play.line;

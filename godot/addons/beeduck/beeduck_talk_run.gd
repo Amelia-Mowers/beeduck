@@ -63,6 +63,7 @@ var can_go_back: bool:
 		return not finished and _history.size() >= 2
 var _stale: bool = false
 var _begun: bool = false
+var _start_values: Dictionary = {}
 var _named_start: bool = false  # the game asked for a label or section by name, which may have to be marked [entry]
 var _file: String = ""  # the file the step being run is written in
 
@@ -150,6 +151,10 @@ func begin() -> void:
 			return
 		_show(_program["keys"][key], false)
 		return
+	# A new conversation: its temp variables start again, and then the game's own values for this one go in.
+	BeeDuckTalk.memory.restart(_program["temps"])
+	for name: String in _start_values:
+		BeeDuckTalk.memory.set_value(name, _start_values[name])
 	var start: Variant = _aim(talk.path, _start_section)
 	if start is String:
 		_end(start)
@@ -244,6 +249,17 @@ func back() -> bool:
 	_show(_program["keys"][to["key"]], false)
 	_backing = false
 	return true
+
+
+## The variables this conversation's file can name, with what they hold now: its own and those of
+## the files it imports. Changes are in [code]BeeDuck.memory[/code] as they happen; this is the
+## part of it a game might want when the conversation is over.
+func values() -> Dictionary:
+	var out: Dictionary = {}
+	for name: String in _program["scope"].get(talk.path, {}):
+		if BeeDuckTalk.memory.has(name):
+			out[name] = BeeDuckTalk.memory.value(name)
+	return out
 
 
 ## End the conversation now.

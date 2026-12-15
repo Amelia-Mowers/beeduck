@@ -22,7 +22,7 @@ const DIGITS := "23456789"
 static var _name: RegEx = RegEx.create_from_string("^[A-Za-z_][A-Za-z0-9_]*$")
 static var _jump: RegEx = RegEx.create_from_string("^=>(<?)\\s*(.*)$")
 static var _condition: RegEx = RegEx.create_from_string("^(if|elif)(?:\\s+(.*))?$")
-static var _var: RegEx = RegEx.create_from_string("^var\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*=(?!=)\\s*(.*)$")
+static var _var: RegEx = RegEx.create_from_string("^(?:var|temp)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*=(?!=)\\s*(.*)$")
 static var _data: RegEx = RegEx.create_from_string("^data\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*=(?!=)\\s*(.*)$")
 static var _set: RegEx = RegEx.create_from_string("^set\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(=(?!=)|[-+*/%]=)\\s*(.*)$")
 static var _whole: RegEx = RegEx.create_from_string("^-?\\d+$")
@@ -175,6 +175,8 @@ static func _read_whole(raw: String, number: int, problems: Array) -> Dictionary
 		# A variable of the project, and the plain value it starts from.
 		line["kind"] = "var"
 		line["name"] = found.get_string(1)
+		if body.begins_with("temp"):
+			line["temp"] = true
 		var value: Variant = literal(found.get_string(2))
 		if line["name"] == "preview":
 			problem.call("\"preview\" is taken: it is true in the editor's preview and false in the game")
@@ -399,6 +401,8 @@ static func parse(text: String) -> Dictionary:
 				say.call(line, "%s already names a data file" % line["name"])
 			elif line.has("value"):
 				vars.append({ "name": line["name"], "value": line["value"], "line": line["number"] })
+				if line.has("temp"):
+					vars[-1]["temp"] = true
 			continue
 		if kind == "import":
 			# Not a step of the conversation either: it says which other files this one may jump into and whose variables it reads.

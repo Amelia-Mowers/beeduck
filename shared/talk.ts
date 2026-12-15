@@ -88,6 +88,8 @@ export type TalkLine = {
   target?: string;
   returns?: boolean;
   all?: boolean;
+  /** On a var: declared with temp, so it starts again with each conversation. */
+  temp?: boolean;
   /** On a label or a section: marked [entry]. */
   entry?: boolean;
   /** The line began with %: it is one of a group of which one is picked. `code` is the condition for it to be among them. */
@@ -112,7 +114,7 @@ export type Node =
 /** `entry`: marked [entry], as a place the game starts conversations from. */
 export type Section = { name: string; line: number; body: Node[]; entry?: true };
 /** A variable a file declares: `var gold = 10`. Variables belong to the whole project. */
-export type Var = { name: string; value: Value; line: number };
+export type Var = { name: string; value: Value; line: number; temp?: true };
 /** A data file a dialogue file names, to read from: `data items = "data/items.csv"`. Like a variable, the name is the whole project's. */
 export type DataName = { name: string; path: string; line: number };
 /** Another dialogue file this one imports: `import "market.bdtalk" as market`. */
@@ -268,12 +270,14 @@ function readWhole(raw: string, number: number, from: number, problems: Problem[
     span(0, 2, 'keyword');
     span(body.length - found[1].length, found[1].length, 'code');
     if (line.code === '') problem('This $> has nothing after it to do');
-  } else if ((found = /^var\s+([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)\s*(.*)$/.exec(body))) {
-    // A variable of the project, and the plain value it starts from.
+  } else if ((found = /^(?:var|(temp))\s+([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)\s*(.*)$/.exec(body))) {
+    // A variable of the project, and the plain value it starts from. A temp one goes back to it whenever a conversation starts.
     line.kind = 'var';
+    if (found[1]) line.temp = true;
+    found = Object.assign([found[0], found[2], found[3]], { index: 0, input: body }) as unknown as RegExpExecArray;
     line.name = found[1];
     line.code = found[2];
-    span(0, 3, 'keyword');
+    span(0, line.temp ? 4 : 3, 'keyword');
     span(body.indexOf(found[1], 3), found[1].length, 'target');
     span(body.length - found[2].length, found[2].length, 'code');
     const value = literal(found[2]);
@@ -464,7 +468,7 @@ export function parse(text: string): Talk {
       // Wherever it is written, a variable is declared for the whole project: it is not a step of the conversation.
       if (vars.some((other) => other.name === line.name)) at(line, `There is already a variable named ${line.name}`);
       else if (data.some((other) => other.name === line.name)) at(line, `${line.name} already names a data file`);
-      else if (line.value !== undefined) vars.push({ name: line.name!, value: line.value, line: line.number });
+      else if (line.value !== undefined) vars.push({ name: line.name!, value: line.value, line: line.number, ...(line.temp ? { temp: true } : {}) });
       continue;
     }
     if (line.kind === 'import') {

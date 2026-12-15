@@ -93,7 +93,12 @@ func _play(play: Dictionary) -> void:
 	var talk := BeeDuckTalk.from_text(play["text"])
 	BeeDuckTalk.registered = { "world": guard } if play.get("register", false) else {}
 	var names: Dictionary = { "guard": guard, "seen": 0 } if play.get("names", true) else {}
-	var run: BeeDuckTalkRun = talk.start_at(play["at"], names) if play.has("at") else talk.start(play.get("section", ""), names)
+	for name: String in play.get("before", {}):
+		BeeDuckTalk.memory.set_value(name, int(play["before"][name]) if play["before"][name] is float else play["before"][name])
+	var given: Dictionary = {}
+	for name: String in play.get("values", {}):
+		given[name] = int(play["values"][name]) if play["values"][name] is float else play["values"][name]
+	var run: BeeDuckTalkRun = talk.start_at(play["at"], names) if play.has("at") else talk.start(play.get("section", ""), names, given)
 	run.line_shown.connect(func(line: Dictionary) -> void:
 		var shown: Array = ["shown", line["speaker"], line["text"], line["choices"].map(func(c: Dictionary) -> String: return c["text"] if c["allowed"] else "(%s)" % c["text"]), line["tags"]]
 		# Values of tags and tags in the middle of the text, when a line has any.
@@ -144,4 +149,4 @@ func _play(play: Dictionary) -> void:
 			await get_tree().create_timer(step["wait"]).timeout
 	BeeDuckTalk.loader = Callable()
 	BeeDuckTalk.chance = Callable()
-	print("BD|", JSON.stringify({ "kind": "play", "name": play["name"], "said": said, "trust": guard.trust, "gold": guard.gold, "flags": guard.flags, "log": guard.log, "seen": names.get("seen"), "choice_tags": choice_tags, "memory": BeeDuckTalk.memory.save(), "expression_problems": talk.expression_problems() }))
+	print("BD|", JSON.stringify({ "kind": "play", "name": play["name"], "said": said, "values": run.values(), "trust": guard.trust, "gold": guard.gold, "flags": guard.flags, "log": guard.log, "seen": names.get("seen"), "choice_tags": choice_tags, "memory": BeeDuckTalk.memory.save(), "expression_problems": talk.expression_problems() }))

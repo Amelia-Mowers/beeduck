@@ -82,7 +82,7 @@ export function readText(source: string): Words {
 
 type Step = { kind: Node['kind'] | 'choices'; line: number; next: number; section: string } & Record<string, any>;
 /** `starts` is by file and name (see `place`); `imports` is, for each file, the files it imports by the names it gives them. */
-type Program = { nodes: Step[]; keys: Map<string, number>; returns: Map<string, number>; starts: Map<string, number>; first: string; imports: Map<string, Map<string, string>>; scope: Map<string, Set<string>> };
+type Program = { nodes: Step[]; keys: Map<string, number>; returns: Map<string, number>; starts: Map<string, number>; first: string; imports: Map<string, Map<string, string>>; scope: Map<string, Set<string>>; temps: string[] };
 /** Gives another dialogue file of the project, parsed, or null if there is none. */
 export type Load = (path: string) => Talk | null;
 const place = (file: string, name: string): string => `${file}\n${name}`;
@@ -94,7 +94,7 @@ const properties = (tags: string[]): Record<string, string | true> => Object.fro
  * however many import it, so two files may import each other.
  */
 function compile(talk: Talk, path = '', load: Load = () => null): Program {
-  const program: Program = { nodes: [], keys: new Map(), returns: new Map(), starts: new Map(), first: talk.sections[0]?.name ?? '', imports: new Map(), scope: new Map() };
+  const program: Program = { nodes: [], keys: new Map(), returns: new Map(), starts: new Map(), first: talk.sections[0]?.name ?? '', imports: new Map(), scope: new Map(), temps: [] };
   const files: [string, Talk][] = [[path, talk]];
   for (let i = 0; i < files.length; i++) {
     const [file, read] = files[i];
@@ -105,6 +105,7 @@ function compile(talk: Talk, path = '', load: Load = () => null): Program {
       if (other) files.push([entry.path, other]);
     }
   }
+  program.temps = files.flatMap(([, read]) => read.vars.filter((found) => found.temp).map((found) => found.name));
   // What a file can name: the variables and data it declares, and those of the files it imports itself.
   const declares = new Map(files.map(([file, read]) => [file, [...read.vars, ...read.data].map((found) => found.name)]));
   for (const [file, read] of files) program.scope.set(file, new Set([...declares.get(file)!, ...read.imports.flatMap((entry) => declares.get(entry.path) ?? [])]));
@@ -201,6 +202,8 @@ export class Memory {
     }
   }
   reset(): void { this.journal = []; this.values = new Map(this.starts); }
+  /** Put these back to what they start from: the temp variables, when a conversation starts. */
+  restart(names: string[]): void { for (const name of names) if (this.starts.has(name)) this.set(name, this.starts.get(name)!); }
 }
 
 export class Play {
@@ -257,7 +260,10 @@ export class Play {
   get labels(): string[] { return this.talk.sections.map((section) => section.name); }
 
   /** Show the first line of a section: the first one, if none is named. */
-  begin(section = this.program.first): void {
+  begin(section = this.program.first, values: ReadonlyMap<string, Value> = new Map()): void {
+    // A new conversation: its temp variables start again, and then the values given for this one go in.
+    this.memory.restart(this.program.temps);
+    for (const [name, value] of values) if (this.memory.refusal(name, value) === null) this.memory.set(name, value);
     const start = this.aim(this.path, section);
     if (typeof start === 'string') return this.end(this.talk.sections.length === 0 ? 'There is nothing here to play yet.' : start);
     this.go(start);

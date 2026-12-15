@@ -329,6 +329,7 @@ if not met_guard
     <table>
       <tr><th>You write</th><th>It does</th></tr>
       <tr><td><code>var gold = 10</code></td><td>Declares a variable and the value it starts from: a number, <code>true</code>, <code>false</code> or <code>"text"</code>.</td></tr>
+      <tr><td><code>temp asked = 0</code></td><td>Declares one that goes back to its starting value every time a conversation starts.</td></tr>
       <tr><td><code>set gold = 3</code></td><td>Changes it. Also <code>+=</code>, <code>-=</code>, <code>*=</code>, <code>/=</code> and <code>%=</code>.</td></tr>
       <tr><td><code>set rich = gold &gt; 100</code></td><td>The value may be worked out from other variables.</td></tr>
       <tr><td><code>{{gold}}</code>, <code>if gold &gt; 5</code></td><td>Read like any other name, anywhere an expression goes.</td></tr>
@@ -338,6 +339,7 @@ if not met_guard
       <li><b>Only the files it imports itself.</b> If the gate imports the market and the market imports the prices, the gate does not get the prices’ variables: it imports the prices too if it wants them.</li>
       <li><b>A name is still one variable for the whole project.</b> Two files cannot each declare a <code>gold</code>; the game keeps and saves one of each name.</li>
       <li>Using a variable of a file that is not imported is a problem, shown in the editor with the import line to add. The game says the same and leaves the line as written.</li>
+      <li><b>A <code>var</code> keeps its value from one conversation to the next</b>, and goes into a <a href="#saving">save</a>. A <code>temp</code> is for what only matters while this conversation lasts: how many times the player has asked, which branch was taken. It starts again whenever the game starts a conversation from the file that declares it, or from a file that imports that file.</li>
       <li><b>A <code>var</code> line is a declaration, not a step.</b> It can be anywhere in the file, and a conversation that passes it does not set the variable back to its start.</li>
       <li><b>A new variable is there at once</b>, in a running game and in an old save: it has its starting value until something sets it.</li>
       <li>A variable keeps its kind: one that starts as a number holds numbers. Setting a variable nobody declared is a problem, shown in the editor.</li>
@@ -393,6 +395,15 @@ BeeDuck.memory.changed.connect(func(name: String, value: Variant) -&gt; void:
       <tr><td><code>reset()</code></td><td>Everything back to its starting value: for a new game.</td></tr>
     </table>
     <p>If the line on screen shows a variable and the variable changes, the line is shown again (<code>line_changed</code>), as it is after an edit.</p>
+    <p>A conversation can be handed values as it starts, and asked for them when it is over:</p>
+<pre><code class="lang-gdscript">var run := BeeDuck.open_dialogue("dialogue/shop.bdtalk").start("", {}, { "gold": player.gold })
+run.ended.connect(func(_reason: String) -&gt; void:
+    player.gold = run.values()["gold"])</code></pre>
+    <ul>
+      <li>The third thing given to <code>start()</code> is variables to set before the first line, after the <code>temp</code> ones have started again. Each has to be declared in a dialogue file.</li>
+      <li><code>run.values()</code> is the variables the conversation’s file can name, its own and those of the files it imports, with what they hold now.</li>
+      <li>Nothing waits for the end: every change is in <code>BeeDuck.memory</code> as it happens. A game that keeps everything there needs neither of these.</li>
+    </ul>
 
     <h3 id="back">Going back a line</h3>
     <p><code>run.back()</code> shows the line before the one on screen, and puts the variables back as they were when the conversation left that line. Every change since is taken back, whether <code>set</code>, the game’s code or the editor made it.</p>

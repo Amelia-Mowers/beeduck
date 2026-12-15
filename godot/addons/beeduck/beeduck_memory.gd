@@ -108,6 +108,13 @@ func value(name: String) -> Variant:
 	return _values.get(name) if _starts.has(name) else null
 
 
+## Put variables back to the values they start from: the [code]temp[/code] ones, when a conversation starts.
+func restart(names: Array) -> void:
+	for name: String in names:
+		if _starts.has(name):
+			set_value(name, _starts[name])
+
+
 ## Why a value cannot go into a variable, or "" if it can: it has to be declared,
 ## and stay the kind of thing it started as.
 func refusal(name: String, value: Variant) -> String:

@@ -22,7 +22,7 @@ for (const entry of cases) {
     assert.equal(talk.problems.length, entry.problems, JSON.stringify(talk.problems));
     if (entry.says) assert.ok(talk.problems.some((problem) => problem.message.includes(entry.says!)), JSON.stringify(talk.problems));
     if (entry.sections) assert.deepEqual(bare(talk.sections), entry.sections);
-    if (entry.vars) assert.deepEqual(talk.vars.map((found) => ({ name: found.name, value: typeof found.value === 'object' ? found.value.n : found.value })), entry.vars);
+    if (entry.vars) assert.deepEqual(talk.vars.map((found) => ({ name: found.name, value: typeof found.value === 'object' ? found.value.n : found.value, ...(found.temp ? { temp: true } : {}) })), entry.vars);
     if (entry.data) assert.deepEqual(talk.data.map((found) => ({ name: found.name, path: found.path })), entry.data);
     if (entry.imports) assert.deepEqual(talk.imports.map((found) => ({ name: found.name, path: found.path })), entry.imports);
     for (const problem of talk.problems) assert.ok(problem.from >= 0 && problem.to > problem.from && problem.from <= entry.text.length);
