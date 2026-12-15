@@ -141,15 +141,15 @@ test('cloud: a custom file type reads as properties once the project says it is 
   client.write('bosses/final.enemy', '{"health": 900}');
   client.write('notes.txt', 'marker 2');
   await seen('the later text file', file('notes.txt', 'marker 2'), from);
-  assert.equal(events.some((e) => e.kind === 'boss'), false, 'an unknown kind of file is not taken live');
+  assert.equal(events.some((e) => e.kind === 'boss' && e.health !== null), false, 'a file of no known kind is text, not properties');
 
   client.setTypes([
-    { id: 'enemy', name: 'Enemy stats', patterns: ['*.enemy'], grammar: 'json', format: 'json', live: true },
+    { id: 'enemy', name: 'Enemy stats', patterns: ['*.enemy'], grammar: 'json', format: 'json' },
     // A project cannot make engine scripts live, whatever its table says.
-    { id: 'gdscript', name: 'GDScript', patterns: ['*.gd'], grammar: '', format: '', live: true },
+    { id: 'gdscript', name: 'GDScript', patterns: ['*.gd'], grammar: '', format: '' },
     ...DEFAULT_TYPES.filter((type) => type.id !== 'gdscript'),
   ]);
-  assert.equal((await seen('the boss', (e) => e.kind === 'boss' && e.exists, from)).health, 900);
+  assert.equal((await seen('the boss', (e) => e.kind === 'boss' && e.health !== null, from)).health, 900);
 
   // The same contents, read differently: choosing "Text" for the file stops it being data.
   from = events.length;
@@ -333,7 +333,7 @@ test('scripts: live only where this computer allowed them; a change swaps in whi
   const script = (answer: string): string => `extends RefCounted\nvar kept = 0\nfunc answer():\n\treturn ${answer}\n`;
   const report = async (): Promise<any> => (await helpers.call(server.base, 'GET', `/api/projects/${projectId}/reports?path=scripts/ability.gd`, { cookie })).data.report;
   client.write('scripts/ability.gd', script('1'));
-  client.setTypes(DEFAULT_TYPES.map((type) => (type.id === 'gdscript' ? { ...type, live: true } : type)));
+  client.setTypes(DEFAULT_TYPES);
   await sleep(200);
   const said = (check: (e: any) => boolean) => (e: any) => e.kind === 'script' && check(e);
 

@@ -10,7 +10,7 @@ import { keymap } from '@codemirror/view';
 // Tab indents, as in any code editor. Escape and then Tab still leaves the editor, for people moving by keyboard.
 import { indentWithTab } from '@codemirror/commands';
 import { forceLinting, linter, lintGutter, type Diagnostic } from '@codemirror/lint';
-import { cleanType, cleanTypes, DEFAULT_TYPES, typeFor, validPattern, validSchemaPath, type FileType, type Settings } from '../../shared/filetypes.ts';
+import { cleanType, cleanTypes, DEFAULT_TYPES, takenLive, typeFor, validPattern, validSchemaPath, type FileType, type Settings } from '../../shared/filetypes.ts';
 import { dataProblems } from './checks.ts';
 import { gamesAt, talk, talkProblems, valueButton, worldIs } from './talk.ts';
 import { parse as parseTalk, readLine, variableProblems, type NamedData, type Talk } from '../../shared/talk.ts';
@@ -876,10 +876,12 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
         void renderPanel().then(() => { if (field) panel.querySelector<HTMLElement>(`[data-field="${field}"]`)?.focus(); });
       };
 
+      /** A type whose every pattern names a file the engine loads itself. */
+      const engineOnly = (type: FileType): boolean => type.patterns.length > 0 && type.patterns.every((pattern) => !takenLive(pattern));
       const card = (type: FileType, index: number): HTMLElement => {
         const open = expandedType === type.id;
         const grammarName = available.find((grammar) => grammar.id === type.grammar)?.name ?? (type.grammar ? `${type.grammar} (not installed)` : 'no highlighting');
-        const summary = [type.patterns.join(', ') || 'no pattern', grammarName, type.format ? `${type.format.toUpperCase()} data` : null, type.live ? 'live' : 'not live'].filter(Boolean).join(' · ');
+        const summary = [type.patterns.join(', ') || 'no pattern', grammarName, type.format ? `${type.format.toUpperCase()} data` : null, engineOnly(type) ? 'not taken live' : null].filter(Boolean).join(' · ');
         const head = h('button', { type: 'button', class: 'item', 'aria-expanded': String(open), onclick: () => { expandedType = open ? null : type.id; void renderPanel(); } },
           h('strong', {}, type.name), h('small', {}, summary));
         if (!open) return h('li', {}, head);
@@ -908,7 +910,6 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
           if (value && !validSchemaPath(value)) return fail(PATH_RULES);
           change(type.id, { schema: value || undefined });
         } });
-        const live = h('input', { type: 'checkbox', id: 'type-live', 'data-field': 'live', checked: type.live, onchange: () => change(type.id, { live: live.checked }) });
         const move = (by: number): void => {
           const next = [...settings().types];
           const at = next.findIndex((entry) => entry.id === type.id);
@@ -930,9 +931,9 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
             h('label', { for: 'type-schema' }, 'Schema'), schema,
             h('p', { class: 'field-hint' }, type.format ? 'The path of a JSON Schema file in this project. Files of this type are checked against it: which properties they need, and what values are allowed. ' : 'Only JSON and CSV types can have a schema.',
               type.format && type.schema && !files.has(type.schema) && info.canEdit && h('button', { type: 'button', class: 'link', onclick: () => createSchema(type) }, `Create ${type.schema}`)),
-            h('label', { class: 'check' }, live, 'A running game takes changes to these files live'),
+            engineOnly(type) ? h('p', { class: 'field-hint' }, 'The engine loads these files itself from the game’s folder, so a running game does not take changes to them. Edit them here, then run beeduck pull.') : null,
             // Code is the one kind of file where "live" means running what someone else just typed.
-            type.patterns.some((pattern) => pattern.endsWith('.gd')) ? h('p', { class: 'field-hint' }, 'These are scripts. With this on, a game that loads them with BeeDuck.load_script() runs each edit as it is made, on every teammate’s computer, in debug builds. Everyone who can edit this project can then change code that runs there, as everyone who can push to your repository can.') : null,
+            type.patterns.some((pattern) => pattern.endsWith('.gd')) ? h('p', { class: 'field-hint' }, 'These are scripts. A game that loads them with BeeDuck.load_script() runs each edit as it is made, on every teammate’s computer, in debug builds. Everyone who can edit this project can change code that runs there, as everyone who can push to your repository can. A game turns this off with the project setting beeduck/live_scripts.') : null,
             error,
             h('p', { class: 'field-hint' }, `${count === 1 ? '1 file is' : `${count} files are`} this type now.`),
             h('div', { class: 'field-row' },
@@ -949,7 +950,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       };
 
       panelFrame('File types',
-        h('p', { class: 'note' }, 'A file type says how files are highlighted, whether a game can read them as data, and whether a running game takes changes to them. The first type in the list that matches a file wins. One file can also be given a type from the bar above the editor.'),
+        h('p', { class: 'note' }, 'A file type says how files are highlighted and whether a game can read them as data. A game in development takes changes to every file as they are made, except files the engine loads itself. The first type in the list that matches a file wins. One file can also be given a type from the bar above the editor.'),
         !info.canEdit && h('p', { class: 'note' }, 'You can look at the file types. Only people who can edit the project can change them.'),
         info.canEdit && h('div', { class: 'field-row' },
           h('button', { type: 'button', class: 'primary', onclick: () => {
@@ -957,7 +958,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
             if (before.length >= 64) return toast('A project can have at most 64 file types.', { error: true });
             let id = '';
             do id = `type-${Math.random().toString(36).slice(2, 8)}`; while (before.some((type) => type.id === id));
-            saveTypes([{ id, name: 'New type', patterns: [], grammar: '', format: '', live: true }, ...before]);
+            saveTypes([{ id, name: 'New type', patterns: [], grammar: '', format: '' }, ...before]);
             expandedType = id;
             cachedSettings = null;
             void renderPanel().then(() => panel.querySelector<HTMLInputElement>('[data-field="name"]')?.select());

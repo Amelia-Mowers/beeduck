@@ -1,7 +1,6 @@
 // File types: what a file *is*, decided by the project and not by its name.
 // A type says which grammar highlights the file, whether its contents are data
-// a game can read as properties (and in which format), and whether a running
-// game may take changes to it. The same code runs on the server and in the
+// a game can read as properties (and in which format). The same code runs on the server and in the
 // browser, so both agree on what every file is.
 
 /** `talk` is BeeDuck Talk, the dialogue language: not data, but the server and the game both read it. */
@@ -17,8 +16,6 @@ export type FileType = {
   grammar: string;
   /** How the contents are stored, if they are data. */
   format: DataFormat;
-  /** Whether a running game may take changes to files of this type. */
-  live: boolean;
   /** Path of a JSON Schema file in the project that data files of this type are checked against. */
   schema?: string;
 };
@@ -30,28 +27,40 @@ export type Settings = {
 };
 
 /** What a file is when nothing matches it. */
-export const PLAIN: FileType = { id: '', name: 'Plain text', patterns: [], grammar: '', format: '', live: false };
+export const PLAIN: FileType = { id: '', name: 'Plain text', patterns: [], grammar: '', format: '' };
 
-const type = (id: string, name: string, patterns: string[], grammar: string, format: DataFormat, live: boolean): FileType =>
-  ({ id, name, patterns, grammar, format, live });
+const type = (id: string, name: string, patterns: string[], grammar: string, format: DataFormat): FileType =>
+  ({ id, name, patterns, grammar, format });
 
-/** What a new project starts with. Engine code is not live; data and prose are. */
+/**
+ * Files the engine loads itself from the game's folder: a running game never
+ * takes these from the project, whatever their type. The addon holds the same list.
+ */
+export const ENGINE_FILES = ['cs', 'gdshader', 'gdshaderinc', 'tscn', 'scn', 'tres', 'res', 'gdextension'];
+
+/** Whether a game in development takes this file from the project as it changes. Every file is, but the engine's own. */
+export function takenLive(path: string): boolean {
+  const name = path.slice(path.lastIndexOf('/') + 1);
+  return !ENGINE_FILES.includes(name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toLowerCase() : '');
+}
+
+/** What a new project starts with. */
 export const DEFAULT_TYPES: FileType[] = [
-  type('json', 'JSON', ['*.json'], 'json', 'json', true),
-  type('csv', 'CSV', ['*.csv'], '', 'csv', true),
-  type('yaml', 'YAML', ['*.yaml', '*.yml'], 'yaml', '', true),
-  type('toml', 'TOML', ['*.toml'], 'toml', '', true),
-  type('markdown', 'Markdown', ['*.md'], '', '', true),
-  type('text', 'Text', ['*.txt'], '', '', true),
-  type('talk', 'BeeDuck Talk', ['*.bdtalk'], '', 'talk', true),
-  type('gdscript', 'GDScript', ['*.gd'], '', '', false),
-  type('csharp', 'C#', ['*.cs'], 'csharp', '', false),
-  type('lua', 'Lua', ['*.lua'], 'lua', '', false),
-  type('python', 'Python', ['*.py'], 'python', '', false),
-  type('javascript', 'JavaScript', ['*.js', '*.mjs'], 'javascript', '', false),
-  type('typescript', 'TypeScript', ['*.ts'], 'typescript', '', false),
-  type('html', 'HTML', ['*.html'], 'html', '', false),
-  type('css', 'CSS', ['*.css'], 'css', '', false),
+  type('json', 'JSON', ['*.json'], 'json', 'json'),
+  type('csv', 'CSV', ['*.csv'], '', 'csv'),
+  type('yaml', 'YAML', ['*.yaml', '*.yml'], 'yaml', ''),
+  type('toml', 'TOML', ['*.toml'], 'toml', ''),
+  type('markdown', 'Markdown', ['*.md'], '', ''),
+  type('text', 'Text', ['*.txt'], '', ''),
+  type('talk', 'BeeDuck Talk', ['*.bdtalk'], '', 'talk'),
+  type('gdscript', 'GDScript', ['*.gd'], '', ''),
+  type('csharp', 'C#', ['*.cs'], 'csharp', ''),
+  type('lua', 'Lua', ['*.lua'], 'lua', ''),
+  type('python', 'Python', ['*.py'], 'python', ''),
+  type('javascript', 'JavaScript', ['*.js', '*.mjs'], 'javascript', ''),
+  type('typescript', 'TypeScript', ['*.ts'], 'typescript', ''),
+  type('html', 'HTML', ['*.html'], 'html', ''),
+  type('css', 'CSS', ['*.css'], 'css', ''),
 ];
 
 const TALK = DEFAULT_TYPES.find((candidate) => candidate.id === 'talk')!;
@@ -78,7 +87,7 @@ export function cleanType(value: unknown): FileType | null {
   if (!Array.isArray(raw.patterns) || raw.patterns.length > 16 || !raw.patterns.every(validPattern)) return null;
   const grammar = typeof raw.grammar === 'string' && GRAMMAR.test(raw.grammar) ? raw.grammar : '';
   const format: DataFormat = raw.format === 'json' || raw.format === 'csv' || raw.format === 'talk' ? raw.format : '';
-  const cleaned: FileType = { id: raw.id, name: raw.name.trim(), patterns: [...raw.patterns], grammar, format, live: raw.live === true };
+  const cleaned: FileType = { id: raw.id, name: raw.name.trim(), patterns: [...raw.patterns], grammar, format };
   // A schema is another file of the project, named by its path. Only data can be checked against one.
   if ((format === 'json' || format === 'csv') && typeof raw.schema === 'string' && raw.schema !== '' && validSchemaPath(raw.schema)) cleaned.schema = raw.schema;
   return cleaned;

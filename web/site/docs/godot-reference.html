@@ -149,12 +149,8 @@ jobs:
     <h2 id="scripts">Scripts</h2>
     <p>For a worked example, see the <a href="/docs/scripts">Scripts</a> chapter.</p>
     <p><code>BeeDuck.load_script("scripts/abilities.gd")</code> returns a GDScript file of the project. Normally that is the copy in the project folder, loaded as Godot loads any script.</p>
-    <p>It is the cloud’s text, changing while the game runs, when both of these hold:</p>
-    <ul>
-      <li>the project marks its GDScript type live, in the File types panel of the app;</li>
-      <li>the game is run from the Godot editor, connected, with a cloud source. An exported game, debug or release, reads the local copy like every other file.</li>
-    </ul>
-    <p>Marking scripts live is a decision about who you trust, the same one you make when you give someone push access to your repository: everyone who can edit the project can then change code that runs on teammates’ computers when they play the game. The app says so where editors are added. To keep scripts from loading live on one computer, set <code>BEEDUCK_SCRIPTS=off</code> in its environment; to turn it off for a game, set the project setting <code>beeduck/live_scripts</code> to false. Before addon 0.3.0 each computer had to allow live scripts with a tick in the BeeDuck tab; that tick is gone.</p>
+    <p>It is the cloud’s text, changing while the game runs, when the game is run from the Godot editor, connected, with a cloud source. An exported game, debug or release, reads the local copy like every other file.</p>
+    <p>Adding someone who can edit the project is a decision about who you trust, the same one you make when you give someone push access to your repository: everyone who can edit the project can change code that runs on teammates’ computers when they play the game. The app says so where editors are added. To keep scripts from loading live on one computer, set <code>BEEDUCK_SCRIPTS=off</code> in its environment; to turn it off for a game, set the project setting <code>beeduck/live_scripts</code> to false. Before addon 0.3.0 each computer had to allow live scripts with a tick in the BeeDuck tab; that tick is gone.</p>
     <ul>
       <li>When a live script changes, the new text is compiled on its own first. If it compiles, the script you were given takes the new code, and objects already made from it keep their values.</li>
       <li>If it does not compile, nothing changes in the game, and the app shows the compiler’s message on the line.</li>

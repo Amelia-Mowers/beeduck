@@ -56,7 +56,7 @@ test('wait: held until the next version is recorded, and released unchanged afte
   // A change to the file types is a new version too.
   const settings = game.wait(2);
   await new Promise((resolve) => setTimeout(resolve, 100));
-  game.client.setTypes([{ id: 'note', name: 'Note', patterns: ['*.txt'], grammar: '', format: '', live: true }]);
+  game.client.setTypes([{ id: 'note', name: 'Note', patterns: ['*.txt'], grammar: '', format: '' }]);
   assert.equal((await settings).version, 3);
   await game.client.close();
 });
