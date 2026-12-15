@@ -56,6 +56,7 @@ var _choice_firsts: Array = []
 var _busy: bool = false
 var _history: Array = []   # the lines shown, oldest first: { key, stack, mark }, mark being the point in memory's record
 var _backing: bool = false
+var _carried: String = ""  # the key of the line whose words stay up while choices that stand alone are offered
 ## True when [method back] has an earlier line to go to.
 var can_go_back: bool:
 	get:
@@ -175,6 +176,7 @@ func jump_to(key: String) -> bool:
 		return false
 	_begun = true
 	_leave()
+	_carried = ""
 	_stack.clear()
 	_show(_program["keys"][key], false)
 	return true
@@ -205,6 +207,7 @@ func back() -> bool:
 		return false
 	BeeDuckTalk.memory.undo_to(to["mark"])
 	_stack = to["stack"].duplicate()
+	_carried = to["carried"]
 	_busy = false
 	_backing = true
 	_show(_program["keys"][to["key"]], false)
@@ -262,6 +265,12 @@ func _go(id: int) -> void:
 		var node: Dictionary = _program["nodes"][id]
 		match node["kind"]:
 			"line", "choices":
+				# Choices that stand alone (something ran between them and the line before) are offered
+				# under the words already on screen.
+				if node["kind"] == "line":
+					_carried = ""
+				elif not line.is_empty() and not line["repeated"]:
+					_carried = line["key"]
 				# Not busy while the line is shown, so whoever hears of it can go straight on: advance() or choose().
 				_busy = false
 				if _show(id, false):
@@ -328,7 +337,7 @@ func _show(id: int, again: bool) -> bool:
 			line_changed.emit(line)
 	else:
 		if not _backing:
-			_history.append({ "key": line["key"], "stack": _stack.duplicate(), "mark": BeeDuckTalk.memory.mark() })
+			_history.append({ "key": line["key"], "stack": _stack.duplicate(), "mark": BeeDuckTalk.memory.mark(), "carried": _carried })
 			if _history.size() > 500:
 				_history.pop_front()
 		line_shown.emit(line)
@@ -349,10 +358,15 @@ func _render(node: Dictionary) -> Dictionary:
 		})
 		choices.append(offered)
 		firsts.append(choice["first"])
-	var shown: Dictionary = BeeDuckTalk.read_text(_fill(node["text"], node["line"]))
+	# Choices standing alone have no words of their own: they show those of the line before, if it is still there.
+	var words: Dictionary = node
+	var repeated: bool = node["kind"] == "choices" and _carried != "" and _program["keys"].has(_carried) and _program["nodes"][_program["keys"][_carried]]["kind"] == "line"
+	if repeated:
+		words = _program["nodes"][_program["keys"][_carried]]
+	var shown: Dictionary = BeeDuckTalk.read_text(_fill(words["text"], words["line"]))
 	shown.merge({
-		"key": node["key"], "speaker": BeeDuckTalk.read_text(_fill(node["speaker"], node["line"]))["plain"],
-		"tags": node["tags"].duplicate(), "properties": _properties(node["tags"]),
+		"key": node["key"], "speaker": BeeDuckTalk.read_text(_fill(words["speaker"], words["line"]))["plain"],
+		"tags": words["tags"].duplicate(), "properties": _properties(words["tags"]), "repeated": repeated,
 		"choices": choices, "section": node["section"], "_firsts": firsts,
 	})
 	return shown

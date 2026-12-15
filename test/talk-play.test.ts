@@ -20,7 +20,7 @@ function start(text: string): { play: Play; memory: Memory } {
 }
 const look = (line: Shown | null): unknown[] => line ? [line.speaker, line.plain, line.choices.map((choice) => choice.allowed ? choice.plain : `(${choice.plain})`)] : [];
 
-for (const entry of plays.filter((play) => /^(variables: declared|back:)/.test(play.name))) {
+for (const entry of plays.filter((play) => /^(variables: declared|back:|choices after a condition)/.test(play.name))) {
   test(`preview, as in the game: ${entry.name}`, () => {
     const { play, memory } = start(entry.text);
     const said: unknown[][] = [['shown', ...look(play.line)]];
@@ -57,7 +57,7 @@ test('preview: what is the game\'s is skipped, counted as false or left as writt
   assert.ok(play.advance());
   assert.deepEqual(look(play.line), ['', 'In the preview.', []]);
   assert.ok(play.advance());
-  assert.deepEqual(look(play.line), ['', '', ['(Pay.)', '(Steal.)']], 'a hidden choice is hidden, a choice that cannot be judged cannot be taken');
+  assert.deepEqual(look(play.line), ['', 'In the preview.', ['(Pay.)', '(Steal.)']], 'a hidden choice is hidden, a choice that cannot be judged cannot be taken');
   assert.ok(play.advance(), 'with no choice to take, it goes on');
   assert.deepEqual(look(play.line), ['', 'Done 3.', []]);
   assert.deepEqual(play.said.map((said) => [said.line, said.message.replace(/, so .*|: .*|(?<=^\$>) .*/s, ''), said.skipped ?? false]), [

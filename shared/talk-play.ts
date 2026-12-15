@@ -10,7 +10,8 @@ export type Part = { text: string; properties: Record<string, string | true> };
 export type Mark = { at: number; name: string; value: string | true };
 export type Words = { plain: string; parts: Part[]; marks: Mark[] };
 export type ShownChoice = Words & { key: string; tags: string[]; allowed: boolean };
-export type Shown = Words & { key: string; speaker: string; tags: string[]; choices: ShownChoice[]; section: string; line: number };
+/** `repeated`: the words were on screen already, and only the choices under them are new. */
+export type Shown = Words & { key: string; speaker: string; tags: string[]; choices: ShownChoice[]; section: string; line: number; repeated: boolean };
 /** Something the preview could not do as the game would, or did not do at all. `skipped` is a $> line passed over. */
 export type Said = { line: number; message: string; skipped?: boolean };
 
@@ -96,6 +97,11 @@ function compile(talk: Talk): Program {
         });
         step.key = from.kind === 'line' ? keyOf(from) : step.choices[0].key;
         program.keys.set(step.key, id);
+        // A line that ends a branch of a condition, with choices straight after the condition: the choices are this line's too.
+        if (from.kind === 'line' && step.choices.length === 0 && next >= 0 && program.nodes[next].kind === 'choices') {
+          step.choices = program.nodes[next].choices;
+          step.next = program.nodes[next].next;
+        }
       } else if (from.kind === 'if') step.branches = from.branches.map((branch) => ({ code: branch.code, line: branch.line, first: body(branch.body, next, section) }));
       else if (from.kind === 'jump') {
         Object.assign(step, { target: from.target, returns: from.returns, all: from.all, key: keyOf(from) });
@@ -162,7 +168,9 @@ export class Play {
   private id = -1;
   private stack: string[] = [];
   private firsts: number[] = [];
-  private history: { key: string; stack: string[]; mark: number }[] = [];
+  private history: { key: string; stack: string[]; mark: number; carried: string }[] = [];
+  /** The key of the line whose words stay up while choices that stand alone are offered. */
+  private carried = '';
   private talk: Talk;
   readonly memory: Memory;
 
@@ -201,6 +209,7 @@ export class Play {
     this.leave();
     this.finished = false;
     this.reason = '';
+    this.carried = '';
     this.stack = [];
     this.show(id, true);
     return true;
@@ -218,6 +227,7 @@ export class Play {
     if (!this.program.keys.has(to.key)) { this.history.push(here); return false; }
     this.memory.undoTo(to.mark);
     this.stack = [...to.stack];
+    this.carried = to.carried;
     this.show(this.program.keys.get(to.key)!, false);
     return true;
   }
@@ -291,6 +301,8 @@ export class Play {
       }
       const step = this.program.nodes[id];
       if (step.kind === 'line' || step.kind === 'choices') {
+        if (step.kind === 'line') this.carried = '';
+        else if (this.line && !this.line.repeated) this.carried = this.line.key;
         if (this.show(id, true)) return;
         id = step.next;
       } else if (step.kind === 'mutation') {
@@ -327,9 +339,12 @@ export class Play {
     if (step.kind === 'choices' && choices.length === 0) return false;
     this.id = id;
     this.firsts = firsts;
-    this.line = { ...readText(this.fill(step.text, step.line)), key: step.key, speaker: readText(this.fill(step.speaker, step.line)).plain, tags: step.tags, choices, section: step.section, line: step.line };
+    // Choices standing alone have no words of their own: they show those of the line before, if it is still there.
+    const before = step.kind === 'choices' && this.carried !== '' ? this.program.nodes[this.program.keys.get(this.carried) ?? -1] : undefined;
+    const words = before?.kind === 'line' ? before : step;
+    this.line = { ...readText(this.fill(words.text, words.line)), key: step.key, speaker: readText(this.fill(words.speaker, words.line)).plain, tags: words.tags, choices, section: step.section, line: step.line, repeated: words !== step };
     if (remember) {
-      this.history.push({ key: step.key, stack: [...this.stack], mark: this.memory.mark() });
+      this.history.push({ key: step.key, stack: [...this.stack], mark: this.memory.mark(), carried: this.carried });
       if (this.history.length > 500) this.history.shift();
     }
     return true;

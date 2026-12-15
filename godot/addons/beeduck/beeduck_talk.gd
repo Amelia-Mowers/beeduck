@@ -384,6 +384,11 @@ func _compile_body(program: Dictionary, body: Array, after: int, section: String
 				node["choices"] = choices
 				node["key"] = _key_of(from) if from["kind"] == "line" else choices[0]["key"]
 				program["keys"][node["key"]] = id
+				# A line that ends a branch of a condition, with choices straight after the condition:
+				# the choices are this line's too, as they would be had it been written just above them.
+				if from["kind"] == "line" and choices.is_empty() and next >= 0 and nodes[next]["kind"] == "choices":
+					node["choices"] = nodes[next]["choices"]
+					node["next"] = nodes[next]["next"]
 			"if":
 				var branches: Array = []
 				for branch: Dictionary in from["branches"]:

@@ -161,7 +161,8 @@ func _show(line: Dictionary, write: bool) -> void:
 	_speed = float(line["properties"]["speed"]) if line["properties"].get("speed") is String else 1.0
 	_pause = 0.0
 	_written = 0.0
-	_writing = write and letters_per_second > 0.0 and line["plain"] != ""
+	# Words that were on screen already, with choices now offered under them, are not written out again.
+	_writing = write and letters_per_second > 0.0 and line["plain"] != "" and not line.get("repeated", false)
 	_text.visible_characters = 0 if _writing else -1
 	for old: Node in _choices.get_children():
 		_choices.remove_child(old)
