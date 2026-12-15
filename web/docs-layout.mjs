@@ -6,6 +6,7 @@
 export const CHAPTERS = [
   ['godot', 'Get started'],
   ['dialogue', 'Dialogue'],
+  ['scripts', 'Scripts'],
   ['releases', 'Releases and playtests'],
   ['godot-reference', 'Addon reference'],
   ['self-hosting', 'Run your own server'],
