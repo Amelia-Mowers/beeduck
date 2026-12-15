@@ -621,3 +621,9 @@ span.md-block { display: inline-block; vertical-align: top; margin: 0; }
 .found-line.broken { color: var(--danger); cursor: default; }
 .found-number { flex: none; min-width: 2.2em; color: var(--muted); font-family: var(--mono); font-size: 11.5px; padding-top: 2px; opacity: .8; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.md-cell-input { all: unset; box-sizing: border-box; width: 100%; min-width: 4ch; font: inherit; color: var(--ink); background: var(--bg); outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+.md-table-tools { display: flex; gap: 6px; margin-top: 4px; opacity: 0; }
+.md-block:hover .md-table-tools, .md-table-tools:focus-within { opacity: 1; }
+.md-table-add { all: unset; cursor: pointer; font-size: 12px; font-weight: 700; color: var(--muted); padding: 2px 8px; border-radius: 6px; border: 1px dashed var(--line); }
+.md-table-add:hover { color: var(--ink); background: var(--hover); }
+@media (pointer: coarse) { .md-table-tools, .md-edit { opacity: 1; } }

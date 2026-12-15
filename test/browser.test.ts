@@ -860,3 +860,52 @@ test('browser: links are completed as they are typed, kept through a rename, and
   await mia.until(`location.hash.endsWith('/dialogue/intro.bdtalk')`, 'the file with the words to open');
   await mia.close();
 });
+
+test('browser: on a phone a document fits the screen, drawn or as written', { skip }, async () => {
+  const made = await project('Pocket design', GDD);
+  const mia = await person('mia', { phone: true });
+  await mia.goto(`/app#/p/${made.id}/docs/GDD.md`);
+  await mia.until(`document.querySelector('.cm-editor.md-visual .md-h1') && document.querySelector('.md-query')`, 'the document to be drawn');
+  assert.ok(await mia.js(`document.documentElement.scrollWidth <= innerWidth`), 'the page fits the phone\'s width');
+  assert.ok(await mia.js(`[...document.querySelectorAll('.md-block')].every((block) => block.getBoundingClientRect().right <= innerWidth + 1)`), 'tables and embeds stay inside the screen');
+  if (process.env.BEEDUCK_SHOT_PHONE) writeFileSync(process.env.BEEDUCK_SHOT_PHONE, Buffer.from((await mia.send('Page.captureScreenshot')).data, 'base64'));
+  await mia.close();
+});
+
+test('browser: a table in a document is edited a cell at a time, and Ctrl+B makes bold', { skip }, async () => {
+  const made = await project('Tables', { 'notes.md': 'Enemies of the coast\n\n| Enemy | Health |\n| --- | --- |\n| Slime | 30 |\n| Bat | 12 |\n\nLast line\n' });
+  const mia = await person('mia');
+  await mia.goto(`/app#/p/${made.id}/notes.md`);
+  const text = (selector: string): Promise<string[]> => mia.js(`[...document.querySelectorAll(${JSON.stringify(selector)})].map((e) => e.textContent)`);
+  const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
+  await mia.until(`document.querySelector('.md-block .md-table td')`, 'the table to be drawn');
+  // A cell is typed in where it stands; Tab goes on to the next, and the text behind is what changes.
+  await mia.click('.md-block .md-table td', '30');
+  await mia.until(`document.activeElement?.matches('.md-cell-input') && document.activeElement.value === '30'`, 'the cell to open');
+  await mia.type('45');
+  await mia.press('Tab');
+  await mia.until(`document.activeElement?.matches('.md-cell-input') && document.activeElement.value === 'Bat'`, 'the next cell to open');
+  await mia.type('Sea | bat');
+  await mia.press('Enter');
+  await eventually(async () => assert.equal(await made.text('notes.md'), 'Enemies of the coast\n\n| Enemy | Health |\n| --- | --- |\n| Slime | 45 |\n| Sea \\| bat | 12 |\n\nLast line\n'));
+  await mia.press('Escape');
+  await pause(100);
+  await mia.click('.md-table-add', '+ Row');
+  await mia.until(`document.activeElement?.matches('.md-cell-input') && document.querySelectorAll('.md-block .md-table tbody tr').length === 3`, 'the new row to open');
+  await mia.type('Crab');
+  await mia.press('Tab');
+  await mia.until(`document.activeElement?.matches('.md-cell-input') && document.activeElement.value === ''`, 'its second cell');
+  await mia.type('8');
+  await mia.press('Enter');
+  await eventually(async () => assert.match(await made.text('notes.md') ?? '', /\| Sea \\\| bat \| 12 \|\n\| Crab \| 8 \|\n\nLast line/));
+  assert.deepEqual(await text('.md-block .md-table td'), ['Slime', '45', 'Sea | bat', '12', 'Crab', '8']);
+
+  // Ctrl+B around a selection, and again to take it off.
+  await mia.js(`(() => { const view = document.querySelector('.cm-content'); view.focus(); const line = [...view.querySelectorAll('.cm-line')].find((l) => l.textContent === 'Last line'); const r = document.createRange(); r.setStart(line.firstChild, 0); r.setEnd(line.firstChild, 4); const s = getSelection(); s.removeAllRanges(); s.addRange(r); })()`);
+  await pause(150);
+  await mia.press('b', { control: true });
+  await eventually(async () => assert.match(await made.text('notes.md') ?? '', /\n\*\*Last\*\* line\n$/));
+  await mia.press('b', { control: true });
+  await eventually(async () => assert.match(await made.text('notes.md') ?? '', /\nLast line\n$/));
+  await mia.close();
+});

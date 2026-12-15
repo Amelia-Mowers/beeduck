@@ -4,9 +4,9 @@
 // in one document each in their own way.
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { HighlightStyle, ensureSyntaxTree, syntaxHighlighting, syntaxTree } from '@codemirror/language';
-import { autocompletion, type Completion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
-import { EditorState, Facet, StateEffect, StateField, type Extension, type Range } from '@codemirror/state';
-import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view';
+import { autocompletion, startCompletion, type Completion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
+import { EditorSelection, EditorState, Facet, Prec, StateEffect, StateField, type Extension, type Range } from '@codemirror/state';
+import { Decoration, EditorView, WidgetType, keymap, type DecorationSet } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
 import type { SyntaxNode } from '@lezer/common';
 import { candidates, expressionsIn, frontmatter, linkProblems, linksIn, namesFor, placesIn, query, resolve, show, tagsIn, twoHomes, wikiName, fencesIn, type Project } from '../../shared/md.ts';
@@ -160,6 +160,27 @@ class Asked extends Block {
   get editOffset(): number { return 4; }
 }
 
+/** Where each cell of a Markdown table is written: per line, the stretch between the bars, trimmed. */
+export function cellsOf(source: string): { from: number; to: number; rawFrom: number; rawTo: number }[][] {
+  const rows: { from: number; to: number; rawFrom: number; rawTo: number }[][] = [];
+  let at = 0;
+  for (const text of source.split('\n')) {
+    const cells: { from: number; to: number; rawFrom: number; rawTo: number }[] = [];
+    let start = /^\s*\|/.test(text) ? text.indexOf('|') + 1 : 0;
+    for (let i = start; i <= text.length; i++) {
+      if (i < text.length && (text[i] !== '|' || text[i - 1] === '\\')) continue;
+      if (i === text.length && text.slice(start).trim() === '' && cells.length) break;
+      const raw = text.slice(start, i);
+      const lead = raw.length - raw.trimStart().length;
+      cells.push({ from: at + start + lead, to: at + start + lead + raw.trim().length, rawFrom: at + start, rawTo: at + i });
+      start = i + 1;
+    }
+    rows.push(cells);
+    at += text.length + 1;
+  }
+  return rows;
+}
+
 class Table extends Block {
   readonly what = 'this table';
   readonly source: string;
@@ -167,23 +188,78 @@ class Table extends Block {
   constructor(source: string, version: number) { super(); this.source = source; this.version = version; }
   eq(other: Table): boolean { return other.source === this.source && other.version === this.version; }
   draw(view: EditorView): HTMLElement {
-    const drawn = render(this.source, page(view.state, view), view.state.doc.toString());
-    // A click on a cell goes to that cell in the text.
-    const lines = this.source.split('\n');
+    const source = this.source;
+    const drawn = render(source, page(view.state, view), view.state.doc.toString());
+    const written = cellsOf(source);
+    const lineOf = (row: number): number => (row === 0 ? 0 : row + 1); // the line of dashes under the header is not a row
+    const start = (from: HTMLElement): number => view.posAtDOM(from.closest('.md-block') as HTMLElement);
+    /** Open one cell for typing in, after the table has been drawn again. */
+    const reopen = (at: number, row: number, column: number): void => {
+      requestAnimationFrame(() => {
+        const block = [...view.dom.querySelectorAll<HTMLElement>('.md-block')].find((candidate) => candidate.querySelector(':scope > .md-page > .md-table') && view.posAtDOM(candidate) === at);
+        (block?.querySelectorAll('tr')[row]?.children[column] as HTMLElement | undefined)?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+      });
+    };
     const rows = [...drawn.querySelectorAll('tr')];
     rows.forEach((row, r) => {
-      const line = r === 0 ? 0 : r + 1;
-      let at = lines.slice(0, line).reduce((sum, text) => sum + text.length + 1, 0);
-      const text = lines[line] ?? '';
-      let inLine = text.startsWith('|') ? 1 : 0;
-      [...row.children].forEach((cell) => {
-        const offset = at + inLine + (text.slice(inLine).length - text.slice(inLine).trimStart().length);
-        (cell as HTMLElement).addEventListener('mousedown', (event) => { if ((event.target as HTMLElement).closest('a')) return; event.preventDefault(); editAt(view, cell.closest('.md-block') as HTMLElement, offset); });
-        const next = text.indexOf('|', inLine);
-        inLine = next < 0 ? text.length : next + 1;
+      [...row.children].forEach((cell, c) => {
+        const place = written[lineOf(r)]?.[c];
+        if (!place) return;
+        cell.addEventListener('mousedown', (event) => {
+          if ((event.target as HTMLElement).closest('a, input')) return;
+          event.preventDefault();
+          if (view.state.readOnly) return;
+          // The cell becomes a box holding what is written there; leaving it writes the change into the text.
+          const box = cell as HTMLElement;
+          const input = h('input', { class: 'md-cell-input', value: source.slice(place.from, place.to), 'aria-label': 'Cell', spellcheck: 'false' });
+          const at = start(box);
+          let done = false;
+          const finish = (keep: boolean, then?: [number, number]): void => {
+            if (done) return;
+            done = true;
+            const value = input.value.trim().replace(/\n/g, ' ').replace(/(?<!\\)\|/g, '\\|');
+            // A cell that was empty is written with a space either side, as the others are.
+            if (keep && value !== source.slice(place.from, place.to)) view.dispatch({ changes: place.from === place.to ? { from: at + place.rawFrom, to: at + place.rawTo, insert: ` ${value} ` } : { from: at + place.from, to: at + place.to, insert: value }, userEvent: 'input' });
+            else if (!then) { box.replaceChildren(...kept); return; }
+            if (then) reopen(at, then[0], then[1]);
+          };
+          const kept = [...box.childNodes];
+          box.replaceChildren(input);
+          input.addEventListener('blur', () => finish(true));
+          input.addEventListener('keydown', (key) => {
+            if (key.key === 'Escape') { key.preventDefault(); finish(false); view.focus(); }
+            else if (key.key === 'Enter') { key.preventDefault(); finish(true, r + 1 < rows.length ? [r + 1, c] : undefined); }
+            else if (key.key === 'Tab') {
+              const next = key.shiftKey ? (c > 0 ? [r, c - 1] : r > 0 ? [r - 1, row.children.length - 1] : null) : c + 1 < row.children.length ? [r, c + 1] : r + 1 < rows.length ? [r + 1, 0] : null;
+              if (!next) return;
+              key.preventDefault();
+              finish(true, next as [number, number]);
+            }
+          });
+          input.focus();
+          input.select();
+        });
       });
-      at += 0;
     });
+    if (!view.state.readOnly) {
+      const lines = source.split('\n');
+      const columns = written[0]?.length ?? 0;
+      const add = (label: string, title: string, run: (at: number) => void): HTMLElement => {
+        const button = h('button', { type: 'button', class: 'md-table-add', title }, label);
+        button.addEventListener('mousedown', (event) => { event.preventDefault(); run(start(button)); });
+        return button;
+      };
+      drawn.append(h('div', { class: 'md-table-tools' },
+        add('+ Row', 'Add a row at the bottom', (at) => {
+          view.dispatch({ changes: { from: at + source.length, insert: `\n|${'  |'.repeat(columns)}` }, userEvent: 'input' });
+          reopen(at, rows.length, 0);
+        }),
+        add('+ Column', 'Add a column at the right', (at) => {
+          let offset = 0;
+          view.dispatch({ changes: lines.map((text, i) => { const end = offset + text.trimEnd().length; offset += text.length + 1; const closed = text.trimEnd().endsWith('|'); return { from: at + end, insert: `${closed ? '' : ' |'} ${i === 0 ? 'New' : i === 1 ? '---' : ''} |` }; }), userEvent: 'input' });
+          reopen(at, 0, columns);
+        })));
+    }
     return drawn;
   }
 }
@@ -510,6 +586,33 @@ const colours = HighlightStyle.define([
   { tag: tags.atom, class: 'ts-constant' },
 ]);
 
+/** Put marks around what is selected, or take them off if they are there: Ctrl+B for bold, Ctrl+I for italic. */
+function wrapWith(marks: string) {
+  return (view: EditorView): boolean => {
+    if (view.state.readOnly) return false;
+    view.dispatch(view.state.changeByRange((range) => {
+      const { from, to } = range;
+      const n = marks.length;
+      const around = view.state.sliceDoc(Math.max(0, from - n), from) === marks && view.state.sliceDoc(to, to + n) === marks;
+      // Italic's one star is also half of bold's two: only take it off when it stands alone.
+      const alone = marks !== '*' || !(view.state.sliceDoc(Math.max(0, from - 2), from) === '**' && view.state.sliceDoc(Math.max(0, from - 3), from) !== '***');
+      if (around && alone) return { changes: [{ from: from - n, to: from }, { from: to, to: to + n }], range: EditorSelection.range(from - n, to - n) };
+      return { changes: [{ from, insert: marks }, { from: to, insert: marks }], range: EditorSelection.range(from + n, to + n) };
+    }), { userEvent: 'input' });
+    return true;
+  };
+}
+
+/** Ctrl+K: make what is selected a link, and wait for the file's name. */
+function makeLink(view: EditorView): boolean {
+  if (view.state.readOnly) return false;
+  const { from, to } = view.state.selection.main;
+  if (from === to) view.dispatch({ changes: { from, insert: '[[]]' }, selection: { anchor: from + 2 }, userEvent: 'input' });
+  else view.dispatch({ changes: [{ from, insert: '[[|' }, { from: to, insert: ']]' }], selection: { anchor: from + 2 }, userEvent: 'input' });
+  startCompletion(view);
+  return true;
+}
+
 /** Everything a Markdown file gets in the editor. `visual` is how it starts out. */
 export function markdownEditor(host: Host, visual: boolean): Extension {
   return [
@@ -522,6 +625,7 @@ export function markdownEditor(host: Host, visual: boolean): Extension {
     EditorView.editorAttributes.compute([mode], (state) => ({ class: state.field(mode).visual ? 'md-visual' : 'md-source' })),
     clicks,
     autocompletion({ override: [complete], activateOnTyping: true, icons: false }),
+    Prec.high(keymap.of([{ key: 'Mod-b', run: wrapWith('**') }, { key: 'Mod-i', run: wrapWith('*') }, { key: 'Mod-k', run: makeLink }])),
     EditorView.lineWrapping,
   ];
 }

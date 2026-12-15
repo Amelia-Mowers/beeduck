@@ -221,7 +221,18 @@ export function render(text: string, page: Page, whole = text): HTMLElement {
   }
 
   function table(node: SyntaxNode): HTMLElement {
-    const row = (line: SyntaxNode, cell: 'th' | 'td'): HTMLElement => h('tr', {}, ...line.getChildren('TableCell').map((found) => { const box = h(cell); inline(found, box); return box; }));
+    // A cell with nothing in it has no node of its own: the bars say where the cells are.
+    const row = (line: SyntaxNode, cell: 'th' | 'td'): HTMLElement => {
+      const cells: (SyntaxNode | null)[] = [];
+      let waiting: SyntaxNode | null = null;
+      let begun = false;
+      for (let child = line.firstChild; child; child = child.nextSibling) {
+        if (child.name === 'TableCell') waiting = child;
+        else if (child.name === 'TableDelimiter') { if (begun || waiting) cells.push(waiting); begun = true; waiting = null; }
+      }
+      if (waiting) cells.push(waiting);
+      return h('tr', {}, ...cells.map((found) => { const box = h(cell); if (found) inline(found, box); return box; }));
+    };
     const header = node.getChild('TableHeader');
     return h('table', { class: 'md-table' }, header && h('thead', {}, row(header, 'th')), h('tbody', {}, ...node.getChildren('TableRow').map((line) => row(line, 'td'))));
   }
