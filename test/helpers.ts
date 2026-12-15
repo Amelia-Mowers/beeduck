@@ -92,7 +92,7 @@ export async function connect(base: string, projectId: string, cookie: string | 
   // Its housekeeping timer would keep a test process alive after a test that never closes its connection.
   clearInterval((awareness as unknown as { _checkInterval: NodeJS.Timeout })._checkInterval);
   /** Where the server says people's running games are: login -> { path, key }. */
-  const games = (): Record<string, { path: string; key: string; vars?: Record<string, boolean | number | string>; seen?: string[]; back?: boolean; walk?: { left: number; said: string } }> => Object.assign({}, ...[...awareness.getStates().values()].map((state) => state.games ?? {}));
+  const games = (): Record<string, { path: string; key: string; vars?: Record<string, boolean | number | string>; seen?: string[]; back?: boolean; stack?: string[]; show?: number; walk?: { left: number; said: string } }> => Object.assign({}, ...[...awareness.getStates().values()].map((state) => state.games ?? {}));
   const ws = new WebSocket(`${base.replace('http', 'ws')}/sync/${projectId}`, { headers: { ...(cookie ? { cookie } : {}), ...headers } });
   ws.binaryType = 'arraybuffer';
   let synced!: () => void;

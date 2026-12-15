@@ -618,13 +618,21 @@ BeeDuck.memory.restore(save["memory"])</code></pre>
         <ul>
           <li><b>The game walks the route itself.</b> Every <code>set</code> and every <code>$&gt;</code> line on the way is done and waited for, so the game arrives as a player would: the door open, the item in the bag.</li>
           <li>The lines passed are not shown: <code>line_shown</code> comes once, for the line arrived at.</li>
-          <li>The ways are worked out from the variables your game holds now. A condition only the game can answer is tried both ways; if the game then answers the other way, the walk stops there and the panel says where.</li>
+          <li>The ways are worked out from the variables your game holds now, the lines it has seen, and any <code>=&gt;&lt;</code> it is inside. A condition only the game can answer is tried both ways; if the game then answers the other way, the walk stops there and the panel says where.</li>
           <li>While it walks, the panel says how many steps are left, and <b>Stop</b> stops it after the step it is on.</li>
           <li>This needs addon 0.6. From code: <code>run.walk(acts, target)</code>, and the signal <code>walked(arrived, why)</code>.</li>
         </ul>
       </li>
       <li>Lines are gone on from, and choices taken, in the game itself.</li>
       <li><b>Preview and Game are never open together</b>: the values beside <code>var</code> lines, and the marks beside <code>once</code>, are those of whichever is open, or of your game when neither is.</li>
+    </ul>
+
+    <h3>From the game to the editor</h3>
+    <p>Press <b>F9</b> in the running game. The editor you have open goes to the line the game is on; if none is open, the browser opens one there.</p>
+    <ul>
+      <li>It works in debug builds, with a read token marked as yours. The key is the project setting <code>beeduck/editor_key</code>; leave it empty for none.</li>
+      <li>From code, for a button of your own: <code>BeeDuck.show_in_editor()</code>.</li>
+      <li>This needs addon 0.6.</li>
     </ul>
 
     <h3>Jump the game to a line</h3>

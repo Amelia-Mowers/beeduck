@@ -57,11 +57,11 @@ test('jump: a viewer can ask for their own game; nobody listening is said so; ba
 test('position: a game says which line it is on, and everyone with the project open is told whose game is where', async () => {
   const say = (token: string, body: unknown) => fetch(`${server.base}/raw/${id}/position`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
   // With nobody in the editor there is nobody to show it to.
-  assert.deepEqual(await (await say(tokens.olive, { path: 'a.bdtalk', key: 'b2b2b2' })).json(), { shown: false });
+  assert.deepEqual(await (await say(tokens.olive, { path: 'a.bdtalk', key: 'b2b2b2' })).json(), { shown: false, editors: 0 });
   const watcher = await helpers.connect(server.base, id, editor);
-  assert.deepEqual(await (await say(tokens.olive, { path: 'a.bdtalk', key: 'b2b2b2' })).json(), { shown: true });
+  assert.deepEqual(await (await say(tokens.olive, { path: 'a.bdtalk', key: 'b2b2b2' })).json(), { shown: true, editors: 0 }, 'shown to the others, and no editor of the game\'s own person is open');
   await say(tokens.ed, { path: 'b.bdtalk', key: 'c3c3c3' });
-  assert.deepEqual(await (await say(tokens.build, { path: 'a.bdtalk', key: 'd4d4d4' })).json(), { shown: false }, 'a build machine is nobody\'s game');
+  assert.deepEqual(await (await say(tokens.build, { path: 'a.bdtalk', key: 'd4d4d4' })).json(), { shown: false, editors: 0 }, 'a build machine is nobody\'s game');
   await helpers.eventually(() => { assert.deepEqual(watcher.games(), { olive: { path: 'a.bdtalk', key: 'b2b2b2' }, ed: { path: 'b.bdtalk', key: 'c3c3c3' } }); });
   // Someone who opens the project later is told too.
   const late = await helpers.connect(server.base, id, owner);

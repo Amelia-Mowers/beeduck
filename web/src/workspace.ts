@@ -19,7 +19,7 @@ import { shownChanges } from './changes.ts';
 import { mountBoard } from './board.ts';
 import { mountView } from './view.ts';
 import { mountTranslation } from './translation.ts';
-import { isTranslation, STARTER as TRANSLATION_STARTER } from '../../shared/translation.ts';
+import { isTranslation, readTable, STARTER as TRANSLATION_STARTER } from '../../shared/translation.ts';
 import { STARTER as VIEW_STARTER } from '../../shared/view.ts';
 import { STARTER as BOARD_STARTER } from '../../shared/board.ts';
 import { backlinks, headingsIn, linksIn, placeOf, resolve as resolveLink, retarget, search, tagsOf, type Project as MarkdownProject } from '../../shared/md.ts';
@@ -554,6 +554,9 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
         ...(info.canEdit ? [] : [EditorState.readOnly.of(true)])]);
     }
     watchSchema(path);
+    // A link from the game to a line: the address said which, and main.ts kept it for the file that opens.
+    const at = sample ? null : sessionStorage.getItem('beeduck-at');
+    if (at) { sessionStorage.removeItem('beeduck-at'); wantedPlace = { path, anchor: at }; }
     if (wantedPlace?.path === path) goToPlace(wantedPlace.anchor);
     wantedPlace = null;
     showReturn();
@@ -1499,7 +1502,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   const startsNow = (): Map<string, Value> => new Map([...declarations()].map(([name, found]) => [name, found.value]));
 
   /** This person's own running game, as the server says: where it is and what the variables hold. */
-  function myGame(): { path: string; key: string; vars?: Record<string, boolean | number | string>; seen?: string[]; back?: boolean; walk?: { left: number; said: string } } | null {
+  function myGame(): { path: string; key: string; vars?: Record<string, boolean | number | string>; seen?: string[]; back?: boolean; stack?: string[]; show?: number; walk?: { left: number; said: string } } | null {
     for (const state of awareness.getStates().values()) {
       const game = (state.games as Record<string, any> | undefined)?.[user.login];
       if (game && typeof game.path === 'string') return game;
@@ -1518,6 +1521,20 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     return held;
   }
   const setInGame = (name: string, value: Value): void => void askGame({ set: { name, value: typeof value === 'object' ? value.n : value } });
+
+  /** The game asked to be shown in the editor (a key pressed in it): go to the line it is on. Only when it asks, not for what it asked before this page opened. */
+  let shownFor: number | undefined;
+  function showGameHere(): void {
+    const game = myGame();
+    if (!game) return;
+    const asked = game.show ?? 0;
+    const before = shownFor;
+    shownFor = asked;
+    if (before === undefined || asked <= before || game.key === '') return;
+    openAt(game.path, game.key);
+    window.focus();
+    toast('Your game is on this line.');
+  }
 
   /** Tell the open editor what the variables hold: in the preview while one is playing here, otherwise in this person's running game. */
   function showWorld(): void {
@@ -1559,6 +1576,17 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     const text = files.get(path);
     return text instanceof Y.Text && typeFor(path, settings()).format === 'talk' ? parseTalk(text.toString()) : null;
   }
+  /** The language the preview plays in: '' is as written. */
+  let previewLocale = '';
+  /** The languages the project's translation tables have, besides the one the dialogue is written in. */
+  const translatedInto = (): string[] => [...new Set([...files.keys()].filter(isTranslation).flatMap((path) => readTable(files.get(path)!.toString()).locales))].sort();
+  /** The translations into the preview's language, by key. */
+  function wordsNow(): ((key: string) => string | undefined) | null {
+    if (previewLocale === '') return null;
+    const found = new Map<string, string>();
+    for (const path of [...files.keys()].filter(isTranslation)) for (const entry of readTable(files.get(path)!.toString()).entries) { const said = entry.texts.get(previewLocale); if (said) found.set(entry.key, said); }
+    return (key) => found.get(key);
+  }
   function startPlay(fromCursor = false, section = ''): void {
     if (!view || !openPath) return;
     playMemory.declare(startsNow());
@@ -1566,6 +1594,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     if (!fromCursor) playMemory.reset();
     playing = new Play(parseTalk(view.state.doc.toString()), playMemory, openPath, talkAt);
     playing.data = dataNow();
+    playing.words = wordsNow();
     const key = fromCursor ? cursorKey() : null;
     found = null;
     if (!key || !playing.jumpTo(key)) playing.begin(section);
@@ -1586,6 +1615,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
         playMemory.declare(startsNow());
     playMemory.watched = new Set([...parsed.values()].flatMap((entry) => entry.talk.watched));
         playing.data = dataNow();
+        playing.words = wordsNow();
         playing.adopt(parseTalk(view.state.doc.toString()));
         renderPlaySoon();
       } else showWorld();
@@ -1644,7 +1674,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     let from: Parameters<typeof waysTo>[1];
     if (section !== null) from = { section, ...(game ? { keep: true } : {}) };
     else if (game) {
-      const place = trial.placeAt(game.key, memory.values, memory.seen);
+      const place = trial.placeAt(game.key, memory.values, memory.seen, game.stack ?? []);
       if (!place) return void toast('Your game is on a line that is not in this file or the files it imports. Open the file it is in, or start over from here under Path here.', { error: true });
       from = place;
     } else from = playing!.snapshot();
@@ -1655,6 +1685,16 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     if (ways.length === 1) return walkWay(ways[0], key);
     found = { ways, capped: walked.capped, target: key };
     renderPlay();
+  }
+  /** The language the preview plays in, when the project has a translation table with any. */
+  function languagePick(): HTMLElement | false {
+    const into = translatedInto();
+    if (!into.includes(previewLocale)) previewLocale = '';
+    if (into.length === 0) return false;
+    const pick = h('select', { class: 'talk-play-language', 'aria-label': 'Language', title: 'Play in a language of the translation table. A line it has no translation for is said as written.' },
+      h('option', { value: '' }, 'As written'), ...into.map((name) => h('option', { value: name, selected: name === previewLocale ? '' : undefined }, name)));
+    pick.addEventListener('change', () => { previewLocale = pick.value; if (playing) { playing.words = wordsNow(); playing.refresh(); } renderPlay(); });
+    return pick;
   }
   /** Several ways to a line, to choose one from. */
   function waysBox(): HTMLElement | false {
@@ -1685,7 +1725,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   let playLater: ReturnType<typeof setTimeout> | undefined;
   function renderPlaySoon(): void {
     clearTimeout(playLater);
-    if (playBox.querySelector('.menu:not([hidden])') || (playBox.contains(document.activeElement) && document.activeElement?.matches('input'))) playLater = setTimeout(renderPlaySoon, 300);
+    if (playBox.querySelector('.menu:not([hidden])') || (playBox.contains(document.activeElement) && document.activeElement?.matches('input, select'))) playLater = setTimeout(renderPlaySoon, 300);
     else renderPlay();
   }
   function renderPlay(): void {
@@ -1743,6 +1783,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     put(playBox,
       h('div', { class: 'talk-play-bar' },
         h('strong', {}, 'Preview'),
+        languagePick(),
         h('span', { class: 'talk-play-about' }, 'Played here with the project\'s variables and no game. Lines that talk to the game ($>) are skipped.'),
         h('span', { class: 'spacer' }),
         h('button', { type: 'button', class: 'tool', disabled: !play.canGoBack, title: 'The line before, with changes to variables since then taken back', onclick: step(() => play.back()) }, '◀ Back'),
@@ -1772,6 +1813,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     queueMicrotask(showGames);
     queueMicrotask(showWorld);
     queueMicrotask(() => { if (gameMode) renderPlaySoon(); });
+    queueMicrotask(showGameHere);
     const names = new Set<string>();
     for (const [clientId, state] of awareness.getStates()) {
       if (clientId !== doc.clientID && state.user?.name) names.add(state.user.name);

@@ -9,6 +9,7 @@ const SETTINGS := {
 	"beeduck/push": true,
 	"beeduck/live_scripts": true,
 	"beeduck/talk_entries": "off",
+	"beeduck/editor_key": "F9",
 }
 
 

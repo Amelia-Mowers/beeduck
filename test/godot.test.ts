@@ -703,12 +703,14 @@ test('talk: variables declared in one file are used in another, shown to the edi
   const text = (): string => client.files.get(path)!.toString();
   await helpers.eventually(() => { assert.match(text(), /\[[a-z0-9]{6}\] Keeper: Now/); });
   const keyOf = (line: string): string => new RegExp(`\\[([a-z0-9]{6})\\] ${line}`).exec(text())![1];
-  launch({ PROBE_TALK: path, PROBE_LOCALE: 'fr' });
+  launch({ PROBE_TALK: path, PROBE_LOCALE: 'fr', PROBE_SHOW: '1' });
   const talked = (what: string, check: (event: any) => boolean = () => true) => (event: any) => event.kind === 'talk' && event.what === what && check(event);
   const first = await seen('the first line, with a variable another file declared', talked('shown'));
   assert.equal(first.text, 'You have 10.');
   // The editor is told what the variables hold.
-  await helpers.eventually(() => { assert.deepEqual(client.games().mia, { path, key: keyOf('Keeper: You'), vars: { gold: 10, met: false }, seen: [] }); });
+  await helpers.eventually(() => { assert.deepEqual(client.games().mia, { path, key: keyOf('Keeper: You'), vars: { gold: 10, met: false }, seen: [], show: 1 }); });
+  // The game asked to be shown in the editor. One of this person's is open, so the browser is not opened for another.
+  assert.equal(events.some((event) => event.kind === 'editor'), false);
 
   // Set from the editor: the game's memory changes, and the line on screen with it.
   let from = events.length;
@@ -761,8 +763,9 @@ test('talk: variables declared in one file are used in another, shown to the edi
 
   // A translation table arrives: the game is in French, so the line on screen is said in French, by its key, values and all.
   from = events.length;
-  client.write('lines.translation.csv', `keys,_file,en,fr,_stale\n${keyOf('Keeper: You')},${path},You have {{gold}}.,"Vous avez {{gold}}, ""ami"".",\n${keyOf('Keeper: Now')},${path},Now {{gold}}.,,\n`);
-  assert.equal((await seen('the line in French', talked('changed'), from)).text, 'Vous avez 47, "ami".');
+  client.write('lines.translation.csv', `keys,_file,en,fr,_stale\n${keyOf('Keeper: You')},${path},You have {{gold}}.,"Vous avez {{gold}}, ""ami"".",\n${keyOf('Keeper: Now')},${path},Now {{gold}}.,,\nspeaker/Keeper,,Keeper,Gardien,\n`);
+  const french = await seen('the line in French', talked('changed'), from);
+  assert.deepEqual([french.speaker, french.text], ['Gardien', 'Vous avez 47, "ami".']);
 
   // A new variable, declared while the game runs, is there at once.
   client.files.get('dialogue/flags.bdtalk')!.insert(0, 'var keys = 2\n');

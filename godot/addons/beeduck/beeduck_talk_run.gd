@@ -584,7 +584,7 @@ func _render(node: Dictionary) -> Dictionary:
 		words = _program["nodes"][_program["keys"][_carried]]
 	var shown: Dictionary = BeeDuckTalk.read_text(_fill(BeeDuckTalk.words(words["key"], words["text"]), words["line"]))
 	shown.merge({
-		"key": node["key"], "speaker": BeeDuckTalk.read_text(_fill(words["speaker"], words["line"]))["plain"],
+		"key": node["key"], "speaker": BeeDuckTalk.read_text(_fill(BeeDuckTalk.words("speaker/" + words["speaker"], words["speaker"]) if words["speaker"] != "" else "", words["line"]))["plain"],
 		# A line has the properties of the sections it is in, the innermost winning, and then its own.
 		"tags": words["tags"].duplicate(), "properties": _properties(words["inherited"] + words["tags"]), "repeated": repeated,
 		"choices": choices, "label": node["section"], "sections": node["sections"].duplicate(), "_firsts": firsts, "_onces": onces,

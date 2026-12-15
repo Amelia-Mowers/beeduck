@@ -1076,7 +1076,9 @@ export function createCore(db: Db, options: Options) {
       // A game says which line of a dialogue it is on, so the editor can mark it. Only a person's
       // own game: one reading with a token that belongs to nobody has nobody to be shown as.
       const project = tokenProject(request, decodeURIComponent(projectId ?? ''));
-      const { path, key, vars, seen, back, walk } = await readBody(request);
+      const { path, key, vars, seen, back, walk, stack, show } = await readBody(request);
+      // The jump-and-returns the conversation is inside, so a way on from here can be worked out.
+      const inside = Array.isArray(stack) ? stack.slice(-64).filter((entry): entry is string => typeof entry === 'string' && entry.length <= 200) : [];
       const walking = walk as { left?: unknown; said?: unknown } | undefined;
       if (typeof path !== 'string' || !(validPath(path) || (path === '' && key === null)) || (key !== null && (typeof key !== 'string' || !validKey(key)))) throw new HttpError(400, 'A position is the path of a dialogue file and the key of a line in it, or null');
       // The project's variables as the game has them, to show beside where they are declared. Plain values, and not many.
@@ -1086,10 +1088,11 @@ export function createCore(db: Db, options: Options) {
       const room = rooms.get(project.id);
       // The lines it has seen, among those it keeps track of. An addon from before 0.6 does not say.
       const sawn = Array.isArray(seen) ? seen.slice(0, 2000).filter((entry): entry is string => typeof entry === 'string' && validKey(entry)) : null;
-      const state = { ...(told.length > 0 ? { vars: Object.fromEntries(told) } : {}), ...(sawn ? { seen: sawn } : {}), ...(back === true ? { back: true } : {}),
+      const state = { ...(told.length > 0 ? { vars: Object.fromEntries(told) } : {}), ...(sawn ? { seen: sawn } : {}), ...(back === true ? { back: true } : {}), ...(inside.length > 0 ? { stack: inside } : {}), ...(Number.isInteger(show) && (show as number) > 0 ? { show: Math.min(show as number, 1_000_000) } : {}),
         ...(walking && Number.isInteger(walking.left) && typeof walking.said === 'string' && ((walking.left as number) > 0 || walking.said !== '') ? { walk: { left: Math.max(0, Math.min(walking.left as number, 1000)), said: walking.said.slice(0, 400) } } : {}) };
       if (holder && room) room.game(holder.login, key === null ? (told.length > 0 || (sawn?.length ?? 0) > 0 ? { path: '', key: '', ...state } : null) : { path, key, ...state });
-      return json(200, { shown: Boolean(holder && room) });
+      // How many editors of this person's are open, for a game that asks to be shown in one and opens one if there is none.
+      return json(200, { shown: Boolean(holder && room), editors: holder && room ? room.editors(holder.login) : 0 });
     }
     if (request.method !== 'GET') throw new HttpError(405, 'Read only');
     const project = tokenProject(request, decodeURIComponent(projectId ?? ''));

@@ -26,7 +26,7 @@
     <h2 id="make">Making the table</h2>
     <ul>
       <li>Choose <b>New file</b>, then <b>Translations</b>, and give it a name: <code>lines.translation.csv</code>. A project has one.</li>
-      <li><b>Bring in lines</b> fills it from every dialogue file: a row for each line and choice, with the file it is in and who says it.</li>
+      <li><b>Bring in lines</b> fills it from every dialogue file: a row for each line and choice, with the file it is in and who says it, and first a row for each speaker’s name.</li>
       <li><b>Add a language</b> takes a language as Godot names it: <code>fr</code>, <code>de</code>, <code>pt_BR</code>.</li>
     </ul>
 
@@ -36,6 +36,8 @@
       <li><b>Missing</b>, <b>Stale</b> and <b>Gone</b>, above the table, show only those rows, with how many there are of each.</li>
       <li>The arrow at the end of a row opens the line where it is written, to read what is said around it.</li>
       <li>Write <code>{{gold}}</code> and <code>[b]…[/b]</code> in a translation as they are in the line: values are filled in, and words marked, after the translation is chosen.</li>
+      <li><b>A speaker’s name is translated once</b>, in its own row at the top (its key is <code>speaker/</code> and the name), and used on every line of theirs.</li>
+      <li><b>Hear it in the preview.</b> With a table in the project, the <a href="dialogue#preview">preview</a> of a dialogue file has a language to choose: lines play in it, and those without a translation as written.</li>
       <li>Everyone works in the table at once, like any other file.</li>
     </ul>
 
@@ -61,7 +63,7 @@ m2p8qd,dialogue/gate.bdtalk,,Pay the toll.,Payer.,fr</code></pre>
     <h2 id="game">In the game</h2>
 <pre><code class="lang-gdscript">TranslationServer.set_locale("fr")</code></pre>
     <ul>
-      <li><b>That is all.</b> The addon gives Godot the table’s translations, and a conversation says each line and choice in the game’s language if the table has it, and as written if not.</li>
+      <li><b>That is all.</b> The addon gives Godot the table’s translations, and a conversation says each line, choice and speaker’s name in the game’s language if the table has it, and as written if not.</li>
       <li><b>Translations are live</b>, like the rest of the project: type one in the editor and the line on screen in the running game changes.</li>
       <li>The same translations answer <code>tr("k3f9x2")</code> anywhere in the game.</li>
       <li>After changing the language while a line is showing, call <code>run.refresh()</code> to say it again.</li>
@@ -71,10 +73,8 @@ m2p8qd,dialogue/gate.bdtalk,,Pay the toll.,Payer.,fr</code></pre>
 
     <h2 id="limits">Not there yet</h2>
     <ul>
-      <li>Names of speakers are not translated: the game has the speaker as written.</li>
       <li>Words of the game that are not dialogue. Keep those in a table of your own that Godot imports.</li>
       <li>Plurals and <code>?context</code> columns.</li>
-      <li>A preview in another language: the editor’s preview says lines as written.</li>
     </ul>
   </main>
 

@@ -1,7 +1,7 @@
 // The translation table drawn for translating: the dialogue's words beside one
 // language at a time, with what is missing and what has gone stale (shared/translation.ts).
 import { h, iconButton, put, toast } from './ui.ts';
-import { addLocale, change, counts, dropGone, gather, readTable, setText, settle, stateOf, writeTable, type State, type Table } from '../../shared/translation.ts';
+import { addLocale, change, counts, dropGone, gather, readTable, setText, settle, SPEAKER, stateOf, writeTable, type State, type Table } from '../../shared/translation.ts';
 import type { Talk } from '../../shared/talk.ts';
 
 export type TranslationHost = {
@@ -81,7 +81,7 @@ export function mountTranslation(parent: HTMLElement, host: TranslationHost): { 
             box.addEventListener('keydown', (event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); box.blur(); } else if (event.key === 'Escape') { event.stopPropagation(); box.value = mine; box.blur(); } });
             box.addEventListener('blur', () => { if (box.value !== mine) save(setText(readTable(host.text()), entry.key, locale, box.value)); else draw(); });
             return h('tr', { class: `translation-${state}`, 'data-key': entry.key },
-              h('td', { class: 'view-cell fixed' }, entry.speaker && h('b', {}, `${entry.speaker}: `), entry.texts.get(table.source) ?? ''),
+              h('td', { class: 'view-cell fixed' }, entry.key.startsWith(SPEAKER) ? h('span', { class: 'note' }, 'A name: ') : entry.speaker && h('b', {}, `${entry.speaker}: `), entry.texts.get(table.source) ?? ''),
               locale !== '' && h('td', { class: 'view-cell' }, box,
                 state === 'stale' && h('div', { class: 'translation-flag' }, 'The words have changed since this was written. ', !host.readOnly && h('button', { type: 'button', class: 'tool', onclick: () => save(settle(readTable(host.text()), entry.key, locale)) }, 'Still right')),
                 state === 'gone' && h('div', { class: 'translation-flag' }, 'This line is no longer in any dialogue file.')),

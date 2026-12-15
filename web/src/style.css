@@ -319,6 +319,7 @@ button.link { display: inline; min-height: 0; padding: 0; border: 0; background:
 .talk-play-bar { position: relative; }
 .talk-play-bar .menu-wrap { position: static; }
 .talk-play-bar .menu { left: 10px; right: 10px; top: calc(100% - 4px); width: auto; }
+.talk-play-language { min-height: 0; height: 28px; padding: 0 6px; font-size: 12.5px; }
 .talk-starts { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
 .talk-starts .tool { text-align: left; font-family: var(--mono); font-size: 12.5px; }
 .talk-play-line, .talk-play-end { margin: 0; padding: 12px 14px 4px; max-width: 46rem; }

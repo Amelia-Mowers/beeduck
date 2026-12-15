@@ -298,7 +298,7 @@ test('browser: a dialogue file is played in the editor with the project\'s varia
 });
 
 test('browser: what is marked once says whether it has been seen, in the preview and in a running game, and can be told otherwise', { skip }, async () => {
-  const made = await project('Once', { 'talk.bdtalk': '~ start\nGuard: Welcome. [once]\nonce\n    Guard: Sit down.\nGuard: Well?\n- Again. [once]\n    Guard: No.\n~ later [entry]\nGuard: Later.\n' });
+  const made = await project('Once', { 'talk.bdtalk': '~ start\nGuard: Welcome. [once]\nonce\n    Guard: Sit down.\nGuard: Well?\n- Again. [once]\n    Guard: No.\n~ later [entry]\nGuard: Later.\n', 'other.bdtalk': 'Nobody: Nothing.\n' });
   const mia = await person('mia');
   await open(mia, made.id, 'talk.bdtalk');
   await eventually(() => assert.match(made.text('talk.bdtalk') ?? '', /\[[a-z0-9]{6}\] - Again/));
@@ -333,6 +333,23 @@ test('browser: what is marked once says whether it has been seen, in the preview
   await mia.click('.talk-seen .talk-value', 'seen');
   const asked = async (): Promise<any[]> => (await (await fetch(`${server.base}/raw/${made.id}/wait?after=999999&ask=0`, { headers })).json()).asks ?? [];
   await eventually(async () => assert.deepEqual((await asked()).map((ask) => ask.seen), [{ key: keyOf('Guard: Welcome'), on: false }]));
+  // A key pressed in the game asks to be shown here: the editor goes to the line the game is on, whatever file is open.
+  await open(mia, made.id, 'other.bdtalk');
+  const answer = await call('POST', `/raw/${made.id}/position`, { headers, body: { path: 'talk.bdtalk', key: keyOf('Guard: Later'), vars: {}, seen: [], back: false, show: 1 } });
+  assert.ok(answer.data.editors >= 1, 'the game is told an editor of this person is open');
+  await mia.until(`location.hash.endsWith('talk.bdtalk') && document.querySelector('.cm-activeLine')?.textContent.includes('Guard: Later.')`, 'the editor on the game\'s line');
+  // What it asked before a page opened is not acted on by that page.
+  await mia.goto(`/app#/p/${made.id}/other.bdtalk`);
+  await mia.until(`document.querySelector('.cm-content')?.textContent.includes('Nobody')`, 'the other file');
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  assert.match(await mia.js(`location.hash`), /other\.bdtalk$/);
+  // With no editor open, the game opens the browser at an address that leads to the line.
+  await mia.js(`location.hash = '#/p/${made.id}/talk.bdtalk?at=${keyOf('Guard: Well')}'`);
+  await mia.until(`!location.hash.includes('?') && document.querySelector('.cm-activeLine')?.textContent.includes('Guard: Well?')`, 'the line the address names');
+  // And in a page that opens there, as the browser does when the game opens it.
+  await mia.goto('/');
+  await mia.js(`location.href = '/app#/p/${made.id}/talk.bdtalk?at=${keyOf('Guard: Later')}'`);
+  await mia.until(`!location.hash.includes('?') && document.querySelector('.cm-activeLine')?.textContent.includes('Guard: Later.')`, 'the line, in a page opened at the address');
   // The game is asked to start again: as it started, at the start of the file, or at a place the file marks.
   await mia.click('.filebar .tool', 'Game');
   await mia.click('.talk-play-bar .tool', 'Restart ▾');
@@ -1219,22 +1236,25 @@ test('browser: a translation table brings in the dialogue\'s lines, is translate
   await mia.goto(`/app#/p/${made.id}/lines.translation.csv`);
   await mia.until(`document.querySelector('.translation .board-empty')`, 'the empty table');
   await mia.click('.translation-bar .tool', 'Bring in lines');
-  await mia.until(`document.querySelectorAll('.translation-table tbody tr').length === 3`, 'the three lines');
-  assert.equal(made.text('lines.translation.csv'), `keys,_file,_speaker,en,_stale\n${keyOf('Guard: Halt')},dialogue/gate.bdtalk,Guard,Halt.,\n${keyOf('- Pay')},dialogue/gate.bdtalk,,Pay.,\n${keyOf('Guard: Thanks')},dialogue/gate.bdtalk,Guard,Thanks.,\n`);
+  await mia.until(`document.querySelectorAll('.translation-table tbody tr').length === 4`, 'the three lines, and who speaks');
+  assert.equal(made.text('lines.translation.csv'), `keys,_file,_speaker,en,_stale\nspeaker/Guard,,,Guard,\n${keyOf('Guard: Halt')},dialogue/gate.bdtalk,Guard,Halt.,\n${keyOf('- Pay')},dialogue/gate.bdtalk,,Pay.,\n${keyOf('Guard: Thanks')},dialogue/gate.bdtalk,Guard,Thanks.,\n`);
   // A language to translate into, and a line translated.
   await mia.click('.translation-bar .tool', 'Add a language');
   await mia.type('fr\n');
-  await mia.until(`document.querySelector('.translation-bar [role="status"]')?.textContent === '0 of 3 translated'`, 'the count');
+  await mia.until(`document.querySelector('.translation-bar [role="status"]')?.textContent === '0 of 4 translated'`, 'the count');
   await mia.click('.translation-cell');
+  await mia.type('Garde\n');
+  await mia.until(`document.querySelector('.translation-bar [role="status"]')?.textContent === '1 of 4 translated'`, 'the name translated');
+  await mia.click('tr:nth-child(2) .translation-cell');
   await mia.type('Halte.\n');
-  await mia.until(`document.querySelector('.translation-bar [role="status"]')?.textContent === '1 of 3 translated'`, 'the line translated');
+  await mia.until(`document.querySelector('.translation-bar [role="status"]')?.textContent === '2 of 4 translated'`, 'the line translated');
   await eventually(() => assert.match(made.text('lines.translation.csv') ?? '', /,Guard,Halt\.,Halte\.,\n/));
   // The guard's words change: brought in again, the translation is marked, and can be said to still hold.
   made.link.write('dialogue/gate.bdtalk', made.text('dialogue/gate.bdtalk')!.replace('Halt.', 'Stop there.'));
   // The change reaches the page a moment after it is written.
   await eventually(async () => {
     await mia.click('.translation-bar .tool', 'Bring in lines');
-    assert.equal(await mia.js(`document.querySelector('.translation-bar [role="status"]')?.textContent`), '0 of 3 translated, 1 stale');
+    assert.equal(await mia.js(`document.querySelector('.translation-bar [role="status"]')?.textContent`), '1 of 4 translated, 1 stale');
   });
   await eventually(() => assert.match(made.text('lines.translation.csv') ?? '', /,Guard,Stop there\.,Halte\.,fr\n/));
   await mia.click('.translation-bar .seg button', 'Stale 1');
@@ -1242,6 +1262,17 @@ test('browser: a translation table brings in the dialogue\'s lines, is translate
   if (process.env.BEEDUCK_SHOT_TRANSLATION) writeFileSync(process.env.BEEDUCK_SHOT_TRANSLATION, Buffer.from((await mia.send('Page.captureScreenshot')).data, 'base64'));
   await mia.click('.translation-flag .tool', 'Still right');
   await eventually(() => assert.match(made.text('lines.translation.csv') ?? '', /,Guard,Stop there\.,Halte\.,\n/));
+  // The preview of the dialogue plays in the language chosen: the name and the line that have a translation, the rest as written.
+  await open(mia, made.id, 'dialogue/gate.bdtalk');
+  await mia.click('.filebar .tool', 'Preview');
+  await mia.until(`document.querySelector('.talk-play-text')?.textContent === 'Stop there.'`, 'the line as written');
+  await mia.js(`(() => { const s = document.querySelector('.talk-play-language'); s.value = 'fr'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await mia.until(`document.querySelector('.talk-play-text')?.textContent === 'Halte.' && document.querySelector('.talk-play-speaker')?.textContent === 'Garde'`, 'the line in French');
+  assert.deepEqual(await mia.js(`[...document.querySelectorAll('.talk-play-choices button')].map((b) => b.textContent)`), ['Pay.']);
+  if (process.env.BEEDUCK_SHOT_FRENCH) writeFileSync(process.env.BEEDUCK_SHOT_FRENCH, Buffer.from((await mia.send('Page.captureScreenshot')).data, 'base64'));
+  await mia.click('.talk-play-bar .tool', 'Close');
+  await mia.goto(`/app#/p/${made.id}/lines.translation.csv`);
+  await mia.until(`document.querySelector('.translation-table')`, 'the table again');
   // The same file is still a table, and text.
   await mia.click('.filebar .seg button', 'Table');
   await mia.until(`document.querySelector('.grid input')`, 'the plain table');

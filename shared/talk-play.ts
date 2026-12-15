@@ -277,6 +277,9 @@ export class Play {
   pick: ((count: number) => number) | null = null;
   /** While a route is walked, and after: what a condition that needs the game counts as, in place of false. */
   assume: ((code: string) => boolean | undefined) | null = null;
+  /** The words of a line, a choice (by its key) or a speaker (by speaker/Name) in another language, when the preview plays in one: null for as written. */
+  words: ((key: string) => string | undefined) | null = null;
+  private worded(key: string, written: string): string { return this.words?.(key) || written; }
   /** The project's data files that dialogue names, to read from. */
   data: ReadonlyMap<string, Data> = new Map();
   /** Everything an expression can name here: the data, and the variables as they are now. */
@@ -377,10 +380,10 @@ export class Play {
     if (id !== undefined) return void this.show(id, false);
     if (!this.back()) this.end('The line this preview was on was deleted.');
   }
-  /** A place to look for ways from: on the line with a key, holding what is given, inside no jump-and-return. */
-  placeAt(key: string, values: ReadonlyMap<string, Value>, seen: ReadonlySet<string>): Snap | null {
+  /** A place to look for ways from: on the line with a key, holding what is given, inside the jump-and-returns given by their keys. */
+  placeAt(key: string, values: ReadonlyMap<string, Value>, seen: ReadonlySet<string>, stack: readonly string[] = []): Snap | null {
     const id = this.program.keys.get(key);
-    return id === undefined ? null : { id, stack: [], carried: '', values: new Map(values), seen: new Set(seen) };
+    return id === undefined ? null : { id, stack: stack.filter((jump) => this.program.returns.has(jump)), carried: '', values: new Map(values), seen: new Set(seen) };
   }
   /** Whether the line on screen is the one with this key, or holds the choice with it. */
   isOn(key: string): boolean { return !this.finished && this.id >= 0 && this.program.keys.get(key) === this.id; }
@@ -534,7 +537,7 @@ export class Play {
       if (choice.once && this.memory.seen.has(choice.key)) continue;
       if (choice.show !== null && !this.truth(choice.show, choice.line)) continue;
       onces.push(choice.once);
-      choices.push({ ...readText(this.fill(choice.text, choice.line)), key: choice.key, tags: choice.tags, allowed: choice.code === null || this.truth(choice.code, choice.line) });
+      choices.push({ ...readText(this.fill(this.worded(choice.key, choice.text), choice.line)), key: choice.key, tags: choice.tags, allowed: choice.code === null || this.truth(choice.code, choice.line) });
       firsts.push(choice.first);
     }
     if (step.choices.length > 0 && !choices.some((choice) => choice.allowed)) this.say(step.choices[0].line, 'None of the choices here can be taken, so the conversation goes on to the line after them.');
@@ -545,7 +548,7 @@ export class Play {
     // Choices standing alone have no words of their own: they show those of the line before, if it is still there.
     const before = step.kind === 'choices' && this.carried !== '' ? this.program.nodes[this.program.keys.get(this.carried) ?? -1] : undefined;
     const words = before?.kind === 'line' ? before : step;
-    this.line = { ...readText(this.fill(words.text, words.line)), key: step.key, speaker: readText(this.fill(words.speaker, words.line)).plain, tags: words.tags, properties: properties([...words.inherited, ...words.tags]), choices, label: step.section, sections: step.sections, line: step.line, repeated: words !== step };
+    this.line = { ...readText(this.fill(this.worded(words.key, words.text), words.line)), key: step.key, speaker: readText(this.fill(words.speaker === '' ? '' : this.worded(`speaker/${words.speaker}`, words.speaker), words.line)).plain, tags: words.tags, properties: properties([...words.inherited, ...words.tags]), choices, label: step.section, sections: step.sections, line: step.line, repeated: words !== step };
     // Being inside a once block, however the conversation got there, is having gone through it.
     for (const key of step.within as string[]) this.memory.see(key, true);
     if (remember) {

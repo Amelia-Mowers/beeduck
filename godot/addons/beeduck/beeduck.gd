@@ -96,6 +96,8 @@ var _last_run: WeakRef           # the conversation that last showed a line, for
 var _place: Array = []           # [path, key] of the conversation line last told to the editor
 var _place_told: Array = []      # what the server was last sent
 var _translations: Dictionary = {}  # path of a translation table -> the Translations made from it
+var _show_count: int = 0          # how many times the editor was asked to show the line the game is on
+var _show_opened: int = 0
 var _walk_said: String = ""      # why the last walk the editor asked for did not arrive, if it did not
 var _place_busy: bool = false
 var _place_timer: Timer          # says it again now and then, so the editor knows the game is still there
@@ -519,7 +521,7 @@ func _start_place_timer() -> void:
 ## What the editor is told: the line, the variables, and whether the conversation can go back.
 func _place_now() -> Array:
 	var run: Variant = _last_run.get_ref() if _last_run != null else null
-	return [_place[0], _place[1], JSON.stringify(BeeDuckTalk.memory.variables()), run != null and run.can_go_back, JSON.stringify(BeeDuckTalk.memory.seen_keys()), run.walk_left if run != null else 0, _walk_said]
+	return [_place[0], _place[1], JSON.stringify(BeeDuckTalk.memory.variables()), run != null and run.can_go_back, JSON.stringify(BeeDuckTalk.memory.seen_keys()), run.walk_left if run != null else 0, _walk_said, JSON.stringify(run._stack if run != null else []), _show_count]
 
 
 func _send_position() -> void:
@@ -532,12 +534,54 @@ func _send_position() -> void:
 		request.max_redirects = 0
 		request.timeout = 10.0
 		add_child(request)
-		var body: String = JSON.stringify({ "path": sending[0] if sending[1] != "" else "", "key": sending[1] if sending[1] != "" else null, "vars": JSON.parse_string(sending[2]), "seen": JSON.parse_string(sending[4]), "back": sending[3], "walk": { "left": sending[5], "said": sending[6] } })
+		var body: String = JSON.stringify({ "path": sending[0] if sending[1] != "" else "", "key": sending[1] if sending[1] != "" else null, "vars": JSON.parse_string(sending[2]), "seen": JSON.parse_string(sending[4]), "back": sending[3], "walk": { "left": sending[5], "said": sending[6] }, "stack": JSON.parse_string(sending[7]), "show": sending[8] })
 		if request.request("%s/raw/%s/position" % [_server, _project.uri_encode()], ["Authorization: Bearer " + _token, "Content-Type: application/json"], HTTPClient.METHOD_POST, body) == OK:
-			await request.request_completed
+			var answer: Array = await request.request_completed
+			# Asked to show the line in the editor, and no editor of this person's is open: open one.
+			if sending[8] > _show_opened:
+				_show_opened = sending[8]
+				var said: Variant = JSON.parse_string((answer[3] as PackedByteArray).get_string_from_utf8()) if answer[1] == 200 else null
+				if said is Dictionary and int(said.get("editors", 0)) == 0:
+					_open_editor(sending[0], sending[1])
 		request.queue_free()
 		_place_told = sending
 	_place_busy = false
+
+
+## Show the line the game is on in the BeeDuck editor: an editor this person has open goes to
+## it, and if none is open the browser opens one there. In debug builds the key named by the
+## project setting [code]beeduck/editor_key[/code] (F9) does this. It needs a read token marked as
+## this person's own.
+func show_in_editor() -> void:
+	if _token == "" or _project == "":
+		return
+	_show_count += 1
+	if _place.is_empty():
+		_open_editor("", "")
+	else:
+		_send_position()
+
+
+## Emitted when the browser is opened at a line (see [method show_in_editor]), with the address.
+signal editor_opened(url: String)
+
+func _open_editor(path: String, key: String) -> void:
+	var url: String = "%s/app#/p/%s" % [_server, _project]
+	if path != "":
+		url += "/" + "/".join(Array(path.split("/")).map(func(part: String) -> String: return part.uri_encode()))
+		if key != "":
+			url += "?at=" + key.uri_encode()
+	editor_opened.emit(url)
+	if DisplayServer.get_name() != "headless":
+		OS.shell_open(url)
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not OS.is_debug_build() or not (event is InputEventKey) or not event.pressed or event.echo:
+		return
+	var wanted: String = str(ProjectSettings.get_setting("beeduck/editor_key", "F9"))
+	if wanted != "" and OS.get_keycode_string(event.keycode) == wanted:
+		show_in_editor()
 
 
 ## Take every conversation in progress from a dialogue file to one of its lines.

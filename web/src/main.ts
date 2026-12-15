@@ -389,6 +389,9 @@ async function recheckAccount(): Promise<void> {
 
 async function route(): Promise<void> {
   const turn = ++routing;
+  // A link from the game to a line ends in ?at= and the line's key: kept for the editor, and taken off the address.
+  const line = /^(#\/p\/[a-f0-9]+\/.+)\?at=([A-Za-z0-9@._\/%-]{1,200})$/.exec(location.hash);
+  if (line) { sessionStorage.setItem('beeduck-at', decodeURIComponent(line[2])); history.replaceState(null, '', location.pathname + line[1]); }
   const match = /^#\/p\/([a-f0-9]+)(?:\/(.+))?$/.exec(location.hash);
   let path: string | null = null;
   try {

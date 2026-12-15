@@ -3,6 +3,7 @@
 // dialogue, by its key; one column for each language.
 //
 //   keys,_file,_speaker,en,fr,_stale
+//   speaker/Guard,,,Guard,Garde,
 //   k3f9x2,dialogue/gate.bdtalk,Guard,Halt.,Halte.,
 //
 // The first language column is the one the dialogue is written in: it is filled
@@ -15,6 +16,8 @@ import type { Talk } from './talk.ts';
 
 export const ENDING = '.translation.csv';
 export const isTranslation = (path: string): boolean => path.endsWith(ENDING);
+/** The key of a speaker's name is this and the name as written. */
+export const SPEAKER = 'speaker/';
 export const STARTER = 'keys,_file,_speaker,en,_stale\n';
 /** A language as Godot names one: en, pt_BR, zh_Hans_CN. */
 export const LOCALE = /^[a-z]{2,3}(?:_[A-Za-z0-9]{2,8}){0,3}$/;
@@ -89,6 +92,16 @@ export function gather(table: Table, dialogues: { path: string; talk: Talk }[]):
   const entries: Entry[] = [];
   const taken = new Set<string>();
   let added = 0, changed = 0, back = 0;
+  // Who speaks comes first: a row for each name, translated once and used on every line of theirs.
+  const names = new Set<string>();
+  for (const { talk } of dialogues) for (const line of talk.lines) if (line.kind === 'line' && line.speaker) names.add(line.speaker);
+  for (const name of [...names].sort()) {
+    const key = SPEAKER + name;
+    taken.add(key);
+    const before = old.get(key);
+    if (!before) added++; else if (before.gone) back++;
+    entries.push(before ? { ...before, gone: false, texts: new Map([...before.texts, [source, name]]) } : { key, file: '', speaker: '', texts: new Map([[source, name]]), stale: new Set(), gone: false, notes: new Map() });
+  }
   for (const { path, talk } of [...dialogues].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))) {
     for (const line of talk.lines) {
       if ((line.kind !== 'line' && line.kind !== 'choice') || !line.key || !(line.text ?? '').trim() || taken.has(line.key)) continue;
