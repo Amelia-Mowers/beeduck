@@ -699,7 +699,7 @@ test('talk: variables declared in one file are used in another, shown to the edi
   await quit();
   const path = 'dialogue/shop.bdtalk';
   client.write('dialogue/flags.bdtalk', 'var gold = 10\nvar met = false\n');
-  client.write(path, '~ shop\nKeeper: You have {{gold}}.\nset gold -= 3\nKeeper: Now {{gold}}.\nKeeper: Only once. [once]\nKeeper: The end.\nimport "dialogue/flags.bdtalk" as flags\n');
+  client.write(path, '~ shop\nKeeper: You have {{gold}}.\nset gold -= 3\nKeeper: Now {{gold}}.\nKeeper: Only once. [once]\n$> purse.gold = 3\nKeeper: The end. {{purse.gold}}\nimport "dialogue/flags.bdtalk" as flags\n');
   const text = (): string => client.files.get(path)!.toString();
   await helpers.eventually(() => { assert.match(text(), /\[[a-z0-9]{6}\] Keeper: Now/); });
   const keyOf = (line: string): string => new RegExp(`\\[([a-z0-9]{6})\\] ${line}`).exec(text())![1];
@@ -746,6 +746,17 @@ test('talk: variables declared in one file are used in another, shown to the edi
   from = events.length;
   await ask({ restart: { path, section: '' } });
   assert.equal((await seen('the first line, from the start of the file', talked('shown'), from)).text, 'You have 50.');
+
+  // A route from the editor is walked by the game itself: the set and the $> on the way are done, the line marked once is
+  // seen, and only the line arrived at is shown.
+  from = events.length;
+  await ask({ walk: { path, target: keyOf('Keeper: The end'), start: null, acts: [{ picks: [] }, { picks: [] }, { picks: [] }] } });
+  assert.equal((await seen('the line walked to', talked('shown'), from)).text, 'The end. 3');
+  assert.deepEqual(events.slice(from).filter(talked('shown')).map((event) => event.text), ['The end. 3']);
+  await helpers.eventually(() => { assert.deepEqual([client.games().mia?.vars?.gold, client.games().mia?.seen, client.games().mia?.walk], [47, [keyOf('Keeper: Only once')], undefined]); });
+  // A route the game cannot take: it stops where it parts, and says so to the editor.
+  await ask({ walk: { path, target: keyOf('Keeper: Now'), start: { section: '', picks: [] }, acts: [{ choose: keyOf('Keeper: Now'), picks: [] }] } });
+  await helpers.eventually(() => { assert.match(client.games().mia?.walk?.said ?? '', /^The game went another way at "You have 47\.": the choice the route takes is not offered/); });
 
   // A new variable, declared while the game runs, is there at once.
   client.files.get('dialogue/flags.bdtalk')!.insert(0, 'var keys = 2\n');

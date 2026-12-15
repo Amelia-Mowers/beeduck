@@ -335,7 +335,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       button.setAttribute('aria-pressed', String(button.dataset.view === pressed));
     }
   }
-  async function askGame(body: { back: true } | { set: { name: string; value: boolean | number | string } } | { seen: { key: string; on: boolean } } | { restart: { path: string; section: string | null } }): Promise<void> {
+  async function askGame(body: { back: true } | { set: { name: string; value: boolean | number | string } } | { seen: { key: string; on: boolean } } | { restart: { path: string; section: string | null } } | { stop: true } | { walk: { path: string; target: string; start: { section: string; picks: number[] } | null; acts: { choose?: string; picks: number[] }[] } }): Promise<void> {
     try {
       const { games } = await api<{ games: number }>('POST', `/projects/${info.project.id}/ask`, body);
       if (games === 0) toast('No game of yours is listening any more.', { error: true });
@@ -1477,7 +1477,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   const startsNow = (): Map<string, Value> => new Map([...declarations()].map(([name, found]) => [name, found.value]));
 
   /** This person's own running game, as the server says: where it is and what the variables hold. */
-  function myGame(): { path: string; key: string; vars?: Record<string, boolean | number | string>; seen?: string[]; back?: boolean } | null {
+  function myGame(): { path: string; key: string; vars?: Record<string, boolean | number | string>; seen?: string[]; back?: boolean; walk?: { left: number; said: string } } | null {
     for (const state of awareness.getStates().values()) {
       const game = (state.games as Record<string, any> | undefined)?.[user.login];
       if (game && typeof game.path === 'string') return game;
@@ -1565,7 +1565,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     playMemory.watched = new Set([...parsed.values()].flatMap((entry) => entry.talk.watched));
         playing.data = dataNow();
         playing.adopt(parseTalk(view.state.doc.toString()));
-        renderPlay();
+        renderPlaySoon();
       } else showWorld();
     }, 200);
   });
@@ -1588,7 +1588,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   // ---- the way to a line: through the file as a player would go, so the variables arrive as they would ----
 
   /** Ways found to the line the cursor is on, when there is more than one to choose from. */
-  let found: { ways: Way[]; capped: boolean } | null = null;
+  let found: { ways: Way[]; capped: boolean; target: string } | null = null;
   const lettered = (value: Value): string => (typeof value === 'object' ? String(value.n) : typeof value === 'string' ? JSON.stringify(value) : String(value));
   /** A way in a few words: how long, the choices on it, and what it takes the game to say. */
   function wayWords(way: Way, apart: string[]): string {
@@ -1600,25 +1600,46 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       ...(answers.length > 0 ? [`if the game says yes to ${answers.join(' and ')}`] : []),
     ].join(' · ');
   }
-  function walkWay(way: Way): void {
+  function walkWay(way: Way, target: string): void {
     found = null;
-    if (!playing?.follow(way)) toast('The preview could not go that way: the file has changed. Look for the way again.', { error: true });
+    // The game is handed the route and walks it itself, so everything $> lines do happens there.
+    if (gameMode) void askGame({ walk: { path: openPath!, target, start: way.start ? { section: way.start.section, picks: way.start.picks } : null, acts: way.acts.map((act) => ({ ...(act.choose !== undefined ? { choose: act.choose } : {}), picks: act.picks })) } });
+    else if (!playing?.follow(way)) toast('The preview could not go that way: the file has changed. Look for the way again.', { error: true });
     renderPlay();
   }
   /** Look for the ways to the line the cursor is on: from where the preview is (null), or starting over at a section. */
   function findWay(section: string | null): void {
-    if (!view || !openPath || !playing) return;
+    const game = gameMode ? myGame() : null;
+    if (!view || !openPath || (gameMode ? !game : !playing)) return;
     const key = cursorKey();
     if (!key) return void toast('Put the cursor on a line of dialogue first.', { error: true });
-    const trial = new Play(parseTalk(view.state.doc.toString()), playMemory.copy(), openPath, talkAt);
+    const where = gameMode ? 'your game' : 'the preview';
+    // Tried in a copy: of the preview's memory, or of what the game says it holds.
+    const memory = playMemory.copy();
+    if (game) { memory.declare(startsNow()); memory.put(new Map([...memory.values, ...gameValues(game)]), new Set(game.seen ?? [])); }
+    const trial = new Play(parseTalk(view.state.doc.toString()), memory, openPath, talkAt);
     trial.data = dataNow();
-    if (section === null && playing.isOn(key)) return void toast('The preview is on that line.');
-    const walked = waysTo(trial, section === null ? playing.snapshot() : { section }, key);
+    let from: Parameters<typeof waysTo>[1];
+    if (section !== null) from = { section, ...(game ? { keep: true } : {}) };
+    else if (game) {
+      const place = trial.placeAt(game.key, memory.values, memory.seen);
+      if (!place) return void toast('Your game is on a line that is not in this file or the files it imports. Open the file it is in, or start over from here under Path here.', { error: true });
+      from = place;
+    } else from = playing!.snapshot();
+    if (section === null && (game ? game.key === key : playing!.isOn(key))) return void toast(`${where[0].toUpperCase()}${where.slice(1)} is on that line.`);
+    const walked = waysTo(trial, from, key);
     const ways = walked.ways.filter((way) => way.start !== null || way.acts.length > 0);
-    if (ways.length === 0) return void toast(walked.capped ? 'No way to that line was found in the first few thousand tried. Go nearer first, with Go here or a shorter way.' : section === null ? 'There is no way to that line from where the preview is. Try from the start, under Path here.' : 'Nothing leads to that line from there.', { error: true });
-    if (ways.length === 1) return walkWay(ways[0]);
-    found = { ways, capped: walked.capped };
+    if (ways.length === 0) return void toast(walked.capped ? 'No way to that line was found in the first few thousand tried. Go nearer first, with Go here or a shorter way.' : section === null ? `There is no way to that line from where ${where} is. Try from the start, under Path here.` : 'Nothing leads to that line from there.', { error: true });
+    if (ways.length === 1) return walkWay(ways[0], key);
+    found = { ways, capped: walked.capped, target: key };
     renderPlay();
+  }
+  /** Several ways to a line, to choose one from. */
+  function waysBox(): HTMLElement | false {
+    return !!found && h('div', { class: 'talk-ways', role: 'group', 'aria-label': 'Ways to the line' },
+        h('div', { class: 'talk-notes-title' }, `${found.ways.length}${found.capped ? ' or more' : ''} ways to that line, which end differently. Walk:`),
+        ...found.ways.map((way) => h('button', { type: 'button', class: 'talk-way', onclick: () => walkWay(way, found!.target) }, h('b', {}, `${way.acts.length} ${way.acts.length === 1 ? 'step' : 'steps'}`), wayWords(way, differing(found!.ways)))),
+        h('button', { type: 'button', class: 'tool', onclick: () => { found = null; renderPlay(); } }, 'None'));
   }
   function pathControl(disabled: boolean, title: string, from: [string, string | null][], run: (section: string | null) => void): HTMLElement {
     const entries = view ? entriesOf(parseTalk(view.state.doc.toString())) : [];
@@ -1638,6 +1659,13 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     return menuButton(trigger, (close) => [h('div', { class: 'menu-legend' }, 'Start again from'), h('div', { class: 'talk-starts' },
       ...[...first, ...entries.map((name): [string, string] => [name, name])].map(([label, section]) => h('button', { type: 'button', class: 'tool', onclick: () => { close(); run(section); } }, label)))]);
   }
+  /** The panel drawn again because something changed elsewhere: not while a menu of it is open or a value is being typed in it, which that would throw away. */
+  let playLater: ReturnType<typeof setTimeout> | undefined;
+  function renderPlaySoon(): void {
+    clearTimeout(playLater);
+    if (playBox.querySelector('.menu:not([hidden])') || (playBox.contains(document.activeElement) && document.activeElement?.matches('input'))) playLater = setTimeout(renderPlaySoon, 300);
+    else renderPlay();
+  }
   function renderPlay(): void {
     const isTalk = !!openPath && !playButton.hidden;
     playBox.hidden = !playing && !(gameMode && isTalk);
@@ -1656,6 +1684,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       const held = game ? gameValues(game) : new Map<string, Value>();
       // Starting again is asked of the addon from 0.6 on, which is the one that says what it has seen.
       const canRestart = talking && Array.isArray(game.seen);
+      const walking = (game?.walk?.left ?? 0) > 0;
       put(playBox,
         h('div', { class: 'talk-play-bar' },
           h('strong', {}, 'Your game'),
@@ -1665,7 +1694,13 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
           restartControl(!talking ? 'There is no conversation to start again' : canRestart ? 'Start the conversation in your game again. Variables marked temp start again; the others stay.' : 'Starting again from here needs version 0.6 of the addon', !canRestart,
             [['As the game started it', null], ...(game?.path === openPath ? [['The start of the file', ''] as [string, string]] : [])], (section) => void askGame({ restart: { path: openPath!, section } })),
           h('button', { type: 'button', class: 'tool', disabled: !game, title: 'Take your running game to the line the cursor is on (Ctrl+Enter)', onclick: () => void jumpGame() }, 'Go here'),
+          pathControl(!canRestart || walking, canRestart ? 'Have your game walk to the line the cursor is on, through the lines, choices and sets on the way. Everything $> lines do happens, and is waited for.' : 'Walking a route needs version 0.6 of the addon, and a conversation in progress',
+            [['From where the game is', null], ...(game?.path === openPath ? [['From the start of the file', ''] as [string, string]] : [])], findWay),
           h('button', { type: 'button', class: 'tool', onclick: () => stopPlay() }, 'Close')),
+        walking && h('div', { class: 'talk-ways', role: 'status' }, h('div', { class: 'talk-notes-title' }, `Your game is walking the route: ${game!.walk!.left} ${game!.walk!.left === 1 ? 'step' : 'steps'} to go.`),
+          h('button', { type: 'button', class: 'tool', title: 'Stop after the step it is on', onclick: () => void askGame({ stop: true }) }, 'Stop')),
+        !walking && !!game?.walk?.said && h('div', { class: 'talk-notes' }, h('div', { class: 'talk-notes-title' }, 'The walk did not arrive:'), h('p', { class: 'talk-walk-said' }, game.walk.said)),
+        waysBox(),
         !game ? h('p', { class: 'talk-play-end' }, 'No game of yours is running. Run the game with a read token marked as yours (Access, Read tokens): it shows up here by itself.')
           : !talking ? h('p', { class: 'talk-play-end' }, 'Your game is running, with no conversation open.')
           : h('div', { class: 'talk-play-line' },
@@ -1693,10 +1728,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
         h('button', { type: 'button', class: 'tool', title: 'Go to the line the cursor is on, keeping the variables as they are (Ctrl+Enter)', onclick: () => startPlay(true) }, 'Go here'),
         pathControl(false, 'Walk to the line the cursor is on, through the lines, choices and sets on the way, so the variables arrive as they would', [...(play.line ? [['From where the preview is', null] as [string, null]] : []), ['From the start of the file', '']], findWay),
         h('button', { type: 'button', class: 'tool', onclick: () => stopPlay() }, 'Close')),
-      found && h('div', { class: 'talk-ways', role: 'group', 'aria-label': 'Ways to the line' },
-        h('div', { class: 'talk-notes-title' }, `${found.ways.length}${found.capped ? ' or more' : ''} ways to that line, which end differently. Walk:`),
-        ...found.ways.map((way) => h('button', { type: 'button', class: 'talk-way', onclick: () => walkWay(way) }, h('b', {}, `${way.acts.length} ${way.acts.length === 1 ? 'step' : 'steps'}`), wayWords(way, differing(found!.ways)))),
-        h('button', { type: 'button', class: 'tool', onclick: () => { found = null; renderPlay(); } }, 'None')),
+      waysBox(),
       line
         ? h('div', { class: 'talk-play-line' },
             line.speaker !== '' && h('div', { class: 'talk-play-speaker' }, line.speaker),
@@ -1717,7 +1749,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     // an editor cannot be changed while it is updating. Doing so made it switch caret sharing off.
     queueMicrotask(showGames);
     queueMicrotask(showWorld);
-    queueMicrotask(() => { if (gameMode) renderPlay(); });
+    queueMicrotask(() => { if (gameMode) renderPlaySoon(); });
     const names = new Set<string>();
     for (const [clientId, state] of awareness.getStates()) {
       if (clientId !== doc.clientID && state.user?.name) names.add(state.user.name);

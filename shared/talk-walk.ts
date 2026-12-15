@@ -11,7 +11,7 @@ import type { Play, Snap } from './talk-play.ts';
 export type Act = { choose?: string; text?: string; picks: number[] };
 export type Way = {
   /** Set when the route starts a conversation over, with every variable at its start; null when it goes on from where one is. */
-  start: { section: string; picks: number[] } | null;
+  start: { section: string; picks: number[]; /** The variables stay as they are: only temp ones start again, as when a game starts a conversation. */ keep?: boolean } | null;
   acts: Act[];
   /** What the conversation holds when it arrives. */
   values: Map<string, Value>;
@@ -29,7 +29,7 @@ const taken = (assumed: ReadonlyMap<string, boolean>): string => JSON.stringify(
  * The ways from a place to the line with a key. `play` is one to try things in: it is left
  * anywhere. `from` is a snapshot to go on from, or a section to start over at ('' is the start of the file).
  */
-export function waysTo(play: Play, from: Snap | { section: string }, target: string, caps: Caps = { states: 4000, ways: 6, acts: 200 }): Walked {
+export function waysTo(play: Play, from: Snap | { section: string; keep?: boolean }, target: string, caps: Caps = { states: 4000, ways: 6, acts: 200 }): Walked {
   type Place = { snap: Snap; assumed: Map<string, boolean>; start: Way['start']; acts: Act[] };
   type Try = { picks: number[]; assumed: Map<string, boolean> };
   const ways = new Map<string, Way>();
@@ -73,9 +73,9 @@ export function waysTo(play: Play, from: Snap | { section: string }, target: str
 
   if ('section' in from) {
     const first = play.memory.copy();
-    first.reset();
+    if (!from.keep) first.reset();
     each(new Map(), () => { play.memory.put(first.values, first.seen); play.begin(from.section); return true; },
-      (picks, assumed) => reached({ snap: play.snapshot(), assumed, start: { section: from.section, picks }, acts: [] }));
+      (picks, assumed) => reached({ snap: play.snapshot(), assumed, start: { section: from.section, picks, ...(from.keep ? { keep: true } : {}) }, acts: [] }));
   } else {
     each(new Map(), () => { play.restore(from); return true; }, (_picks, assumed) => reached({ snap: from, assumed, start: null, acts: [] }));
   }

@@ -284,7 +284,7 @@ test('browser: a dialogue file is played in the editor with the project\'s varia
   await mia.until(`document.querySelector('.talk-play-bar strong')?.textContent === 'Your game' && document.querySelector('.filebar .tool[aria-pressed="true"]')?.textContent === 'Game'`, 'the panel on the game');
   await mia.until(`document.querySelector('.talk-play-text')?.textContent.includes('You have')`, 'the line the game is on');
   assert.deepEqual(await text('.talk-play-var'), ['gold 4', 'met true']);
-  assert.deepEqual(await text('.talk-play-bar .tool'), ['◀ Back', 'Restart', 'Go here', 'Close']);
+  assert.deepEqual(await text('.talk-play-bar .tool'), ['◀ Back', 'Restart', 'Go here', 'Path here ▾', 'Close']);
   assert.equal(await mia.js(`[...document.querySelectorAll('.talk-play-bar .tool')].find((b) => b.textContent === 'Restart').disabled`), true, 'an addon that does not say what it has seen is not asked to start again');
   if (process.env.BEEDUCK_SHOT_GAME) writeFileSync(process.env.BEEDUCK_SHOT_GAME, Buffer.from((await mia.send('Page.captureScreenshot')).data, 'base64'));
   await mia.click('.talk-play-bar .tool', '◀ Back');
@@ -374,6 +374,26 @@ test('browser: the preview walks to a line through the choices and sets on the w
   await mia.until(`document.querySelector('.toasts')?.textContent.includes('There is no way to that line from where the preview is')`, 'the answer that there is no way');
   await walk('From cellar');
   await mia.until(`document.querySelector('.talk-play-text')?.textContent === 'Dark.'`, 'the cellar');
+
+  // The same in a running game of mia's: the ways are worked out from what the game holds, and the game is handed the route.
+  const keyOf = (line: string): string => new RegExp(`\\[([a-z0-9]{6})\\] ${line}`).exec(made.text('gate.bdtalk')!)![1];
+  const headers = { authorization: `Bearer ${await made.token()}` };
+  const asked = async (): Promise<any[]> => (await (await fetch(`${server.base}/raw/${made.id}/wait?after=999999&ask=0`, { headers })).json()).asks ?? [];
+  await call('POST', `/raw/${made.id}/position`, { headers, body: { path: 'gate.bdtalk', key: keyOf('Guard: Halt'), vars: { gold: 3 }, seen: [], back: false } });
+  await mia.click('.filebar .tool', 'Game');
+  await mia.until(`document.querySelector('.talk-play-text')?.textContent === 'Halt.'`, 'the line the game is on');
+  // With 3 gold the game cannot pay, so the one way in is to sneak, if the game says yes.
+  await mia.caretAfter('Guard: Inside.');
+  await walk('From where the game is');
+  await eventually(async () => assert.deepEqual((await asked()).at(-1)?.walk, { path: 'gate.bdtalk', target: keyOf('Guard: Inside'), start: null, acts: [{ choose: keyOf('- Sneak'), picks: [] }, { picks: [] }, { picks: [] }] }));
+  // While the game walks, the panel says how far it has to go, and can stop it; a walk that did not arrive says why.
+  await call('POST', `/raw/${made.id}/position`, { headers, body: { path: 'gate.bdtalk', key: keyOf('Guard: Hm'), vars: { gold: 3 }, seen: [], back: true, walk: { left: 2, said: '' } } });
+  await mia.until(`document.querySelector('.talk-ways[role="status"]')?.textContent.includes('2 steps to go')`, 'the walk in progress');
+  await mia.click('.talk-ways .tool', 'Stop');
+  await eventually(async () => assert.equal((await asked()).at(-1)?.stop, true));
+  await call('POST', `/raw/${made.id}/position`, { headers, body: { path: 'gate.bdtalk', key: keyOf('Guard: Oi'), vars: { gold: 3 }, seen: [], back: true, walk: { left: 0, said: 'The game went another way at "Halt.".' } } });
+  await mia.until(`document.querySelector('.talk-walk-said')?.textContent.includes('went another way')`, 'why the walk did not arrive');
+  if (process.env.BEEDUCK_SHOT_GAMEWALK) writeFileSync(process.env.BEEDUCK_SHOT_GAMEWALK, Buffer.from((await mia.send('Page.captureScreenshot')).data, 'base64'));
   await clean();
 });
 

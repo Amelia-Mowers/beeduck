@@ -311,6 +311,7 @@ button.link { display: inline; min-height: 0; padding: 0; border: 0; background:
 .talk-play-about { color: var(--muted); font-size: 12px; }
 .talk-ways { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
 .talk-ways .talk-notes-title { padding: 0; }
+.talk-walk-said { margin: 0; padding: 0 14px 8px; font-size: 13px; line-height: 1.4; }
 .talk-way { all: unset; cursor: pointer; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; line-height: 1.4; }
 .talk-way:hover, .talk-way:focus-visible { border-color: var(--accent); }
 .talk-way b { margin-right: 8px; }

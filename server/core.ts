@@ -140,7 +140,24 @@ export function createCore(db: Db, options: Options) {
   const lastWait = new Map<string, number>();
   // Other things a person asks of their own running game from the editor: go back a line, or set a variable.
   // A short queue each, in memory, for the same games a jump reaches. An older addon never asks for these.
-  type Ask = { seq: number; at: number; back?: true; set?: { name: string; value: boolean | number | string }; seen?: { key: string; on: boolean }; restart?: { path: string; section: string | null } };
+  type Ask = { seq: number; at: number; back?: true; set?: { name: string; value: boolean | number | string }; seen?: { key: string; on: boolean }; restart?: { path: string; section: string | null }; stop?: true; walk?: Route };
+  /** A way through a dialogue file for a game to walk: see shared/talk-walk.ts. */
+  type Route = { path: string; target: string; start: { section: string; picks: number[] } | null; acts: { choose?: string; picks: number[] }[] };
+  const SECTION = /^(?:[A-Za-z_][A-Za-z0-9_]{0,63})?$/;
+  const picksOf = (picks: unknown): number[] | null => (Array.isArray(picks) && picks.length <= 32 && picks.every((pick) => Number.isInteger(pick) && pick >= 0 && pick < 1000) ? picks as number[] : null);
+  function routeOf(asked: unknown): Route | null {
+    const { path, target, start, acts } = (asked ?? {}) as Record<string, unknown>;
+    if (typeof path !== 'string' || !validPath(path) || typeof target !== 'string' || !validKey(target) || !Array.isArray(acts) || acts.length > 400) return null;
+    const from = start as { section?: unknown; picks?: unknown } | null | undefined;
+    if (from != null && (typeof from.section !== 'string' || !SECTION.test(from.section) || !picksOf(from.picks))) return null;
+    const steps: Route['acts'] = [];
+    for (const act of acts as { choose?: unknown; picks?: unknown }[]) {
+      const picks = picksOf(act?.picks);
+      if (!picks || (act.choose !== undefined && (typeof act.choose !== 'string' || !validKey(act.choose)))) return null;
+      steps.push({ ...(act.choose !== undefined ? { choose: act.choose as string } : {}), picks });
+    }
+    return { path, target, start: from == null ? null : { section: from.section as string, picks: picksOf(from.picks)! }, acts: steps };
+  }
   const asks = new Map<string, Ask[]>();
   const asksFor = (projectId: string, userId: number | null, seen: number | null): Ask[] => {
     if (userId === null || seen === null) return [];
@@ -930,7 +947,8 @@ export function createCore(db: Db, options: Options) {
 
       case 'POST projects/:id/ask': {
         // Any member, for their own games: it changes the game's own memory, and nothing in the project.
-        const { back, set, seen, restart } = await readBody(request);
+        const { back, set, seen, restart, stop, walk } = await readBody(request);
+        const route = routeOf(walk);
         const again = (restart as { path?: unknown; section?: unknown } | undefined) ?? {};
         const restarting = typeof again.path === 'string' && validPath(again.path) && (again.section === null || (typeof again.section === 'string' && /^(?:[A-Za-z_][A-Za-z0-9_]{0,63})?$/.test(again.section)));
         const marked = (seen as { key?: unknown; on?: unknown } | undefined) ?? {};
@@ -938,9 +956,9 @@ export function createCore(db: Db, options: Options) {
         const value = (set as { value?: unknown } | undefined)?.value;
         const name = (set as { name?: unknown } | undefined)?.name;
         const setting = typeof name === 'string' && /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(name) && (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value)) || (typeof value === 'string' && value.length <= 500));
-        if (back !== true && !setting && !marking && !restarting) throw new HttpError(400, 'Ask a game to go back a line, to set a variable to a plain value, to take a line as seen or not, or to start its conversation again');
+        if (back !== true && stop !== true && !setting && !marking && !restarting && !route) throw new HttpError(400, 'Ask a game to go back a line, to set a variable to a plain value, to take a line as seen or not, to start its conversation again, or to walk a route or stop walking one');
         const mine = (asks.get(`${project.id}/${user.id}`) ?? []).filter((ask) => Date.now() - ask.at <= JUMP_LASTS_MS).slice(-19);
-        mine.push({ seq: ++jumpSeq, at: Date.now(), ...(back === true ? { back: true as const } : setting ? { set: { name: name as string, value: value as boolean | number | string } } : marking ? { seen: { key: marked.key as string, on: marked.on as boolean } } : { restart: { path: again.path as string, section: again.section as string | null } }) });
+        mine.push({ seq: ++jumpSeq, at: Date.now(), ...(back === true ? { back: true as const } : stop === true ? { stop: true as const } : route ? { walk: route } : setting ? { set: { name: name as string, value: value as boolean | number | string } } : marking ? { seen: { key: marked.key as string, on: marked.on as boolean } } : { restart: { path: again.path as string, section: again.section as string | null } }) });
         asks.set(`${project.id}/${user.id}`, mine);
         const waitingNow = [...(waiting.get(project.id)?.values() ?? [])].filter((holder) => holder === user.id).length;
         const games = waitingNow || (Date.now() - (lastWait.get(`${project.id}/${user.id}`) ?? 0) < 10_000 ? 1 : 0);
@@ -1058,7 +1076,8 @@ export function createCore(db: Db, options: Options) {
       // A game says which line of a dialogue it is on, so the editor can mark it. Only a person's
       // own game: one reading with a token that belongs to nobody has nobody to be shown as.
       const project = tokenProject(request, decodeURIComponent(projectId ?? ''));
-      const { path, key, vars, seen, back } = await readBody(request);
+      const { path, key, vars, seen, back, walk } = await readBody(request);
+      const walking = walk as { left?: unknown; said?: unknown } | undefined;
       if (typeof path !== 'string' || !(validPath(path) || (path === '' && key === null)) || (key !== null && (typeof key !== 'string' || !validKey(key)))) throw new HttpError(400, 'A position is the path of a dialogue file and the key of a line in it, or null');
       // The project's variables as the game has them, to show beside where they are declared. Plain values, and not many.
       const told = vars !== null && typeof vars === 'object' && !Array.isArray(vars) ? Object.entries(vars as Record<string, unknown>).slice(0, 200)
@@ -1067,7 +1086,8 @@ export function createCore(db: Db, options: Options) {
       const room = rooms.get(project.id);
       // The lines it has seen, among those it keeps track of. An addon from before 0.6 does not say.
       const sawn = Array.isArray(seen) ? seen.slice(0, 2000).filter((entry): entry is string => typeof entry === 'string' && validKey(entry)) : null;
-      const state = { ...(told.length > 0 ? { vars: Object.fromEntries(told) } : {}), ...(sawn ? { seen: sawn } : {}), ...(back === true ? { back: true } : {}) };
+      const state = { ...(told.length > 0 ? { vars: Object.fromEntries(told) } : {}), ...(sawn ? { seen: sawn } : {}), ...(back === true ? { back: true } : {}),
+        ...(walking && Number.isInteger(walking.left) && typeof walking.said === 'string' && ((walking.left as number) > 0 || walking.said !== '') ? { walk: { left: Math.max(0, Math.min(walking.left as number, 1000)), said: walking.said.slice(0, 400) } } : {}) };
       if (holder && room) room.game(holder.login, key === null ? (told.length > 0 || (sawn?.length ?? 0) > 0 ? { path: '', key: '', ...state } : null) : { path, key, ...state });
       return json(200, { shown: Boolean(holder && room) });
     }

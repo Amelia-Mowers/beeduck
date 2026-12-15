@@ -137,6 +137,8 @@ func _play(play: Dictionary) -> void:
 		elif step is String and step == "settle":
 			while run.waiting:
 				await get_tree().process_frame
+		elif step is Dictionary and step.has("walk"):
+			said.append(["walk", await run.walk(step["walk"]["acts"], step["walk"].get("target", ""), step["walk"].get("start"))])
 		elif step is Dictionary and step.has("choose"):
 			said.append(["choose", run.choose(int(step["choose"]) if step["choose"] is float else step["choose"])])
 		elif step is Dictionary and step.has("edit"):

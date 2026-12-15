@@ -36,7 +36,7 @@ function start(text: string, at?: string, files: Record<string, string> = {}, ch
 /** What the game's record says of a line: who, the words, the choices, and where it is when it is inside a section. */
 const look = (line: Shown | null): unknown[] => line ? [line.speaker, line.plain, line.choices.map((choice) => choice.allowed ? choice.plain : `(${choice.plain})`), ...(line.sections.length > 0 ? [{ all: line.properties, label: line.label, sections: line.sections }] : [])] : [];
 
-for (const entry of plays.filter((play) => /^(variables: declared|back:|choices after a condition|sections:|data:|imports:|random:|temp:|once:)/.test(play.name))) {
+for (const entry of plays.filter((play) => /^(variables: declared|back:|choices after a condition|sections:|data:|imports:|random:|temp:|once:|walk:)/.test(play.name))) {
   test(`preview, as in the game: ${entry.name}`, () => {
     const files = { ...entry.files };
     let text = entry.text;
@@ -50,6 +50,13 @@ for (const entry of plays.filter((play) => /^(variables: declared|back:|choices 
       const move = (name: string, done: boolean): void => { if (done && play.line) said.push(['shown', ...look(play.line)]); else if (done && play.finished) said.push(['ended', play.reason]); said.push([name, done]); };
       if (step === 'advance') move('advance', play.advance());
       else if (step === 'back') move('back', play.back());
+      else if ('walk' in step) {
+        // The game shows the line the walk ends on, wherever that is.
+        const walk = step.walk as { start: { section: string; picks: number[]; keep?: boolean } | null; acts: { choose?: string; picks: number[] }[]; target: string };
+        const arrived = play.follow({ ...walk, assumed: new Map() }) && play.isOn(walk.target);
+        if (play.line) said.push(['shown', ...look(play.line)]);
+        said.push(['walk', arrived]);
+      }
       else if ('choose' in step) move('choose', play.choose(step.choose));
       else if ('chance' in step) chance = step.chance;
       else if ('edit' in step || 'edit_file' in step) {

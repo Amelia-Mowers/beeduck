@@ -616,7 +616,10 @@ Guard: [#stern] Halt. You have {{player.gold}} gold.
   `Play.follow(way)` walks one.
 - The Game panel in the editor (beside Preview, never open with it) drives the
   asker's own game: Go here (`POST /api/projects/:id/jump`), Back, Restart and
-  setting values (`POST /api/projects/:id/ask`: `back`, `restart`, `set`, `seen`)
+  setting values (`POST /api/projects/:id/ask`: `back`, `restart`, `set`, `seen`,
+  `walk`, `stop`). Path here in Game mode finds the ways from the values the
+  game reports and hands the game the route; `BeeDuckTalkRun.walk()` takes it
+  step by step, running `$>` lines for real, and reports `walk: { left, said }`
   sends the asker's own running game to the line under the cursor. The request
   rides on the answer to the game's wait for changes, and goes only to games
   reading with a read token of that person's own.

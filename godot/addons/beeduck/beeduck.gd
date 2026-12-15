@@ -95,6 +95,7 @@ var _declared: bool = false      # whether every dialogue file's variables have 
 var _last_run: WeakRef           # the conversation that last showed a line, for the editor's Back
 var _place: Array = []           # [path, key] of the conversation line last told to the editor
 var _place_told: Array = []      # what the server was last sent
+var _walk_said: String = ""      # why the last walk the editor asked for did not arrive, if it did not
 var _place_busy: bool = false
 var _place_timer: Timer          # says it again now and then, so the editor knows the game is still there
 var _checks: Dictionary = {}     # path -> Array of Callable: the game's own rules
@@ -476,7 +477,7 @@ func _start_place_timer() -> void:
 ## What the editor is told: the line, the variables, and whether the conversation can go back.
 func _place_now() -> Array:
 	var run: Variant = _last_run.get_ref() if _last_run != null else null
-	return [_place[0], _place[1], JSON.stringify(BeeDuckTalk.memory.variables()), run != null and run.can_go_back, JSON.stringify(BeeDuckTalk.memory.seen_keys())]
+	return [_place[0], _place[1], JSON.stringify(BeeDuckTalk.memory.variables()), run != null and run.can_go_back, JSON.stringify(BeeDuckTalk.memory.seen_keys()), run.walk_left if run != null else 0, _walk_said]
 
 
 func _send_position() -> void:
@@ -489,7 +490,7 @@ func _send_position() -> void:
 		request.max_redirects = 0
 		request.timeout = 10.0
 		add_child(request)
-		var body: String = JSON.stringify({ "path": sending[0] if sending[1] != "" else "", "key": sending[1] if sending[1] != "" else null, "vars": JSON.parse_string(sending[2]), "seen": JSON.parse_string(sending[4]), "back": sending[3] })
+		var body: String = JSON.stringify({ "path": sending[0] if sending[1] != "" else "", "key": sending[1] if sending[1] != "" else null, "vars": JSON.parse_string(sending[2]), "seen": JSON.parse_string(sending[4]), "back": sending[3], "walk": { "left": sending[5], "said": sending[6] } })
 		if request.request("%s/raw/%s/position" % [_server, _project.uri_encode()], ["Authorization: Bearer " + _token, "Content-Type: application/json"], HTTPClient.METHOD_POST, body) == OK:
 			await request.request_completed
 		request.queue_free()
@@ -510,6 +511,30 @@ func _jump(path: String, key: String, newer_first: bool) -> void:
 	jump_requested.emit(path, key)
 
 
+## Walk a conversation along a route the editor found, and tell the editor how it went.
+func _walk(asked: Dictionary) -> void:
+	var from: Variant = asked.get("start")
+	var run: Variant = _last_run.get_ref() if _last_run != null else null
+	# Started over, it is a conversation from the file the editor has open; otherwise the one in progress.
+	if from is Dictionary and asked.get("path") is String and _talks.has(asked["path"]):
+		var open: Array = (_talks[asked["path"]] as BeeDuckTalk).runs()
+		run = open[0] if not open.is_empty() else null
+	_walk_said = ""
+	if run == null or run.finished:
+		_walk_said = "No conversation from that file is in progress in the game."
+	elif run.walking:
+		_walk_said = "The game is already walking a route."
+	else:
+		var said: Array = [""]
+		var hear := func(_arrived: bool, why: String) -> void: said[0] = why
+		run.walked.connect(hear, CONNECT_ONE_SHOT)
+		if not await run.walk(asked["acts"], str(asked.get("target", "")), from if from is Dictionary else null):
+			_walk_said = said[0] if said[0] != "" else "The game is in the middle of something, and could not start the walk."
+		if run.walked.is_connected(hear):
+			run.walked.disconnect(hear)
+	_send_position()
+
+
 ## Something asked of this game from the editor, by the person whose token it reads with:
 ## go back a line, set a variable, take a line as seen or not, or start the conversation again.
 func _asked(ask: Dictionary) -> void:
@@ -524,6 +549,12 @@ func _asked(ask: Dictionary) -> void:
 		if value is float and memory.value(name) is int and value == floorf(value):
 			value = int(value)
 		memory.set_value(name, value)
+	elif ask.get("walk") is Dictionary and ask["walk"].get("acts") is Array:
+		_walk(ask["walk"])
+	elif ask.get("stop") == true:
+		var walker: Variant = _last_run.get_ref() if _last_run != null else null
+		if walker != null:
+			walker.stop_walk()
 	elif ask.get("restart") is Dictionary:
 		# As the game started it, or at a place of the file the editor has open.
 		var section: Variant = ask["restart"].get("section")

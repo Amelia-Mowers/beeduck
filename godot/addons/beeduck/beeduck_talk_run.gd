@@ -30,12 +30,19 @@ signal ended(reason: String)
 ## An expression failed. The conversation carries on: a condition counts as
 ## false, a value is left as written, a mutation is skipped.
 signal problem(message: String)
+## A walk along a route (see [method walk]) is over: it arrived, or [param why] says why not.
+signal walked(arrived: bool, why: String)
+signal _settled
 
 var talk: BeeDuckTalk
 ## The line being shown; empty before [method begin] and after the end.
 var line: Dictionary = {}
 var waiting: bool = false
 var finished: bool = false
+## True while the conversation is being walked along a route: lines passed on the way are not shown.
+var walking: bool = false
+## How many steps of the route are still to take.
+var walk_left: int = 0
 ## Where the conversation is, to keep in a save file and hand to
 ## [method BeeDuckTalk.start_at]: the key of the line on screen, after the
 ## keys of any jump-and-returns it is inside.
@@ -67,6 +74,8 @@ var _begun: bool = false
 var _start_values: Dictionary = {}
 var _named_start: bool = false  # the game asked for a label or section by name, which may have to be marked [entry]
 var _file: String = ""  # the file the step being run is written in
+var _walk_picks: Array = []  # which of the % lines to say on the way to the next line, in order
+var _walk_stop: bool = false
 
 
 ## Resolves the names an expression uses: this conversation's own, then the
@@ -253,6 +262,58 @@ func restart(section: Variant = null) -> bool:
 	return true
 
 
+## Walk a route the editor found (Path here): each step goes on from the line or takes a
+## choice, as a player would, so every [code]set[/code] and [code]$>[/code] on the way is done
+## and waited for. The lines passed are not shown: [signal line_shown] comes once, for the
+## line arrived at. [param acts] are [code]{ "choose": key, "picks": [...] }[/code], without
+## "choose" to go on; "picks" say which of the [code]%[/code] lines are said before the next line.
+## [param from], if given, starts the conversation again first: [code]{ "section", "picks" }[/code].
+## The walk stops, and says why with [signal walked], if the game does not offer what the
+## route takes: a condition came out differently here than the editor could know.
+func walk(acts: Array, target: String = "", from: Variant = null) -> bool:
+	if finished or _busy or walking:
+		return false
+	walking = true
+	_walk_stop = false
+	walk_left = acts.size() + (1 if from is Dictionary else 0)
+	var why: String = ""
+	if from is Dictionary:
+		_walk_picks = (from.get("picks", []) as Array).duplicate()
+		if not restart(str(from.get("section", ""))):
+			why = "The conversation could not be started again there."
+		while why == "" and _busy and not finished:
+			await _settled
+	for at: int in acts.size():
+		if why != "" or finished:
+			break
+		if _walk_stop:
+			why = "Stopped."
+			break
+		walk_left = acts.size() - at
+		var act: Dictionary = acts[at]
+		_walk_picks = (act.get("picks", []) as Array).duplicate()
+		var here: String = line.get("plain", "")
+		if not (choose(str(act["choose"])) if act.has("choose") else advance()):
+			why = "The game went another way at \"%s\": %s. A condition came out differently in the game." % [here, "the choice the route takes is not offered" if act.has("choose") else "there is a choice to take"]
+			break
+		while _busy and not finished:
+			await _settled
+	if why == "" and (finished or (target != "" and _program["keys"].get(target, -2) != _id)):
+		why = "The conversation ended on the way." if finished else "The game went another way, and is on \"%s\"." % line.get("plain", "")
+	walking = false
+	walk_left = 0
+	_walk_picks = []
+	if not finished and not line.is_empty():
+		line_shown.emit(line)
+	walked.emit(why == "", why)
+	return why == ""
+
+
+## Stop a walk after the step it is on.
+func stop_walk() -> void:
+	_walk_stop = true
+
+
 ## The conversation is leaving the line on screen: going back to it puts the variables
 ## back as they are now, so what changed while it was showing is kept.
 func _leave() -> void:
@@ -415,11 +476,16 @@ func _go(id: int) -> void:
 					total += option["weight"]
 				var left: float = (float(BeeDuckTalk.chance.call()) if BeeDuckTalk.chance.is_valid() else randf()) * total
 				id = node["next"] if among.is_empty() else among[-1]["first"]
-				for option: Dictionary in among:
-					left -= option["weight"]
-					if left < 0:
-						id = option["first"]
-						break
+				if walking and among.size() > 1:
+					# On a route, the one the route says.
+					var pick: int = int(_walk_picks.pop_front()) if not _walk_picks.is_empty() else 0
+					id = among[clampi(pick, 0, among.size() - 1)]["first"]
+				else:
+					for option: Dictionary in among:
+						left -= option["weight"]
+						if left < 0:
+							id = option["first"]
+							break
 			"if":
 				var chosen: int = node["next"]
 				for branch: Dictionary in node["branches"]:
@@ -444,6 +510,7 @@ func _go(id: int) -> void:
 	if _stale:
 		_stale = false
 		_adopt()
+	_settled.emit()
 
 
 ## Where to carry on after a jump-and-return, or -1 if there is none to go back to.
@@ -487,7 +554,8 @@ func _show(id: int, again: bool) -> bool:
 			_history.append({ "key": line["key"], "stack": _stack.duplicate(), "mark": BeeDuckTalk.memory.mark(), "carried": _carried })
 			if _history.size() > 500:
 				_history.pop_front()
-		line_shown.emit(line)
+		if not walking:
+			line_shown.emit(line)
 		talk.run_moved.emit(line["key"])
 	return true
 

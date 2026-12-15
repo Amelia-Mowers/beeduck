@@ -505,6 +505,7 @@ func _on_choice_pressed(choice: Dictionary) -&gt; void:
       <tr><td><code>jump_to(key)</code></td><td>Goes straight to a line and shows it.</td></tr>
       <tr><td><code>back()</code></td><td>Shows the line before, with the variables as they were then. See <a href="#back">Going back a line</a>.</td></tr>
       <tr><td><code>restart(section)</code></td><td>Starts the conversation again: where it started, or at a label or section given (<code>""</code> is the start of the file). Its <code>temp</code> variables start again, and there is no going back past it.</td></tr>
+      <tr><td><code>walk(acts, target, from)</code>, <code>stop_walk()</code></td><td>Walks a route the editor found: see <a href="#live">Path here</a>. <code>walking</code> is true meanwhile, and <code>walked(arrived, why)</code> says how it went.</td></tr>
       <tr><td><code>can_go_back</code></td><td>True when <code>back()</code> has a line to go to.</td></tr>
       <tr><td><code>line_shown(line)</code></td><td>A line to show.</td></tr>
       <tr><td><code>line_changed(line)</code></td><td>The line on screen was edited: show it again.</td></tr>
@@ -613,6 +614,15 @@ BeeDuck.memory.restore(save["memory"])</code></pre>
       <li><b>◀ Back</b> takes your game <a href="#back">back a line</a>.</li>
       <li><b>Restart</b> starts its conversation again. Variables marked <code>temp</code> start again; the others stay. If the file marks <a href="#entries">places to start from</a>, it asks which: as the game started it, the start of the file, or one of them. This needs addon 0.6.</li>
       <li><b>Go here</b> takes it to the line the cursor is on. So does Ctrl+Enter.</li>
+      <li><b>Path here</b> has the game walk to that line, as <a href="#preview">Path here in the preview</a> does, from where the game is or starting its conversation over.
+        <ul>
+          <li><b>The game walks the route itself.</b> Every <code>set</code> and every <code>$&gt;</code> line on the way is done and waited for, so the game arrives as a player would: the door open, the item in the bag.</li>
+          <li>The lines passed are not shown: <code>line_shown</code> comes once, for the line arrived at.</li>
+          <li>The ways are worked out from the variables your game holds now. A condition only the game can answer is tried both ways; if the game then answers the other way, the walk stops there and the panel says where.</li>
+          <li>While it walks, the panel says how many steps are left, and <b>Stop</b> stops it after the step it is on.</li>
+          <li>This needs addon 0.6. From code: <code>run.walk(acts, target)</code>, and the signal <code>walked(arrived, why)</code>.</li>
+        </ul>
+      </li>
       <li>Lines are gone on from, and choices taken, in the game itself.</li>
       <li><b>Preview and Game are never open together</b>: the values beside <code>var</code> lines, and the marks beside <code>once</code>, are those of whichever is open, or of your game when neither is.</li>
     </ul>

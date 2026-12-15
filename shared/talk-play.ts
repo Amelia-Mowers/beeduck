@@ -377,6 +377,11 @@ export class Play {
     if (id !== undefined) return void this.show(id, false);
     if (!this.back()) this.end('The line this preview was on was deleted.');
   }
+  /** A place to look for ways from: on the line with a key, holding what is given, inside no jump-and-return. */
+  placeAt(key: string, values: ReadonlyMap<string, Value>, seen: ReadonlySet<string>): Snap | null {
+    const id = this.program.keys.get(key);
+    return id === undefined ? null : { id, stack: [], carried: '', values: new Map(values), seen: new Set(seen) };
+  }
   /** Whether the line on screen is the one with this key, or holds the choice with it. */
   isOn(key: string): boolean { return !this.finished && this.id >= 0 && this.program.keys.get(key) === this.id; }
   /** Where the conversation is and everything it holds, to come back to. */
@@ -395,11 +400,11 @@ export class Play {
    * Walk a route found by waysTo (talk-walk.ts), a line at a time as a person would, so each can be
    * gone back through. False if the conversation would not go that way.
    */
-  follow(way: { start: { section: string; picks: number[] } | null; acts: { choose?: string; picks: number[] }[]; assumed: ReadonlyMap<string, boolean> }): boolean {
+  follow(way: { start: { section: string; picks: number[]; keep?: boolean } | null; acts: { choose?: string; picks: number[] }[]; assumed: ReadonlyMap<string, boolean> }): boolean {
     const scripted = (picks: number[]): ((count: number) => number) => { let at = 0; return () => picks[at++] ?? 0; };
     const taken = (code: string): boolean | undefined => way.assumed.get(code);
     try {
-      if (way.start) { this.memory.reset(); this.pick = scripted(way.start.picks); this.assume = taken; this.begin(way.start.section); }
+      if (way.start) { if (!way.start.keep) this.memory.reset(); this.pick = scripted(way.start.picks); this.assume = taken; this.begin(way.start.section); }
       this.assume = taken;
       for (const act of way.acts) {
         this.pick = scripted(act.picks);
