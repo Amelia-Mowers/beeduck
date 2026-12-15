@@ -699,7 +699,7 @@ test('talk: variables declared in one file are used in another, shown to the edi
   await quit();
   const path = 'dialogue/shop.bdtalk';
   client.write('dialogue/flags.bdtalk', 'var gold = 10\nvar met = false\n');
-  client.write(path, 'Keeper: You have {{gold}}.\nset gold -= 3\nKeeper: Now {{gold}}.\n');
+  client.write(path, 'Keeper: You have {{gold}}.\nset gold -= 3\nKeeper: Now {{gold}}.\nimport "dialogue/flags.bdtalk" as flags\n');
   const text = (): string => client.files.get(path)!.toString();
   await helpers.eventually(() => { assert.match(text(), /\[[a-z0-9]{6}\] Keeper: Now/); });
   const keyOf = (line: string): string => new RegExp(`\\[([a-z0-9]{6})\\] ${line}`).exec(text())![1];

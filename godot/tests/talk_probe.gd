@@ -45,7 +45,7 @@ func _ready() -> void:
 	var parsed: Array = []
 	for case: Dictionary in cases:
 		var result: Dictionary = Parser.parse(case["text"])
-		parsed.append({ "data": _strip(result["data"]), "vars": _strip(result["vars"]), "sections": _strip(result["sections"]), "problems": result["problems"].map(func(p: Dictionary) -> String: return p["message"]) })
+		parsed.append({ "imports": _strip(result["imports"]), "data": _strip(result["data"]), "vars": _strip(result["vars"]), "sections": _strip(result["sections"]), "problems": result["problems"].map(func(p: Dictionary) -> String: return p["message"]) })
 	print("BD|", JSON.stringify({ "kind": "cases", "parsed": parsed }))
 
 	# Expressions on variables alone, as Godot works them out: the editor's preview is held to the same answers.
@@ -77,6 +77,16 @@ func _play(play: Dictionary) -> void:
 	choice_tags = []
 	var guard := Guard.new()
 	BeeDuckTalk.memory = BeeDuckMemory.new()
+	# The other files of the play's project, for the one played to import: each made when first asked for.
+	var others: Dictionary = {}
+	BeeDuckTalk.loader = func(path: String) -> BeeDuckTalk:
+		if not play.get("files", {}).has(path):
+			return null
+		if not others.has(path):
+			others[path] = BeeDuckTalk.new()
+			others[path].path = path
+			others[path].set_text(play["files"][path])
+		return others[path]
 	var talk := BeeDuckTalk.from_text(play["text"])
 	BeeDuckTalk.registered = { "world": guard } if play.get("register", false) else {}
 	var names: Dictionary = { "guard": guard, "seen": 0 } if play.get("names", true) else {}
@@ -123,6 +133,9 @@ func _play(play: Dictionary) -> void:
 			said.append(["choose", run.choose(int(step["choose"]) if step["choose"] is float else step["choose"])])
 		elif step is Dictionary and step.has("edit"):
 			said.append(["edit", talk.set_text(step["edit"])])
+		elif step is Dictionary and step.has("edit_file"):
+			said.append(["edit", (BeeDuckTalk.loader.call(step["edit_file"][0]) as BeeDuckTalk).set_text(step["edit_file"][1])])
 		elif step is Dictionary and step.has("wait"):
 			await get_tree().create_timer(step["wait"]).timeout
+	BeeDuckTalk.loader = Callable()
 	print("BD|", JSON.stringify({ "kind": "play", "name": play["name"], "said": said, "trust": guard.trust, "gold": guard.gold, "flags": guard.flags, "log": guard.log, "seen": names.get("seen"), "choice_tags": choice_tags, "memory": BeeDuckTalk.memory.save(), "expression_problems": talk.expression_problems() }))

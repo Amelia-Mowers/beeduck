@@ -149,7 +149,30 @@ Guard: Enjoy your stay.
       <li>A label is a marker, not a room. A conversation that reaches the next <code>~</code> line walks straight on past it. In the example, without the <code>=&gt; inside</code>, the gate would run on into the rules. End with a jump or <code>=&gt; END</code> where it should stop.</li>
       <li>A label reached with <code>=&gt;&lt;</code> is done at <code>=&gt; END</code> or at the end of the file. So give one that others come back from an <code>=&gt; END</code> of its own, as the rules have here: without it, the rules would run on into <code>~ inside</code> and never come back.</li>
       <li>Lines above the first <code>~</code> are where a conversation starts when the game names no label.</li>
-      <li>Jumps go to labels and <a href="#sections">sections</a> of the same file.</li>
+      <li>A jump by name alone goes to a label or <a href="#sections">section</a> of the same file. To go into another file, <a href="#imports">import it</a>.</li>
+    </ul>
+
+    <h3 id="imports">Imports: jumping into another file</h3>
+<pre><code class="lang-talk">import "town/market.bdtalk" as market
+
+Guard: The market is through here.
+- Show me. =&gt;&lt; market/stalls
+- Take me to the pears. =&gt; market/pears
+Guard: Back already?</code></pre>
+    <table>
+      <tr><th>You write</th><th>It means</th></tr>
+      <tr><td><code>import "town/market.bdtalk" as market</code></td><td>This file uses that one, and calls it <code>market</code>. The path is the file’s whole path in the project, in quotes.</td></tr>
+      <tr><td><code>=&gt; market/stalls</code></td><td>Go to the label or section <code>stalls</code> of that file.</td></tr>
+      <tr><td><code>=&gt;&lt; market/stalls</code></td><td>Go there, and come back to the next line when it is done.</td></tr>
+    </table>
+    <ul>
+      <li><b>The name is this file’s own.</b> Two files can import the same file under different names, and two files can each have a label called <code>start</code>: <code>market/start</code> says which is meant.</li>
+      <li><b>A file is itself wherever it is reached from.</b> A jump written in the market’s file by name alone goes to the market’s own label, and its lines keep their keys.</li>
+      <li><b>Files may import each other</b>, and many files may import the same one. Each is read once.</li>
+      <li>A conversation that reaches the end of an imported file comes back if it got there with <code>=&gt;&lt;</code>, and is over if it got there with <code>=&gt;</code>.</li>
+      <li>Importing a file also gives this one <a href="#variables">its variables and data names</a>.</li>
+      <li>An import of a file that is not there, and a jump to a label the file does not have, are problems, shown in the editor.</li>
+      <li>An <code>import</code> line can be anywhere in the file. The top is where a reader looks for it.</li>
     </ul>
 
     <h3 id="sections">Sections: properties for a stretch of the file</h3>
@@ -266,7 +289,10 @@ if not met_guard
       <tr><td><code>{{gold}}</code>, <code>if gold &gt; 5</code></td><td>Read like any other name, anywhere an expression goes.</td></tr>
     </table>
     <ul>
-      <li><b>A variable belongs to the whole project.</b> Declare it once, in any dialogue file; every file can read and set it. A file of nothing but <code>var</code> lines is a fine place to keep them.</li>
+      <li><b>A file reads and sets the variables it declares, and those of the files it <a href="#imports">imports</a>.</b> A file of nothing but <code>var</code> lines, imported where they are needed, is a fine place to keep the ones many files share: <code>import "vars.bdtalk" as vars</code>.</li>
+      <li><b>Only the files it imports itself.</b> If the gate imports the market and the market imports the prices, the gate does not get the prices’ variables: it imports the prices too if it wants them.</li>
+      <li><b>A name is still one variable for the whole project.</b> Two files cannot each declare a <code>gold</code>; the game keeps and saves one of each name.</li>
+      <li>Using a variable of a file that is not imported is a problem, shown in the editor with the import line to add. The game says the same and leaves the line as written.</li>
       <li><b>A <code>var</code> line is a declaration, not a step.</b> It can be anywhere in the file, and a conversation that passes it does not set the variable back to its start.</li>
       <li><b>A new variable is there at once</b>, in a running game and in an old save: it has its starting value until something sets it.</li>
       <li>A variable keeps its kind: one that starts as a number holds numbers. Setting a variable nobody declared is a problem, shown in the editor.</li>
@@ -292,7 +318,7 @@ if enemies.slime.health &lt;= items[weapon].damage
       <tr><td><code>items.size()</code></td><td>How many.</td></tr>
     </table>
     <ul>
-      <li><b>Like a variable, the name is the whole project’s.</b> Give it once, in any dialogue file.</li>
+      <li><b>Like a variable, the name is one for the whole project</b>, given once, and read by the file that gives it and the files that <a href="#imports">import</a> that file.</li>
       <li><b>Dialogue reads data and does not change it.</b> <code>set</code> and <code>$&gt;</code> both refuse. Edit the file to change it.</li>
       <li>It works in <code>set</code> and in the <a href="#preview">preview</a>, because the project has the file whether or not a game is running.</li>
       <li><b>The editor marks a row or column that is not in the file</b>, as you type: <i>items has no "swrod".</i></li>
@@ -592,7 +618,6 @@ BeeDuck.memory.restore(save["memory"])</code></pre>
       <li>Variables that hold lists, or anything but a number, true or false, or text.</li>
       <li>Conditions and changes in the middle of a line’s text.</li>
       <li>Random lines, loops and <code>match</code>.</li>
-      <li>Jumps to another file.</li>
       <li>Translation export. Every line already has the key it will use.</li>
       <li>Engines other than Godot.</li>
     </ul>

@@ -133,6 +133,8 @@ func _init() -> void:
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	# A dialogue file that imports another gets it from here.
+	BeeDuckTalk.loader = _dialogue_to_import
 	_load_before_first_frame()
 	if source == "local":
 		status_changed.emit()
@@ -302,6 +304,10 @@ func add_check(path: String, check: Callable) -> void:
 		_refresh_data(path)
 	if _remote_ready and _files.has(path):
 		_report(version, [path])
+
+
+func _dialogue_to_import(path: String) -> BeeDuckTalk:
+	return open_dialogue(path) if has_file(path) else null
 
 
 ## A dialogue file written in BeeDuck Talk, as an object that stays current:
@@ -1083,6 +1089,8 @@ func _sync() -> String:
 			_refresh_talk(path)
 		else:
 			_declare_from(path)
+		for talk: BeeDuckTalk in _talks.values():
+			talk.file_arrived(path)
 		file_changed.emit(path)
 	if changed_version or first:
 		status_changed.emit()

@@ -19,8 +19,8 @@ test('talk in Godot: the same cases, and conversations that keep their place thr
   const lines = ran.stdout.split('\n').filter((l) => l.startsWith('BD|')).map((l) => JSON.parse(l.slice(3)));
   assert.doesNotMatch(ran.stderr, /SCRIPT ERROR|Parse Error/, ran.stderr);
 
-  const cases = JSON.parse(readFileSync(casesPath, 'utf8')) as { name: string; sections?: unknown; vars?: unknown; data?: unknown; problems: number; says?: string }[];
-  const parsed = lines.find((l) => l.kind === 'cases')?.parsed as { sections: unknown; vars: unknown; data: unknown; problems: string[] }[];
+  const cases = JSON.parse(readFileSync(casesPath, 'utf8')) as { name: string; sections?: unknown; vars?: unknown; data?: unknown; imports?: unknown; problems: number; says?: string }[];
+  const parsed = lines.find((l) => l.kind === 'cases')?.parsed as { sections: unknown; vars: unknown; data: unknown; imports: unknown; problems: string[] }[];
   assert.ok(parsed, `the probe said nothing:\n${ran.stdout}\n${ran.stderr}`);
   cases.forEach((entry, i) => {
     assert.equal(parsed[i].problems.length, entry.problems, `${entry.name}: ${JSON.stringify(parsed[i].problems)}`);
@@ -28,6 +28,7 @@ test('talk in Godot: the same cases, and conversations that keep their place thr
     if (entry.sections) assert.deepEqual(parsed[i].sections, entry.sections, entry.name);
     if (entry.vars) assert.deepEqual(parsed[i].vars, entry.vars, entry.name);
     if (entry.data) assert.deepEqual(parsed[i].data, entry.data, entry.name);
+    if (entry.imports) assert.deepEqual(parsed[i].imports, entry.imports, entry.name);
   });
 
   // Expressions on variables: Godot's answers are the ones the editor's preview is held to.

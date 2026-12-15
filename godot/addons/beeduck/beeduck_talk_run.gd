@@ -63,6 +63,7 @@ var can_go_back: bool:
 		return not finished and _history.size() >= 2
 var _stale: bool = false
 var _begun: bool = false
+var _file: String = ""  # the file the step being run is written in
 
 
 ## Resolves the names an expression uses: this conversation's own, then the
@@ -76,12 +77,20 @@ class Lookup extends RefCounted:
 	var gone: Array = []
 	## Data names whose file could not be read.
 	var unread: Array = []
+	## What the file being run can name of the project's variables and data, when [member scoped].
+	var scope: Dictionary = {}
+	var scoped: bool = false
+	## Variables and data used that are declared in a file the one being run does not import.
+	var hidden: Array = []
 
 	func _get(property: StringName) -> Variant:
 		var name := String(property)
 		# True in the editor's preview, false here: for a condition the preview cannot judge by itself.
 		if name == "preview":
 			return false
+		if scoped and not scope.has(name) and (BeeDuckTalk.memory.has(name) or BeeDuckTalk.memory.data_path(name) != ""):
+			hidden.append(name)
+			return null
 		if (variables_only or not locals.has(name)) and BeeDuckTalk.memory.has(name):
 			return BeeDuckTalk.memory.value(name)
 		# The project's data, by the name a dialogue file gave it: read, never changed.
@@ -118,6 +127,7 @@ func _init(from: BeeDuckTalk, names: Dictionary, section: String, keys: Array) -
 	_program = talk._program
 	_names = Lookup.new()
 	_names.locals = names
+	_file = talk.path
 	_start_section = section
 	_start_keys = keys
 	talk.changed.connect(_on_changed)
@@ -139,10 +149,11 @@ func begin() -> void:
 			return
 		_show(_program["keys"][key], false)
 		return
-	if not _program["starts"].has(_start_section):
-		_end("There is no label or section named %s in %s." % [_start_section, _where()])
+	var start: Variant = _aim(talk.path, _start_section)
+	if start is String:
+		_end(start)
 		return
-	_go(_program["starts"][_start_section])
+	_go(start)
 
 
 ## Go on to what follows the line on screen. Returns false, and does nothing,
@@ -231,7 +242,29 @@ func stop(reason: String = "") -> void:
 
 
 func _where() -> String:
-	return talk.path if talk.path != "" else "this dialogue"
+	return _file if _file != "" else "this dialogue"
+
+
+## Where a jump written in a file goes: the step, or (a String) why there is none.
+func _aim(file: String, target: String) -> Variant:
+	var said: String = file if file != "" else "this dialogue"
+	if not target.contains("/"):
+		return _program["starts"].get(BeeDuckTalk.place(file, target), "There is no label or section named %s in %s." % [target, said])
+	var name: String = target.get_slice("/", 0)
+	var label: String = target.get_slice("/", 1)
+	var other: Variant = _program["imports"].get(file, {}).get(name)
+	if other == null:
+		return "Nothing is imported as %s in %s." % [name, said]
+	if not _program["imports"].has(other):
+		return "%s imports %s, and the project has no dialogue file there." % [said, other]
+	return _program["starts"].get(BeeDuckTalk.place(other, label), "There is no label or section named %s in %s." % [label, other])
+
+
+## The step being run is in this file: what it says is wrong is said of that file, and it names what that file can.
+func _enter(node: Dictionary) -> void:
+	_file = node["file"]
+	_names.scope = _program["scope"].get(_file, {})
+	_names.scoped = _program["scope"].has(_file)
 
 
 func _set_waiting(value: bool) -> void:
@@ -273,6 +306,7 @@ func _go(id: int) -> void:
 				_end("")
 			continue
 		var node: Dictionary = _program["nodes"][id]
+		_enter(node)
 		match node["kind"]:
 			"line", "choices":
 				# Choices that stand alone (something ran between them and the line before) are offered
@@ -292,7 +326,7 @@ func _go(id: int) -> void:
 			"close":
 				# The end of a section that was jumped to with =>< : back to the line after that jump.
 				var came: Variant = _program["returns"].get(_stack.back()) if not _stack.is_empty() else null
-				if came != null and _program["nodes"][came]["target"] == node["name"]:
+				if came != null and _aim(_program["nodes"][came]["file"], _program["nodes"][came]["target"]) is int and _aim(_program["nodes"][came]["file"], _program["nodes"][came]["target"]) == _program["starts"].get(BeeDuckTalk.place(node["file"], node["name"])):
 					id = _return()
 				else:
 					id = node["next"]
@@ -314,12 +348,14 @@ func _go(id: int) -> void:
 					if node["all"]:
 						_stack.clear()
 					id = -1
-				elif not _program["starts"].has(node["target"]):
-					_end("There is no label or section named %s in %s." % [node["target"], _where()])
 				else:
-					if node["returns"]:
-						_stack.append(node["key"])
-					id = _program["starts"][node["target"]]
+					var to: Variant = _aim(node["file"], node["target"])
+					if to is String:
+						_end(to)
+					else:
+						if node["returns"]:
+							_stack.append(node["key"])
+						id = to
 	_busy = false
 	if _stale:
 		_stale = false
@@ -339,6 +375,7 @@ func _return() -> int:
 ## Show a step. False if there was nothing to show (choices with none on offer).
 func _show(id: int, again: bool) -> bool:
 	var node: Dictionary = _program["nodes"][id]
+	_enter(node)
 	var shown: Dictionary = _render(node)
 	# Choices were written here and the player can take none of them: say so. The conversation is not
 	# left stuck: with nothing else to show it goes on by itself, and otherwise advance() goes on.
@@ -431,7 +468,11 @@ func _eval(code: String, at: int) -> Array:
 	_names.missing.clear()
 	_names.gone.clear()
 	_names.unread.clear()
+	_names.hidden.clear()
 	var value: Variant = expression.execute([], _names, false)
+	if not _names.hidden.is_empty():
+		_fail(_not_imported(_names.hidden[0]), at)
+		return [false, null]
 	if not _names.unread.is_empty():
 		_fail("\"%s\" is %s, which could not be read. %s" % _names.unread[0], at)
 		return [false, null]
@@ -449,10 +490,20 @@ func _eval(code: String, at: int) -> Array:
 	return [true, value]
 
 
+func _not_imported(name: String) -> String:
+	var from: String = BeeDuckTalk.memory.source_of(name)
+	if from.begins_with("@"):
+		return "\"%s\" is declared in a dialogue made from text, which is not a file %s can import." % [name, _where()]
+	return "\"%s\" is declared in %s, which %s does not import. At the top of the file: import \"%s\" as %s" % [name, from, _where(), from, from.get_file().get_basename().validate_node_name()]
+
+
 ## Carry out a set line: a change to one of the project's variables, worked out from variables alone.
 func _set_variable(node: Dictionary) -> void:
 	var memory: BeeDuckMemory = BeeDuckTalk.memory
 	var name: String = node["name"]
+	if _names.scoped and not _names.scope.has(name) and (memory.has(name) or memory.data_path(name) != ""):
+		_fail(_not_imported(name), node["line"])
+		return
 	if memory.data_path(name) != "":
 		_fail("\"%s\" is the project's data, which dialogue reads and does not change. Edit %s to change it." % [name, memory.data_path(name)], node["line"])
 		return

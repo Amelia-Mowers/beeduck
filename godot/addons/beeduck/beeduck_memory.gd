@@ -67,6 +67,17 @@ func declare_data(source: String, names: Dictionary) -> void:
 				_data[name] = _data_sources[from][name]
 
 
+## The file that declares a variable or names a data file, or "" if none does.
+func source_of(name: String) -> String:
+	for sources: Dictionary in [_sources, _data_sources]:
+		var from: Array = sources.keys()
+		from.sort()
+		for source: String in from:
+			if sources[source].has(name):
+				return source
+	return ""
+
+
 ## The data file a name stands for, or "" if it is not a data name.
 func data_path(name: String) -> String:
 	return _data.get(name, "")

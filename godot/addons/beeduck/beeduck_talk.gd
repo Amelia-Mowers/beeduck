@@ -22,6 +22,8 @@ class_name BeeDuckTalk extends RefCounted
 signal changed
 ## A conversation from this file showed a line (its key), or ended ("").
 signal run_moved(key: String)
+## The file's own text changed. [signal changed] is also sent when a file it imports does.
+signal text_changed
 
 const Parser := preload("res://addons/beeduck/talk_parser.gd")
 
@@ -30,6 +32,9 @@ const Parser := preload("res://addons/beeduck/talk_parser.gd")
 static var registered: Dictionary = {}
 ## The project's variables: what dialogue files declare with [code]var[/code]. Use [code]BeeDuck.memory[/code].
 static var memory: BeeDuckMemory = BeeDuckMemory.new()
+## Gives the dialogue file at a path, for a file that imports it, or null if the project has none
+## there. The BeeDuck autoload sets it; a game that makes its dialogue from text can set its own.
+static var loader: Callable = Callable()
 
 ## Path of the file in the project, or "" for one made with [method from_text].
 var path: String = ""
@@ -41,8 +46,15 @@ var labels: Array = []
 var problems: Array = []
 ## The variables this file declares: [code]{ "name", "value", "line" }[/code].
 var vars: Array = []
+## The data files this file names: [code]{ "name", "path", "line" }[/code].
+var data: Array = []
+## The dialogue files this file imports: [code]{ "name", "path", "line" }[/code].
+## A jump into one is written [code]=> name/label[/code].
+var imports: Array = []
 
-var _program: Dictionary = { "nodes": [], "keys": {}, "returns": {}, "starts": {}, "order": [], "first": "" }
+var _program: Dictionary = { "nodes": [], "keys": {}, "returns": {}, "starts": {}, "order": [], "first": "", "imports": {}, "scope": {} }
+var _linked: Array = []   # WeakRef to each file this one's program is made with, besides itself: whoever loads them keeps them
+var _missing: Array = []  # paths imported, here or further on, that the project has no file at
 var _expressions: Dictionary = {}
 var _source: String = ""  # what its variables are declared under: the path, or a name of its own
 var _runs: Array = []  # WeakRef to each conversation begun and not yet over
@@ -63,6 +75,8 @@ func set_text(text: String) -> bool:
 		return false
 	labels = parsed["sections"]
 	vars = parsed["vars"]
+	data = parsed["data"]
+	imports = parsed["imports"]
 	var starts: Dictionary = {}
 	for found: Dictionary in vars:
 		starts[found["name"]] = found["value"]
@@ -72,9 +86,77 @@ func set_text(text: String) -> bool:
 	for found: Dictionary in parsed["data"]:
 		named[found["name"]] = found["path"]
 	memory.declare_data(_source, named)
-	_program = _compile(labels)
+	_link()
+	text_changed.emit()
 	changed.emit()
 	return problems.is_empty()
+
+
+## A file of the project arrived or changed. If this dialogue imports it and had not found it, it is taken in now.
+func file_arrived(at: String) -> void:
+	if _missing.has(at):
+		_on_import_changed()
+
+
+func _on_import_changed() -> void:
+	_link()
+	changed.emit()
+
+
+## Where a label or section of a file is kept in the program.
+static func place(file: String, name: String) -> String:
+	return file + "\n" + name
+
+
+## Make the program: this file and every file it imports, directly or through another, as one.
+## Each file is in it once, however many import it, so two files may import each other.
+func _link() -> void:
+	var files: Array = [self]
+	_missing = []
+	var i: int = 0
+	while i < files.size():
+		for entry: Dictionary in files[i].imports:
+			if files.any(func(seen: BeeDuckTalk) -> bool: return seen.path == entry["path"]) or _missing.has(entry["path"]):
+				continue
+			var other: Variant = loader.call(entry["path"]) if loader.is_valid() else null
+			if other is BeeDuckTalk:
+				files.append(other)
+			else:
+				_missing.append(entry["path"])
+		i += 1
+	files.pop_front()
+	for ref: WeakRef in _linked:
+		var before: Variant = ref.get_ref()
+		if before != null and not files.has(before) and before.text_changed.is_connected(_on_import_changed):
+			before.text_changed.disconnect(_on_import_changed)
+	for other: BeeDuckTalk in files:
+		if not other.text_changed.is_connected(_on_import_changed):
+			other.text_changed.connect(_on_import_changed)
+	_linked = files.map(func(other: BeeDuckTalk) -> WeakRef: return weakref(other))
+	var program: Dictionary = { "nodes": [], "keys": {}, "returns": {}, "starts": {}, "order": [], "first": "", "regions": [], "imports": {}, "scope": {} }
+	var all: Array = [self] + files
+	# What a file can name: the variables and data it declares, and those of the files it imports itself.
+	var declares: Dictionary = {}
+	for file: BeeDuckTalk in all:
+		declares[file.path] = (file.vars + file.data).map(func(found: Dictionary) -> String: return found["name"])
+	for file: BeeDuckTalk in all:
+		var named: Dictionary = {}
+		var scope: Dictionary = {}
+		for name: String in declares[file.path]:
+			scope[name] = true
+		for entry: Dictionary in file.imports:
+			named[entry["name"]] = entry["path"]
+			for name: String in declares.get(entry["path"], []):
+				scope[name] = true
+		program["imports"][file.path] = named
+		program["scope"][file.path] = scope
+	# This file last, so that a key is its own line's before it is anyone else's.
+	for n: int in range(all.size() - 1, -1, -1):
+		_compile(program, all[n].labels, all[n].path, n == 0)
+	if not labels.is_empty():
+		program["first"] = labels[0]["name"]
+	_expressions = {}
+	_program = program
 
 
 func _notification(what: int) -> void:
@@ -344,14 +426,17 @@ static func split_target(left: String) -> Dictionary:
 	return { "name": left }
 
 
-static func _key_of(node: Dictionary) -> String:
-	return node["key"] if node.get("key") != null else "@%d" % node["line"]
+## A line with no key yet is known by where it is, which only says which line within its own file.
+static func _key_of(node: Dictionary, file: String = "") -> String:
+	return node["key"] if node.get("key") != null else "%s@%d" % [file, node["line"]]
 
 
 ## Turn the tree into steps that each know what comes after them, so a
 ## conversation is a walk from one step to the next.
-func _compile(tree: Array) -> Dictionary:
-	var program: Dictionary = { "nodes": [], "keys": {}, "returns": {}, "starts": {}, "order": [], "first": "", "regions": [] }
+func _compile(program: Dictionary, tree: Array, file: String, root: bool) -> void:
+	program["regions"] = []
+	program["file"] = file
+	program["prefix"] = "" if root else file
 	# Sections: each from the line that opens it to the line that closes it, outer ones first.
 	var unclosed: Array = []
 	for label: Dictionary in tree:
@@ -372,13 +457,9 @@ func _compile(tree: Array) -> Dictionary:
 	for i: int in range(tree.size() - 1, -1, -1):
 		var section: Dictionary = tree[i]
 		after = _compile_body(program, section["body"], after, section["name"])
-		program["starts"][section["name"]] = after
+		program["starts"][place(file, section["name"])] = after
 	for section: Dictionary in tree:
-		_note_order(program, section["body"], section["name"])
-	if not tree.is_empty():
-		program["first"] = tree[0]["name"]
-	_expressions = {}
-	return program
+		_note_order(program, section["body"], place(file, section["name"]))
 
 
 ## Steps for one body. [param after] is the step that follows the whole body, -1 for none.
@@ -388,7 +469,7 @@ func _compile_body(program: Dictionary, body: Array, after: int, section: String
 	for i: int in range(body.size() - 1, -1, -1):
 		var from: Dictionary = body[i]
 		var id: int = nodes.size()
-		var node: Dictionary = { "kind": from["kind"], "line": from["line"], "next": next, "section": section, "sections": [], "inherited": [] }
+		var node: Dictionary = { "kind": from["kind"], "line": from["line"], "next": next, "section": section, "file": program["file"], "sections": [], "inherited": [] }
 		for region: Dictionary in program["regions"]:
 			if region["from"] < from["line"] and from["line"] < region["to"]:
 				node["sections"].append(region["name"])
@@ -398,7 +479,7 @@ func _compile_body(program: Dictionary, body: Array, after: int, section: String
 			"open":
 				# A section can be jumped to by name: the conversation starts at its first line.
 				node["name"] = from["name"]
-				program["starts"][from["name"]] = id
+				program["starts"][place(program["file"], from["name"])] = id
 			"close":
 				node["name"] = from["name"]
 			"line", "choices":
@@ -407,11 +488,11 @@ func _compile_body(program: Dictionary, body: Array, after: int, section: String
 				node["tags"] = from.get("tags", [])
 				var choices: Array = []
 				for choice: Dictionary in from["choices"]:
-					var key: String = _key_of(choice)
+					var key: String = _key_of(choice, program["prefix"])
 					choices.append({ "key": key, "text": choice["text"], "tags": choice.get("tags", []), "code": choice["code"], "show": choice["show"], "line": choice["line"], "first": _compile_body(program, choice["body"], next, section) })
 					program["keys"][key] = id
 				node["choices"] = choices
-				node["key"] = _key_of(from) if from["kind"] == "line" else choices[0]["key"]
+				node["key"] = _key_of(from, program["prefix"]) if from["kind"] == "line" else choices[0]["key"]
 				program["keys"][node["key"]] = id
 				# A line that ends a branch of a condition, with choices straight after the condition:
 				# the choices are this line's too, as they would be had it been written just above them.
@@ -433,7 +514,7 @@ func _compile_body(program: Dictionary, body: Array, after: int, section: String
 				node["target"] = from["target"]
 				node["returns"] = from["returns"]
 				node["all"] = from["all"]
-				node["key"] = _key_of(from)
+				node["key"] = _key_of(from, program["prefix"])
 				if from["returns"]:
 					program["returns"][node["key"]] = id
 		next = id
@@ -445,7 +526,7 @@ func _note_order(program: Dictionary, body: Array, section: String) -> void:
 	for from: Dictionary in body:
 		match from["kind"]:
 			"line", "choices":
-				program["order"].append({ "key": _key_of(from) if from["kind"] == "line" else _key_of(from["choices"][0]), "section": section })
+				program["order"].append({ "key": _key_of(from, program["prefix"]) if from["kind"] == "line" else _key_of(from["choices"][0], program["prefix"]), "section": section })
 				for choice: Dictionary in from["choices"]:
 					_note_order(program, choice["body"], section)
 			"if":

@@ -153,6 +153,22 @@ static func read_line(raw: String, number: int, problems: Array) -> Dictionary:
 		else:
 			line["value"] = value
 		return line
+	found = _import.search(body)
+	if found:
+		# Another dialogue file of the project, under a name: its labels are then jumped to as name/label.
+		line["kind"] = "import"
+		var file: Variant = literal(found.get_string(1))
+		var called: String = found.get_string(3).strip_edges()
+		if not file is String or file == "":
+			problem.call("An import names a dialogue file of the project, in quotes: import \"market.bdtalk\" as market")
+		elif _name.search(called) == null:
+			problem.call(("Say what to call it: import \"%s\" as market" % file) if called == "" else "The name after \"as\" is letters, digits and _ only, and does not start with a digit")
+		elif called == "END":
+			problem.call("END is how a conversation ends, so a file cannot be imported under that name")
+		else:
+			line["path"] = file
+			line["name"] = called
+		return line
 	found = _data.search(body)
 	if found:
 		# A name for one of the project's data files, which dialogue can then read and not change.
@@ -259,8 +275,8 @@ static func _read_jump(line: Dictionary, target: String, returns: bool, problem:
 	line["target"] = "END" if line["all"] else target
 	if target == "":
 		problem.call("This jump does not say where to")
-	elif line["target"] != "END" and _name.search(target) == null:
-		problem.call("A jump goes to a label or a section by its name: letters, digits and _")
+	elif line["target"] != "END" and _target.search(target) == null:
+		problem.call("A jump goes to a label or a section by its name: letters, digits and _. Into an imported file it is name/label")
 	elif returns and line["target"] == "END":
 		problem.call("=>< comes back afterwards, so it cannot go to END")
 
@@ -312,6 +328,9 @@ static func _check_values(text: String, problem: Callable) -> void:
 ## Read a whole file. Returns [code]{ "sections": [...], "problems": [...] }[/code]:
 ## the sections as a tree (the same shape the editor's parser gives), and what
 ## is wrong, each problem a [code]{ "line", "message" }[/code] with the line counted from 0.
+static var _import: RegEx = RegEx.create_from_string("^import\\s+(\"(?:[^\"\\\\]|\\\\.)*\"?|\\S+(?=\\s+as\\s))\\s*(?:(as)\\b\\s*(.*))?$")
+## What a jump can name: a label or section of this file, or one of an imported file as name/label.
+static var _target: RegEx = RegEx.create_from_string("^[A-Za-z_][A-Za-z0-9_]*(?:/[A-Za-z_][A-Za-z0-9_]*)?$")
 static func parse(text: String) -> Dictionary:
 	var problems: Array = []
 	var lines: Array = []
@@ -330,6 +349,7 @@ static func parse(text: String) -> Dictionary:
 
 	var vars: Array = []
 	var data: Array = []
+	var imports: Array = []
 	var regions: Dictionary = {}  # every section opened: name -> its line
 	var unclosed: Array = []      # the ones not closed yet, outermost first
 	for line: Dictionary in lines:
@@ -344,6 +364,17 @@ static func parse(text: String) -> Dictionary:
 				say.call(line, "%s already names a data file" % line["name"])
 			elif line.has("value"):
 				vars.append({ "name": line["name"], "value": line["value"], "line": line["number"] })
+			continue
+		if kind == "import":
+			# Not a step of the conversation either: it says which other files this one may jump into and whose variables it reads.
+			if not line.has("path"):
+				continue
+			if imports.any(func(other: Dictionary) -> bool: return other["name"] == line["name"]):
+				say.call(line, "Something is already imported as %s" % line["name"])
+			elif imports.any(func(other: Dictionary) -> bool: return other["path"] == line["path"]):
+				say.call(line, "%s is already imported" % line["path"])
+			else:
+				imports.append({ "name": line["name"], "path": line["path"], "line": line["number"] })
 			continue
 		if kind == "data":
 			# Like a variable, declared for the whole project wherever it is written.
@@ -456,8 +487,14 @@ static func parse(text: String) -> Dictionary:
 		names[name] = true
 	for line: Dictionary in lines:
 		var target: String = line.get("target", "")
-		if target == "" or target == "END" or _name.search(target) == null or names.has(target):
+		if target == "" or target == "END" or _target.search(target) == null or names.has(target):
+			continue
+		# Into another file: the file must be imported here. Whether it has the label is known once that file is read.
+		if target.contains("/"):
+			var file: String = target.get_slice("/", 0)
+			if not imports.any(func(other: Dictionary) -> bool: return other["name"] == file):
+				problems.append({ "line": line["number"], "message": "Nothing is imported as %s. At the top of the file: import \"%s.bdtalk\" as %s" % [file, file, file] })
 			continue
 		problems.append({ "line": line["number"], "message": "There is no label or section named %s in this file" % target })
 	problems.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["line"] < b["line"])
-	return { "sections": sections, "vars": vars, "data": data, "problems": problems }
+	return { "sections": sections, "vars": vars, "data": data, "imports": imports, "problems": problems }

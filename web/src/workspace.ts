@@ -21,7 +21,7 @@ import { mountView } from './view.ts';
 import { STARTER as VIEW_STARTER } from '../../shared/view.ts';
 import { STARTER as BOARD_STARTER } from '../../shared/board.ts';
 import { backlinks, headingsIn, linksIn, placeOf, resolve as resolveLink, retarget, search, tagsOf, type Project as MarkdownProject } from '../../shared/md.ts';
-import { parse as parseTalk, readLine, variableProblems, type NamedData, type Talk } from '../../shared/talk.ts';
+import { importProblems, parse as parseTalk, readLine, variableProblems, type NamedData, type Talk } from '../../shared/talk.ts';
 import { type Data, float, int, readData, type Value } from '../../shared/talk-expr.ts';
 import { Memory, Play, type Part } from '../../shared/talk-play.ts';
 import { mountGrid, type Grid } from './grid.ts';
@@ -678,7 +678,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     if (types.some((entry) => entry.schema === path)) {
       try { JSON.parse(content); found.push(...schemaProblems(locateJson(content))); } catch { /* not JSON yet: the strict check says so */ }
     }
-    if (type.format === 'talk') found.push(...variableProblems(parseTalk(content), path, declarations(), namedData()).map((problem) => ({ ...problem, to: Math.min(problem.to, content.length), severity: 'error' as const })));
+    if (type.format === 'talk') found.push(...[...variableProblems(parseTalk(content), path, declarations(), namedData()), ...importProblems(parseTalk(content), path, talkAt)].map((problem) => ({ ...problem, to: Math.min(problem.to, content.length), severity: 'error' as const })));
     if ((type.format === 'json' || type.format === 'csv') && type.schema && type.schema !== path) found.push(...schemaCheck(type.format, content, type.schema, files.get(type.schema)?.toString() ?? null));
     return found;
   }
@@ -1504,11 +1504,16 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     view.dispatch({ effects: worldIs.of({ declared: new Map<string, Value | Data>([...data, ...starts]), values }) });
   }
 
+  /** Another dialogue file of the project, for a file that imports it. */
+  function talkAt(path: string): Talk | null {
+    const text = files.get(path);
+    return text instanceof Y.Text && typeFor(path, settings()).format === 'talk' ? parseTalk(text.toString()) : null;
+  }
   function startPlay(fromCursor = false): void {
     if (!view || !openPath) return;
     playMemory.declare(startsNow());
     if (!fromCursor) playMemory.reset();
-    playing = new Play(parseTalk(view.state.doc.toString()), playMemory);
+    playing = new Play(parseTalk(view.state.doc.toString()), playMemory, openPath, talkAt);
     playing.data = dataNow();
     let key: string | null = null;
     if (fromCursor) {

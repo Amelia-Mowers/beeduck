@@ -8,14 +8,16 @@ import { readCsv } from '../shared/csv.ts';
 import { parse } from '../shared/talk.ts';
 import { Memory, Play, readText, type Shown } from '../shared/talk-play.ts';
 
-type Step = 'advance' | 'back' | { choose: number } | { edit: string } | { memory: Record<string, number> };
-const plays = JSON.parse(readFileSync(new URL('./talk-plays.json', import.meta.url), 'utf8')) as { name: string; text: string; section?: string; steps: Step[]; expect: { said: unknown[][]; state?: { memory?: Record<string, unknown> } } }[];
+type Step = 'advance' | 'back' | { choose: number } | { edit: string } | { edit_file: [string, string] } | { memory: Record<string, number> };
+const plays = JSON.parse(readFileSync(new URL('./talk-plays.json', import.meta.url), 'utf8')) as { name: string; text: string; files?: Record<string, string>; section?: string; steps: Step[]; expect: { said: unknown[][]; state?: { memory?: Record<string, unknown> } } }[];
 
-const declared = (text: string): Map<string, Value> => new Map(parse(text).vars.map((found) => [found.name, found.value]));
-function start(text: string, at?: string): { play: Play; memory: Memory } {
+/** What the file played and the other files of its project declare. */
+const declared = (text: string, files: Record<string, string> = {}): Map<string, Value> => new Map([text, ...Object.values(files)].flatMap((file) => parse(file).vars.map((found) => [found.name, found.value] as [string, Value])));
+function start(text: string, at?: string, files: Record<string, string> = {}): { play: Play; memory: Memory } {
   const memory = new Memory();
-  memory.declare(declared(text));
-  const play = new Play(parse(text), memory);
+  memory.declare(declared(text, files));
+  // The file played has no path, as a dialogue the game makes from text has none; the files it imports are read as they are when asked for.
+  const play = new Play(parse(text), memory, '', (path) => path in files ? parse(files[path]) : null);
   // The data files it names are the demo game's own, as the game reads them from its local copy.
   play.data = new Map(parse(text).data.flatMap((named) => {
     const file = new URL(`../godot/content/${named.path}`, import.meta.url);
@@ -30,9 +32,11 @@ function start(text: string, at?: string): { play: Play; memory: Memory } {
 /** What the game's record says of a line: who, the words, the choices, and where it is when it is inside a section. */
 const look = (line: Shown | null): unknown[] => line ? [line.speaker, line.plain, line.choices.map((choice) => choice.allowed ? choice.plain : `(${choice.plain})`), ...(line.sections.length > 0 ? [{ all: line.properties, label: line.label, sections: line.sections }] : [])] : [];
 
-for (const entry of plays.filter((play) => /^(variables: declared|back:|choices after a condition|sections:|data:)/.test(play.name))) {
+for (const entry of plays.filter((play) => /^(variables: declared|back:|choices after a condition|sections:|data:|imports:)/.test(play.name))) {
   test(`preview, as in the game: ${entry.name}`, () => {
-    const { play, memory } = start(entry.text, entry.section);
+    const files = { ...entry.files };
+    let text = entry.text;
+    const { play, memory } = start(entry.text, entry.section, files);
     const said: unknown[][] = [['shown', ...look(play.line)]];
     for (const step of entry.steps) {
       const before = play.line;
@@ -42,9 +46,10 @@ for (const entry of plays.filter((play) => /^(variables: declared|back:|choices 
       if (step === 'advance') move('advance', play.advance());
       else if (step === 'back') move('back', play.back());
       else if ('choose' in step) move('choose', play.choose(step.choose));
-      else if ('edit' in step) {
-        memory.declare(declared(step.edit));
-        play.adopt(parse(step.edit));
+      else if ('edit' in step || 'edit_file' in step) {
+        if ('edit' in step) text = step.edit; else files[step.edit_file[0]] = step.edit_file[1];
+        memory.declare(declared(text, files));
+        play.adopt(parse(text));
         if (play.line && play.line.key !== before?.key) said.push(['shown', ...look(play.line)]);
         else if (differs()) said.push(['changed', ...look(play.line)]);
         said.push(['edit', true]);

@@ -121,7 +121,7 @@ function decorate(view: EditorView): { all: DecorationSet; keys: DecorationSet }
         if (span.kind === 'key') { all.push(hidden.range(span.from, span.to)); keys.push(hidden.range(span.from, span.to)); }
         else all.push(marks.get(span.kind)!.range(span.from, span.to));
         // A $> line is all the game's, and says so by itself. Anywhere else, what reaches into the game is marked.
-        if (span.kind === 'code' && read.kind !== 'mutation' && read.kind !== 'var' && read.kind !== 'data' && gameNames(expressionIn(line.text.slice(span.from - line.from, span.to - line.from)), known.declared).length > 0) all.push(needsGame.range(span.from, span.to));
+        if (span.kind === 'code' && read.kind !== 'mutation' && read.kind !== 'var' && read.kind !== 'data' && read.kind !== 'import' && gameNames(expressionIn(line.text.slice(span.from - line.from, span.to - line.from)), known.declared).length > 0) all.push(needsGame.range(span.from, span.to));
       }
       const now = read.kind === 'var' && read.name ? known.values?.of.get(read.name) : undefined;
       if (now !== undefined) all.push(Decoration.widget({ widget: new ValueWidget(read.name!, now, known.values!.where, known.values!.set), side: 1 }).range(line.to));

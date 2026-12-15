@@ -81,13 +81,40 @@ export function readText(source: string): Words {
 }
 
 type Step = { kind: Node['kind'] | 'choices'; line: number; next: number; section: string } & Record<string, any>;
-type Program = { nodes: Step[]; keys: Map<string, number>; returns: Map<string, number>; starts: Map<string, number>; first: string };
+/** `starts` is by file and name (see `place`); `imports` is, for each file, the files it imports by the names it gives them. */
+type Program = { nodes: Step[]; keys: Map<string, number>; returns: Map<string, number>; starts: Map<string, number>; first: string; imports: Map<string, Map<string, string>>; scope: Map<string, Set<string>> };
+/** Gives another dialogue file of the project, parsed, or null if there is none. */
+export type Load = (path: string) => Talk | null;
+const place = (file: string, name: string): string => `${file}\n${name}`;
 const properties = (tags: string[]): Record<string, string | true> => Object.fromEntries(tags.map(splitTag).filter(([name]) => name !== ''));
 
-const keyOf = (node: { key: string | null; line: number }): string => node.key ?? `@${node.line}`;
 
-function compile(talk: Talk): Program {
-  const program: Program = { nodes: [], keys: new Map(), returns: new Map(), starts: new Map(), first: talk.sections[0]?.name ?? '' };
+/**
+ * A file and every file it imports, directly or through another, as one program. Each file is in it once,
+ * however many import it, so two files may import each other.
+ */
+function compile(talk: Talk, path = '', load: Load = () => null): Program {
+  const program: Program = { nodes: [], keys: new Map(), returns: new Map(), starts: new Map(), first: talk.sections[0]?.name ?? '', imports: new Map(), scope: new Map() };
+  const files: [string, Talk][] = [[path, talk]];
+  for (let i = 0; i < files.length; i++) {
+    const [file, read] = files[i];
+    program.imports.set(file, new Map(read.imports.map((entry) => [entry.name, entry.path])));
+    for (const entry of read.imports) {
+      if (files.some(([seen]) => seen === entry.path)) continue;
+      const other = load(entry.path);
+      if (other) files.push([entry.path, other]);
+    }
+  }
+  // What a file can name: the variables and data it declares, and those of the files it imports itself.
+  const declares = new Map(files.map(([file, read]) => [file, [...read.vars, ...read.data].map((found) => found.name)]));
+  for (const [file, read] of files) program.scope.set(file, new Set([...declares.get(file)!, ...read.imports.flatMap((entry) => declares.get(entry.path) ?? [])]));
+  // The file being played last, so that a key is its own line's before it is anyone else's.
+  for (const [file, read] of files.toReversed()) compileFile(program, read, file, file === path);
+  return program;
+}
+function compileFile(program: Program, talk: Talk, file: string, root: boolean): void {
+  // A line with no key yet is known by where it is, which only says which line within its own file.
+  const keyOf = (node: { key: string | null; line: number }): string => node.key ?? (root ? `@${node.line}` : `${file}@${node.line}`);
   // Sections: each from the line that opens it to the line that closes it, outer ones first.
   const regions: { name: string; tags: string[]; from: number; to: number }[] = [];
   const unclosed: typeof regions = [];
@@ -103,9 +130,9 @@ function compile(talk: Talk): Program {
     for (const from of [...nodes].reverse()) {
       const id = program.nodes.length;
       const inside = regions.filter((region) => region.from < from.line && from.line < region.to);
-      const step: Step = { kind: from.kind, line: from.line, next, section, sections: inside.map((region) => region.name), inherited: inside.flatMap((region) => region.tags) };
+      const step: Step = { kind: from.kind, line: from.line, next, section, file, sections: inside.map((region) => region.name), inherited: inside.flatMap((region) => region.tags) };
       program.nodes.push(step);
-      if (from.kind === 'open') program.starts.set(from.name, id);
+      if (from.kind === 'open') program.starts.set(place(file, from.name), id);
       if (from.kind === 'line' || from.kind === 'choices') {
         step.speaker = from.kind === 'line' ? from.speaker : '';
         step.text = from.kind === 'line' ? from.text : '';
@@ -134,9 +161,8 @@ function compile(talk: Talk): Program {
   let after = -1;
   for (const section of [...talk.sections].reverse()) {
     after = body(section.body, after, section.name);
-    program.starts.set(section.name, after);
+    program.starts.set(place(file, section.name), after);
   }
-  return program;
 }
 
 /** The project's variables as a preview holds them, with the record that lets a conversation go back. */
@@ -191,16 +217,37 @@ export class Play {
   /** The key of the line whose words stay up while choices that stand alone are offered. */
   private carried = '';
   private talk: Talk;
+  private path: string;
+  private load: Load;
   readonly memory: Memory;
   /** The project's data files that dialogue names, to read from. */
   data: ReadonlyMap<string, Data> = new Map();
   /** Everything an expression can name here: the data, and the variables as they are now. */
-  private get names(): Map<string, Value | Data> { return new Map<string, Value | Data>([...this.data, ...this.memory.values]); }
+  private get names(): Map<string, Value | Data> {
+    const scope = this.program.scope.get(this.file);
+    return new Map<string, Value | Data>([...this.data, ...this.memory.values].filter(([name]) => !scope || scope.has(name)));
+  }
+  /** The file the step being run is written in. */
+  private file = '';
 
-  constructor(talk: Talk, memory: Memory) {
+  /** `path` is the file's own, and `load` gives the files it imports: without them a file plays alone. */
+  constructor(talk: Talk, memory: Memory, path = '', load: Load = () => null) {
     this.talk = talk;
     this.memory = memory;
-    this.program = compile(talk);
+    this.path = path;
+    this.load = load;
+    this.program = compile(talk, path, load);
+  }
+  /** Where a jump written in a file goes: the step, or why there is none. */
+  private aim(file: string, target: string): number | string {
+    const slash = target.indexOf('/');
+    const said = file || 'this dialogue';
+    if (slash < 0) return this.program.starts.get(place(file, target)) ?? `There is no label or section named ${target} in ${said}.`;
+    const name = target.slice(0, slash);
+    const other = this.program.imports.get(file)?.get(name);
+    if (other === undefined) return `Nothing is imported as ${name} in ${said}.`;
+    if (!this.program.imports.has(other)) return `${said} imports ${other}, and the project has no dialogue file there.`;
+    return this.program.starts.get(place(other, target.slice(slash + 1))) ?? `There is no label or section named ${target.slice(slash + 1)} in ${other}.`;
   }
 
   get canGoBack(): boolean { return !this.finished && this.history.length >= 2; }
@@ -208,8 +255,8 @@ export class Play {
 
   /** Show the first line of a section: the first one, if none is named. */
   begin(section = this.program.first): void {
-    const start = this.program.starts.get(section);
-    if (start === undefined) return this.end(this.talk.sections.length === 0 ? 'There is nothing here to play yet.' : `There is no label or section named ${section}.`);
+    const start = this.aim(this.path, section);
+    if (typeof start === 'string') return this.end(this.talk.sections.length === 0 ? 'There is nothing here to play yet.' : start);
     this.go(start);
   }
   /** Go on. False if the line has a choice that can be taken, or it is over. */
@@ -257,7 +304,7 @@ export class Play {
   /** The file was edited: take the new text and keep the place. */
   adopt(talk: Talk): void {
     this.talk = talk;
-    this.program = compile(talk);
+    this.program = compile(talk, this.path, this.load);
     if (this.finished || !this.line) return;
     const id = this.program.keys.get(this.line.key);
     if (id !== undefined) return void this.show(id, false);
@@ -297,7 +344,8 @@ export class Play {
     }
   }
   private set(step: Step): void {
-    const old = this.memory.values.get(step.name);
+    const old = this.names.has(step.name) ? this.memory.values.get(step.name) : undefined;
+    if (old === undefined && this.memory.values.has(step.name)) return this.say(step.line, `"${step.name}" is declared in a file this one does not import.`);
     if (old === undefined) return this.say(step.line, `There is no variable named "${step.name}". Declare it with: var ${step.name} = 0`);
     const result = evaluate(step.code, this.names);
     if (!result.ok) return this.say(step.line, `${result.why}. Not done: set ${step.name} ${step.op} ${step.code}`);
@@ -323,6 +371,7 @@ export class Play {
         continue;
       }
       const step = this.program.nodes[id];
+      this.file = step.file;
       if (step.kind === 'line' || step.kind === 'choices') {
         if (step.kind === 'line') this.carried = '';
         else if (this.line && !this.line.repeated) this.carried = this.line.key;
@@ -338,7 +387,7 @@ export class Play {
       else if (step.kind === 'close') {
         // The end of a section that was jumped to with =>< : back to the line after that jump.
         const came = this.program.returns.get(this.stack[this.stack.length - 1] ?? '');
-        if (came !== undefined && this.program.nodes[came].target === step.name) { this.stack.pop(); id = this.program.nodes[came].next; }
+        if (came !== undefined && this.aim(this.program.nodes[came].file, this.program.nodes[came].target) === this.program.starts.get(place(step.file, step.name))) { this.stack.pop(); id = this.program.nodes[came].next; }
         else id = step.next;
       } else if (step.kind === 'if') {
         const branch = (step.branches as { code: string | null; line: number; first: number }[]).find((found) => found.code === null || this.truth(found.code, found.line));
@@ -346,10 +395,11 @@ export class Play {
       } else if (step.target === 'END') {
         if (step.all) this.stack = [];
         id = -1;
-      } else if (!this.program.starts.has(step.target)) return this.end(`There is no label or section named ${step.target}.`);
-      else {
+      } else {
+        const to = this.aim(step.file, step.target);
+        if (typeof to === 'string') return this.end(to);
         if (step.returns) this.stack.push(step.key);
-        id = this.program.starts.get(step.target)!;
+        id = to;
       }
     }
   }
@@ -357,6 +407,7 @@ export class Play {
   /** Show a step. False if there was nothing to show (choices with none on offer). */
   private show(id: number, remember: boolean): boolean {
     const step = this.program.nodes[id];
+    this.file = step.file;
     const choices: ShownChoice[] = [];
     const firsts: number[] = [];
     for (const choice of step.choices as { key: string; text: string; tags: string[]; code: string | null; show: string | null; line: number; first: number }[]) {

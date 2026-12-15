@@ -3,10 +3,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { applyEdits, keyEdits, keysIn, newKey, parse, validKey, variableProblems, withoutKeys, type Node } from '../shared/talk.ts';
+import { applyEdits, importProblems, keyEdits, keysIn, newKey, parse, validKey, variableProblems, withoutKeys, type Node } from '../shared/talk.ts';
 import { int, readData } from '../shared/talk-expr.ts';
 
-type Case = { name: string; text: string; sections?: unknown; vars?: unknown; data?: unknown; problems: number; says?: string };
+type Case = { name: string; text: string; sections?: unknown; vars?: unknown; data?: unknown; imports?: unknown; problems: number; says?: string };
 const cases = JSON.parse(readFileSync(new URL('./talk-cases.json', import.meta.url), 'utf8')) as Case[];
 
 /** The tree without line numbers, which the cases leave out. */
@@ -24,6 +24,7 @@ for (const entry of cases) {
     if (entry.sections) assert.deepEqual(bare(talk.sections), entry.sections);
     if (entry.vars) assert.deepEqual(talk.vars.map((found) => ({ name: found.name, value: typeof found.value === 'object' ? found.value.n : found.value })), entry.vars);
     if (entry.data) assert.deepEqual(talk.data.map((found) => ({ name: found.name, path: found.path })), entry.data);
+    if (entry.imports) assert.deepEqual(talk.imports.map((found) => ({ name: found.name, path: found.path })), entry.imports);
     for (const problem of talk.problems) assert.ok(problem.from >= 0 && problem.to > problem.from && problem.from <= entry.text.length);
   });
 }
@@ -119,22 +120,47 @@ test('talk: every line number in the tree points at its own line', () => {
 
 test('talk: what a file asks of the project\'s variables and data is checked against the whole project', () => {
   const items = readData('items', 'csv', '', [['id', 'damage'], ['sword', '7']]);
-  const text = 'data items = "data/items.csv"\ndata lost = "data/lost.json"\ndata gold = "g.json"\nvar items = 1\n'
+  const text = 'import "vars.bdtalk" as vars\ndata items = "data/items.csv"\ndata lost = "data/lost.json"\ndata gold = "g.json"\nvar items = 1\n'
     + 'Guard: {{items.sword.damage}} {{items.swrod.damage}} {{lost.anything}}\nif items.sword.dmg > 1 or player.x\n    set gold = items.sword.damage + player.x\nset items = 1\n$> items.sword.damage = 2\n$> gold = 2\n- Go. [if items.axe.damage > 1]\n';
   const found = variableProblems(parse(text), 'a.bdtalk', new Map([['gold', { value: int(1), path: 'vars.bdtalk' }]]), new Map([
     ['items', { path: 'data/items.csv', from: 'a.bdtalk', value: items }],
     ['lost', { path: 'data/lost.json', from: 'a.bdtalk', value: null, why: 'data/lost.json is not a file in this project' }],
   ]));
   assert.deepEqual(found.map((problem) => [text.slice(0, problem.from).split('\n').length, problem.message]), [
-    [2, 'data/lost.json is not a file in this project'],
-    [3, 'There is already a variable named gold, in vars.bdtalk'],
-    [4, 'items already names a data file, in a.bdtalk'],
-    [5, 'items has no "swrod".'],
-    [6, 'items.sword has no "dmg".'],
-    [7, 'A set line works with variables and data only, and "player" is neither. To change the game, use $>.'],
-    [8, 'items is the project\'s data, which dialogue reads and does not change. Edit data/items.csv to change it.'],
+    [3, 'data/lost.json is not a file in this project'],
+    [4, 'There is already a variable named gold, in vars.bdtalk'],
+    [5, 'items already names a data file, in a.bdtalk'],
+    [6, 'items has no "swrod".'],
+    [7, 'items.sword has no "dmg".'],
+    [8, 'A set line works with variables and data only, and "player" is neither. To change the game, use $>.'],
     [9, 'items is the project\'s data, which dialogue reads and does not change. Edit data/items.csv to change it.'],
-    [10, 'gold is a variable: change it with "set gold = 2", so the change can be undone.'],
-    [11, 'items has no "axe".'],
+    [10, 'items is the project\'s data, which dialogue reads and does not change. Edit data/items.csv to change it.'],
+    [11, 'gold is a variable: change it with "set gold = 2", so the change can be undone.'],
+    [12, 'items has no "axe".'],
+  ]);
+});
+
+test('talk: a file names the variables and data it declares and those of the files it imports, and no others', () => {
+  const declared = new Map([['gold', { value: int(1), path: 'vars.bdtalk' }], ['pears', { value: int(2), path: 'market.bdtalk' }], ['mine', { value: int(0), path: 'a.bdtalk' }]]);
+  const named = new Map([['items', { path: 'data/items.csv', from: 'market.bdtalk', value: readData('items', 'csv', '', [['id', 'damage'], ['sword', '7']]) }]]);
+  const text = 'import "vars.bdtalk" as vars\nvar mine = 0\nGuard: {{gold}} {{mine}} {{pears}}\nset pears += gold\nif items.sword.damage > pears\n    set mine = gold\n';
+  const lines = (found: { from: number; message: string }[]): [number, string][] => found.map((problem) => [text.slice(0, problem.from).split('\n').length, problem.message]);
+  const fix = 'At the top of the file: import "market.bdtalk" as market';
+  assert.deepEqual(lines(variableProblems(parse(text), 'a.bdtalk', declared, named)), [
+    [3, `pears is declared in market.bdtalk, which this file does not import. ${fix}.`],
+    [4, `pears is declared in market.bdtalk, which this file does not import. ${fix}.`],
+    [5, `pears is declared in market.bdtalk, which this file does not import. ${fix}.`],
+    [5, `items is declared in market.bdtalk, which this file does not import. ${fix}.`],
+  ]);
+  // With the import, nothing is wrong: what market.bdtalk imports in turn would still be out of reach.
+  assert.deepEqual(variableProblems(parse(`import "market.bdtalk" as market\n${text}`), 'a.bdtalk', declared, named), []);
+
+  // What an import names has to be there, not be the file itself, and have the label a jump asks for.
+  const other = parse('~ stalls\n@inside\nSeller: Pears!\n@end inside\n');
+  const jumps = 'import "market.bdtalk" as market\nimport "gone.bdtalk" as gone\nimport "a.bdtalk" as me\n=> market/stalls\n=>< market/inside\n=> market/nowhere\n=> gone/away\n';
+  assert.deepEqual(importProblems(parse(jumps), 'a.bdtalk', (path) => path === 'market.bdtalk' ? other : null).map((problem) => [jumps.slice(0, problem.from).split('\n').length, problem.message]), [
+    [2, 'There is no dialogue file at gone.bdtalk in this project. An import gives the file\'s whole path.'],
+    [3, 'A file does not import itself: its own labels are jumped to by name alone.'],
+    [6, 'market.bdtalk has no label or section named nowhere'],
   ]);
 });

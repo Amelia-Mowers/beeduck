@@ -56,7 +56,7 @@ export type SpanKind = 'key' | 'comment' | 'section' | 'speaker' | 'tag' | 'code
 export type Span = { from: number; to: number; kind: SpanKind };
 export type Problem = { from: number; to: number; message: string };
 /** `section` is a label line (~ name); `region` and `region_end` open and close a section (@name, @end name). */
-export type LineKind = 'blank' | 'comment' | 'section' | 'region' | 'region_end' | 'line' | 'choice' | 'jump' | 'if' | 'elif' | 'else' | 'mutation' | 'var' | 'set' | 'data';
+export type LineKind = 'blank' | 'comment' | 'section' | 'region' | 'region_end' | 'line' | 'choice' | 'jump' | 'if' | 'elif' | 'else' | 'mutation' | 'var' | 'set' | 'data' | 'import';
 
 /** One line of the file as written. Offsets count from the start of the text. */
 export type TalkLine = {
@@ -108,7 +108,9 @@ export type Section = { name: string; line: number; body: Node[] };
 export type Var = { name: string; value: Value; line: number };
 /** A data file a dialogue file names, to read from: `data items = "data/items.csv"`. Like a variable, the name is the whole project's. */
 export type DataName = { name: string; path: string; line: number };
-export type Talk = { sections: Section[]; vars: Var[]; data: DataName[]; problems: Problem[]; lines: TalkLine[]; text: string };
+/** Another dialogue file this one imports: `import "market.bdtalk" as market`. */
+export type Import = { name: string; path: string; line: number };
+export type Talk = { sections: Section[]; vars: Var[]; data: DataName[]; imports: Import[]; problems: Problem[]; lines: TalkLine[]; text: string };
 
 /** Read one line. `from` is where it starts in the whole text. */
 export function readLine(raw: string, number: number, from: number, problems: Problem[] = []): TalkLine {
@@ -248,6 +250,19 @@ export function readLine(raw: string, number: number, from: number, problems: Pr
     if (found[1] === 'preview') problem('"preview" is taken: it is true in the editor\'s preview and false in the game');
     else if (value === null) problem('A variable starts from a plain value: a number, true, false or "text"', body.length - found[2].length, found[2].length);
     else line.value = value;
+  } else if ((found = /^import\s+("(?:[^"\\]|\\.)*"?|\S+(?=\s+as\s))\s*(?:(as)\b\s*(.*))?$/.exec(body))) {
+    // Another dialogue file of the project, under a name: its labels are then jumped to as name/label.
+    line.kind = 'import';
+    span(0, 6, 'keyword');
+    span(body.indexOf(found[1], 6), found[1].length, 'code');
+    const path = literal(found[1]);
+    const name = (found[3] ?? '').trim();
+    if (found[2]) span(body.indexOf(' as', 6 + found[1].length) + 1, 2, 'keyword');
+    if (name !== '') span(body.length - name.length, name.length, 'target');
+    if (typeof path !== 'string' || path === '') problem('An import names a dialogue file of the project, in quotes: import "market.bdtalk" as market', body.indexOf(found[1], 6), found[1].length);
+    else if (!NAME.test(name)) problem(name === '' ? `Say what to call it: import "${path}" as market` : 'The name after "as" is letters, digits and _ only, and does not start with a digit');
+    else if (name === 'END') problem('END is how a conversation ends, so a file cannot be imported under that name');
+    else { line.code = path; line.name = name; }
   } else if ((found = /^data\s+([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)\s*(.*)$/.exec(body))) {
     // A name for one of the project's data files, which dialogue can then read and not change.
     line.kind = 'data';
@@ -332,12 +347,51 @@ export function readLine(raw: string, number: number, from: number, problems: Pr
     line.all = target === 'END!';
     line.target = line.all ? 'END' : target;
     if (target === '') problem('This jump does not say where to', arrowAt, 3);
-    else if (line.target !== 'END' && !NAME.test(target)) problem('A jump goes to a label or a section by its name: letters, digits and _', targetAt, target.length);
+    else if (line.target !== 'END' && !TARGET.test(target)) problem('A jump goes to a label or a section by its name: letters, digits and _. Into an imported file it is name/label', targetAt, target.length);
     else if (returns && line.target === 'END') problem('=>< comes back afterwards, so it cannot go to END', arrowAt, 3);
   }
 }
 
 /** Read a whole file: its sections as a tree, each line as written, and what is wrong with it. */
+/** What a jump can name: a label or section of this file, or one of an imported file as name/label. */
+const TARGET = /^[A-Za-z_][A-Za-z0-9_]*(?:\/[A-Za-z_][A-Za-z0-9_]*)?$/;
+
+/** The names a file's labels and sections can be jumped to by. */
+export function labelsOf(talk: Talk): Set<string> {
+  const names = new Set<string>();
+  for (const section of talk.sections) {
+    if (section.name !== '') names.add(section.name);
+    for (const node of section.body) if (node.kind === 'open') names.add(node.name);
+  }
+  return names;
+}
+
+/**
+ * What is wrong with a file's imports, which takes reading the files they name:
+ * `load` gives another dialogue file of the project, parsed, or null if there is none.
+ */
+export function importProblems(talk: Talk, path: string, load: (path: string) => Talk | null): Problem[] {
+  const problems: Problem[] = [];
+  const found = new Map<string, Talk | null>();
+  for (const entry of talk.imports) {
+    const line = talk.lines[entry.line];
+    const span = line.spans.find((candidate) => candidate.kind === 'code') ?? { from: line.keyTo, to: line.to };
+    const other = entry.path === path ? null : load(entry.path);
+    found.set(entry.name, other);
+    if (entry.path === path) problems.push({ from: span.from, to: span.to, message: 'A file does not import itself: its own labels are jumped to by name alone.' });
+    else if (!other) problems.push({ from: span.from, to: span.to, message: `There is no dialogue file at ${entry.path} in this project. An import gives the file's whole path.` });
+  }
+  for (const line of talk.lines) {
+    if (line.target === undefined || !line.target.includes('/')) continue;
+    const [file, label] = line.target.split('/');
+    const other = found.get(file);
+    if (!other || labelsOf(other).has(label)) continue;
+    const span = line.spans.findLast((candidate) => candidate.kind === 'target')!;
+    problems.push({ from: span.from, to: span.to, message: `${talk.imports.find((entry) => entry.name === file)!.path} has no label or section named ${label}` });
+  }
+  return problems;
+}
+
 export function parse(text: string): Talk {
   const problems: Problem[] = [];
   const lines: TalkLine[] = [];
@@ -360,6 +414,7 @@ export function parse(text: string): Talk {
 
   const vars: Var[] = [];
   const data: DataName[] = [];
+  const imports: Import[] = [];
   /** Every section opened, and the ones not closed yet, outermost first. */
   const regions: { name: string; line: number }[] = [];
   const unclosed: string[] = [];
@@ -370,6 +425,14 @@ export function parse(text: string): Talk {
       if (vars.some((other) => other.name === line.name)) at(line, `There is already a variable named ${line.name}`);
       else if (data.some((other) => other.name === line.name)) at(line, `${line.name} already names a data file`);
       else if (line.value !== undefined) vars.push({ name: line.name!, value: line.value, line: line.number });
+      continue;
+    }
+    if (line.kind === 'import') {
+      // Not a step of the conversation either: it says which other files this one may jump into and whose variables it reads.
+      if (line.name === undefined || line.code === undefined) continue;
+      if (imports.some((other) => other.name === line.name)) at(line, `Something is already imported as ${line.name}`);
+      else if (imports.some((other) => other.path === line.code)) at(line, `${line.code} is already imported, as ${imports.find((other) => other.path === line.code)!.name}`);
+      else imports.push({ name: line.name, path: line.code, line: line.number });
       continue;
     }
     if (line.kind === 'data') {
@@ -479,12 +542,18 @@ export function parse(text: string): Talk {
     names.add(found.name);
   }
   for (const line of lines) {
-    if (line.target === undefined || line.target === '' || line.target === 'END' || !NAME.test(line.target) || names.has(line.target)) continue;
+    if (line.target === undefined || line.target === '' || line.target === 'END' || !TARGET.test(line.target) || names.has(line.target)) continue;
     const span = line.spans.findLast((candidate) => candidate.kind === 'target')!;
+    // Into another file: the file must be imported here. Whether it has the label takes reading it (importProblems).
+    if (line.target.includes('/')) {
+      const file = line.target.slice(0, line.target.indexOf('/'));
+      if (!imports.some((found) => found.name === file)) problems.push({ from: span.from, to: span.to, message: `Nothing is imported as ${file}. At the top of the file: import "${file}.bdtalk" as ${file}` });
+      continue;
+    }
     problems.push({ from: span.from, to: span.to, message: `There is no label or section named ${line.target} in this file` });
   }
   problems.sort((a, b) => a.from - b.from);
-  return { sections, vars, data, problems, lines, text };
+  return { sections, vars, data, imports, problems, lines, text };
 }
 
 /** Whether a line of this kind is something a conversation can be stopped on or come back to, and so carries a key. */
@@ -571,6 +640,12 @@ export type NamedData = { path: string; from: string; value: Data | null; why?: 
  */
 export function variableProblems(talk: Talk, path: string, declared: ReadonlyMap<string, { value: Value; path: string }>, named: ReadonlyMap<string, NamedData> = new Map()): Problem[] {
   const problems: Problem[] = [];
+  // A file reads and changes what it declares and what the files it imports declare. Names are still one per project.
+  const near = new Set([path, ...talk.imports.map((entry) => entry.path)]);
+  const far = new Map<string, string>();
+  for (const [name, found] of declared) if (!near.has(found.path)) far.set(name, found.path);
+  for (const [name, found] of named) if (!near.has(found.from)) far.set(name, found.from);
+  const unreachable = (name: string): string => `${name} is declared in ${far.get(name)}, which this file does not import. At the top of the file: import "${far.get(name)}" as ${(far.get(name)!.split('/').pop() ?? '').replace(/\.[^.]*$/, '').replace(/[^A-Za-z0-9_]/g, '_') || 'other'}`;
   const starts = new Map<string, Value | Data>([...declared].map(([name, found]) => [name, found.value]));
   // Data that could not be read is still a name the project knows: only what is asked of it cannot be checked.
   const unread = new Set<string>();
@@ -586,7 +661,8 @@ export function variableProblems(talk: Talk, path: string, declared: ReadonlyMap
       else if (found && found.from !== path) at(line, `${name} already names a data file, in ${found.from}. A name belongs to the whole project, so it is given once.`);
       else if (found && !found.value) at(line, found.why ?? `${line.code} could not be read`);
     } else if (line.kind === 'set') {
-      if (named.has(name)) at(line, `${name} is the project's data, which dialogue reads and does not change. Edit ${named.get(name)!.path} to change it.`);
+      if (far.has(name)) at(line, `${unreachable(name)}.`);
+      else if (named.has(name)) at(line, `${name} is the project's data, which dialogue reads and does not change. Edit ${named.get(name)!.path} to change it.`);
       else if (!declared.has(name)) at(line, `There is no variable named ${name}. Declare it with: var ${name} = 0`);
       const games = gameNames(line.code ?? '', starts).filter((game) => !unread.has(game));
       const read = evaluate(line.code ?? '', starts);
@@ -599,9 +675,11 @@ export function variableProblems(talk: Talk, path: string, declared: ReadonlyMap
       else if (set && named.has(set[1])) at(line, `${set[1]} is the project's data, which dialogue reads and does not change. Edit ${named.get(set[1])!.path} to change it.`);
     }
     // Anything asked of the data that is not in it: a row or a column that does not exist.
-    if (line.kind === 'var' || line.kind === 'data') continue;
+    if (line.kind === 'var' || line.kind === 'data' || line.kind === 'import') continue;
     for (const span of line.spans) {
       if (span.kind !== 'code') continue;
+      const used = new Set(gameNames(expressionIn(talk.text.slice(span.from, span.to)), new Map<string, Value | Data>([...starts].filter(([name]) => !far.has(name)))));
+      for (const name of far.keys()) if (used.has(name) && !(line.kind === 'set' && name === line.name)) problems.push({ from: span.from, to: span.to, message: `${unreachable(name)}.` });
       for (const miss of dataMisses(expressionIn(talk.text.slice(span.from, span.to)), starts)) problems.push({ from: span.from, to: span.to, message: `${miss}.` });
     }
   }

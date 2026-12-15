@@ -557,7 +557,13 @@ Guard: [#stern] Halt. You have {{player.gold}} gold.
   parsers refuse a property that is not closed; a backslash makes a character
   plain. The example box draws parts as BBCode letter by letter, knows `wait`
   and `speed`, and has `styles` for properties of the game's own.
-- Variables: `var gold = 10` declares one for the whole project, `set gold -= 3`
+- Imports: `import "town/market.bdtalk" as market` and `=> market/stalls`,
+  Dialogue Manager's form. Both runtimes make one program of a file and every
+  file it reaches through imports, each file once (so cycles are fine), with
+  labels kept per file. A file names the variables and data of itself and of
+  the files it imports directly (`scope` in the program); names stay unique
+  across the project. `importProblems` checks what takes reading the other file.
+- Variables: `var gold = 10` declares one, named once in the project, `set gold -= 3`
   changes it using variables only, and `$>` may not. The game holds them in
   `BeeDuck.memory` (`beeduck_memory.gd`), which records every change, so
   `run.back()` can show the line before with the variables as they were when
