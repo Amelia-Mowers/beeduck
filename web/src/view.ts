@@ -87,16 +87,84 @@ export function mountView(parent: HTMLElement, host: ViewHost): { destroy(): voi
     }));
   }
 
+  // ---- a view with no question yet: choose what it shows ------------------------------
+
+  const NAMED = /^[A-Za-z_][A-Za-z0-9_]*$/;
+  const chosen = { from: '', left: new Set<string>(), as: 'table' as 'table' | 'board', by: '' };
+  const setupBox = h('div', { class: 'view-setup' });
+  /** Whether the file says nothing yet: empty, or only notes to the reader. */
+  const unwritten = (): boolean => host.text().split('\n').every((line) => line.trim() === '' || line.trim().startsWith('//'));
+
+  function drawSetup(): void {
+    const paths = host.project.paths().filter((path) => path !== host.path).sort();
+    const folders = [...new Set(paths.filter((path) => host.project.format(path) === 'markdown').map((path) => path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''))];
+    const sources: [string, string][] = [
+      ...paths.filter((path) => host.project.format(path) === 'csv' || host.project.format(path) === 'json').map((path): [string, string] => [path, path]),
+      ...folders.map((folder): [string, string] => folder === '' ? ['documents', 'Documents at the top of the project and below'] : [`documents in ${folder}`, `Documents in ${folder}`]),
+      ...(folders.length > 0 ? [['tasks', 'Tasks: the checklist items in documents'] as [string, string]] : []),
+    ];
+    if (chosen.from !== '' && !sources.some(([from]) => from === chosen.from)) chosen.from = '';
+    const found = chosen.from === '' ? null : readView(host.path, `from ${chosen.from}`, host.project);
+    const columns = found?.answer.columns ?? [];
+    const lanes = columns.filter((column) => NAMED.test(column));
+    if (chosen.as === 'board' && !lanes.includes(chosen.by)) chosen.by = lanes.find((column) => /^(status|state|column|stage)$/i.test(column)) ?? lanes[lanes.length - 1] ?? '';
+
+    const source = h('select', { 'aria-label': 'Source' }, h('option', { value: '' }, sources.length > 0 ? 'Choose what to read…' : 'This project has no table, data file or document yet'),
+      ...sources.map(([from, label]) => h('option', { value: from, selected: from === chosen.from ? '' : undefined }, label)));
+    source.addEventListener('change', () => { chosen.from = source.value; chosen.left.clear(); chosen.by = ''; drawSetup(); });
+
+    const kind = (as: 'table' | 'board', label: string): HTMLElement => {
+      const button = h('button', { type: 'button', class: 'chip', 'aria-pressed': String(chosen.as === as) }, label);
+      button.addEventListener('click', () => { chosen.as = as; drawSetup(); });
+      return button;
+    };
+    const by = h('select', { 'aria-label': 'A lane for each' }, ...lanes.map((column) => h('option', { value: column, selected: column === chosen.by ? '' : undefined }, column)));
+    by.addEventListener('change', () => { chosen.by = by.value; });
+
+    const make = h('button', { type: 'button', class: 'primary' }, 'Make the view');
+    make.addEventListener('click', () => {
+      if (!found) return;
+      const shown = columns.filter((column) => !chosen.left.has(column));
+      const lines = [`from ${chosen.from}`];
+      if (shown.length < columns.length) lines.push(`show ${shown.filter((column) => NAMED.test(column)).join(', ')}`);
+      if (chosen.as === 'board' && chosen.by !== '') {
+        // The values the rows have now are the lanes, so one stays when its last card is moved out.
+        const at = columns.indexOf(chosen.by);
+        const values = [...new Set(found.answer.rows.map((row) => row.cells[at] ?? '').filter((value) => value !== '' && !/[,"]/.test(value)))];
+        lines.push(`as board by ${chosen.by}${values.length > 0 ? `: ${values.join(', ')}` : ''}`);
+      } else lines.push('as table');
+      host.write(host.path, [{ from: 0, to: host.text().length, insert: `${lines.join('\n')}\n` }]);
+      draw();
+    });
+
+    put(setupBox,
+      h('h2', {}, 'What should this view show?'),
+      h('p', { class: 'note' }, 'A view holds nothing itself: it shows rows of another file, and what you change in it is written there.'),
+      h('label', { class: 'view-field' }, h('span', {}, 'Read from'), source),
+      found && found.answer.problems.length > 0 && h('p', { class: 'board-problem', role: 'alert' }, found.answer.problems[0]),
+      columns.length > 0 && h('fieldset', { class: 'view-field' }, h('legend', {}, 'Show'),
+        ...columns.map((column) => {
+          const box = h('input', { type: 'checkbox', checked: chosen.left.has(column) ? undefined : '', disabled: NAMED.test(column) ? undefined : '' });
+          box.addEventListener('change', () => { if (box.checked) chosen.left.delete(column); else chosen.left.add(column); });
+          return h('label', { class: 'view-check', title: NAMED.test(column) ? undefined : 'A column whose name is not one word is shown when every column is' }, box, ' ', column);
+        })),
+      columns.length > 0 && h('div', { class: 'view-field' }, h('span', {}, 'As'), h('span', { class: 'kind-pick' }, kind('table', 'A table'), kind('board', 'A board'))),
+      columns.length > 0 && chosen.as === 'board' && (lanes.length > 0 ? h('label', { class: 'view-field' }, h('span', {}, 'A lane for each'), by) : h('p', { class: 'note' }, 'A board needs a column whose name is one word to make lanes from.')),
+      columns.length > 0 && h('p', {}, make),
+      h('p', { class: 'note' }, 'The question this writes can be changed, filtered and sorted under Text, above.'));
+  }
+
   function draw(): void {
     // What is being typed into a cell is not thrown away by someone else's change: the answer is drawn again after.
-    if (root.querySelector('input') && root.contains(document.activeElement) && document.activeElement?.matches('input')) { waiting = true; return; }
+    if (root.querySelector('input, select') && root.contains(document.activeElement) && document.activeElement?.matches('input, select')) { waiting = true; return; }
     waiting = false;
+    if (!host.readOnly && unwritten()) { if (setupBox.parentElement !== root) put(root, setupBox); drawSetup(); return; }
     const view = readView(host.path, host.text(), host.project);
     const scroll = root.querySelector('.board-lanes, .view-scroll');
     const left = scroll?.scrollLeft ?? 0, top = scroll?.scrollTop ?? 0;
     put(root,
       ...view.problems.map((problem) => h('p', { class: 'board-problem', role: 'alert' }, problem)),
-      view.answer.columns.length === 0 ? h('div', { class: 'board-empty' }, h('h2', {}, 'Nothing to show yet'), h('p', {}, 'A view is a question about other files. Choose Text, above, to write it.'))
+      view.answer.columns.length === 0 ? h('div', { class: 'board-empty' }, h('h2', {}, 'Nothing to show yet'), h('p', {}, host.readOnly ? 'A view is a question about other files, and this one has not been written yet.' : 'A view is a question about other files. Choose Text, above, to write it.'))
         : view.shown.as === 'board' ? board(view) : table(view),
       view.answer.columns.length > 0 && view.answer.rows.length === 0 && h('p', { class: 'note view-note' }, 'No rows.'),
       view.answer.footer.length > 0 && h('p', { class: 'note view-note' }, view.answer.footer.join(' · ')));

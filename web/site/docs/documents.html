@@ -145,46 +145,10 @@ item: maul
 **{{items[item].name}}**: {{items[item].damage}} damage</code></pre>
     <p>and a page of ten items is ten lines, each naming another item. Correct the card, and all ten are corrected.</p>
 
-    <h2 id="boards">Boards</h2>
-    <p>A file whose name ends in <code>.board</code> is a board: columns of cards, for tasks, bugs, scenes to write. Make one from <b>New file</b> by choosing <b>Board</b>.</p>
+    <h2 id="boards">Boards and views</h2>
     <ul>
-      <li><b>Drag a card</b> to another column, or up and down within one. Click a card to give it a title, an owner, tags and notes. Notes are Markdown, and their <code>[[links]]</code> lead into the project.</li>
-      <li><b>Click a column’s name to change it.</b> <b>Add a column</b> is above the board; an empty column can be removed.</li>
-      <li><b>Order</b>, above the board, shows the cards as arranged by hand, or by title, owner, or a list the board declares. While a board is ordered that way a card cannot be dragged up or down, only between columns; the order made by hand is kept for when you switch back.</li>
-      <li><b>Everyone sees the same board</b>, and two people can move different cards at once.</li>
-    </ul>
-    <p>The whole board is the file, as JSON. <b>Text</b> shows it:</p>
-<pre><code class="lang-json">{
-  "version": 1,
-  "columns": [
-    { "id": "todo", "name": "To do" },
-    { "id": "done", "name": "Done" }
-  ],
-  "fields": { "priority": ["high", "medium", "low"] },
-  "cards": [
-    { "id": "c1", "title": "Write the gate scene", "column": "todo", "order": "V", "priority": "high", "owner": "mia" }
-  ]
-}</code></pre>
-    <ul>
-      <li><code>fields</code> gives a property a list of allowed values, in order. A card’s details then offer them to choose from, and the board can be ordered by them: here, high before low.</li>
-      <li><code>order</code> is where a card stands in its column: a key that sorts between its neighbours’. Moving a card writes one new key and touches no other card.</li>
-      <li>A card whose column is not one of the board’s shows in an <b>Unsorted</b> column until someone moves it. That can happen when two people move the same card at the same instant.</li>
-    </ul>
-
-    <h2 id="views">Views</h2>
-    <p>A file whose name ends in <code>.view</code> is a question about other files, shown as a table or a board. It holds nothing itself. Make one from <b>New file</b> by choosing <b>View</b>, and write the question in <b>Text</b>:</p>
-<pre><code class="lang-markdown">from data/tasks.csv
-where owner == "mia"
-sort title
-show title, owner, status
-as board by status: todo, doing, done</code></pre>
-    <ul>
-      <li>The lines are those of a <a href="#queries">query</a>, and read from the same places: a table, a folder of documents, <code>tasks</code>.</li>
-      <li>The last line says how to show the answer: <code>as table</code>, or <code>as board by</code> one of the columns shown. The lanes named after the colon come first and are there even when empty; any other value the rows have gets a lane after them.</li>
-      <li><b>What you change is written where the row came from.</b> Type in a cell of the table, or drag a card to another lane, and the cell of the CSV file, the property of the JSON object or of the document, or the task’s tick, is what changes. Everyone looking at that file sees it.</li>
-      <li>A column that is worked out, such as <code>points * 2 as double</code>, cannot be typed in. Nor can the first column of a table, which is what names its rows.</li>
-      <li>Click a card, or the arrow at the end of a row, to open what it came from.</li>
-      <li>A list of your own work is a view with <code>where owner == "…"</code>. Any number of views can read the same file.</li>
+      <li>A <a href="boards">board</a> is a file of cards in columns, for tasks and the like. A card’s notes are Markdown, and their <code>[[links]]</code> lead into the project.</li>
+      <li>A <a href="views">view</a> is a query kept as a file of its own, shown as a table or a board, where what you change is written back to the rows it read.</li>
     </ul>
 
     <h2 id="where">Where a number should live</h2>
@@ -200,7 +164,6 @@ as board by status: todo, doing, done</code></pre>
       <li>Pictures and other files that are not text: a document shows pictures from the web only.</li>
       <li>Scripts and plugins in documents. Values and queries read; nothing in a document runs.</li>
       <li>A graph of links.</li>
-      <li>Arranging the cards of a view by hand: they stand in the order the view sorts them.</li>
       <li>Reading a document’s properties from the game.</li>
     </ul>
   </main>

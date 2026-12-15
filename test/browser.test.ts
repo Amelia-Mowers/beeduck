@@ -995,6 +995,14 @@ test('browser: the homepage demo holds a design document that reads the sample\'
   await visitor.until("document.querySelector('#demo .grid input')", 'the fares table');
   await visitor.click('#demo .filebar .return', '← design.md');
   await visitor.until(`document.querySelector('#demo .md-query')`, 'the document, by the back button');
+  // Every kind of file the editor has is in the sample: a board with its cards, and a view of the fares table.
+  await visitor.click('#demo .tree a.row-main', 'tasks.board');
+  await visitor.until(`document.querySelectorAll('#demo .board-lane').length === 3 && document.querySelectorAll('#demo .board-card').length === 4`, 'the sample board');
+  if (process.env.BEEDUCK_SHOT_DEMO_BOARD) { await visitor.js(`document.querySelector('#demo').scrollIntoView()`); writeFileSync(process.env.BEEDUCK_SHOT_DEMO_BOARD, Buffer.from((await visitor.send('Page.captureScreenshot')).data, 'base64')); }
+  await visitor.click('#demo .tree a.row-main', 'crossings.view');
+  await visitor.until(`[...document.querySelectorAll('#demo .view-table tbody td')].map((cell) => cell.textContent).join() === 'Reed Island,3,,Moon Bay,5,'`, 'the sample view');
+  await visitor.click('#demo .tree a.row-main', 'design.md');
+  await visitor.until(`document.querySelector('#demo .md-query')`, 'the document again');
   if (process.env.BEEDUCK_SHOT_DEMO) { await visitor.click('#demo .md-link', 'the fares table'); await visitor.until("document.querySelector('#demo .grid input')", 'the table again'); await visitor.js(`document.querySelector('#demo').scrollIntoView()`); await new Promise((done) => setTimeout(done, 400)); writeFileSync(process.env.BEEDUCK_SHOT_DEMO, Buffer.from((await visitor.send('Page.captureScreenshot')).data, 'base64')); }
   await clean();
 });
@@ -1087,6 +1095,29 @@ test('browser: a board is columns of cards, and moving a card rewrites only what
   await mia.click('.board-notes a', 'Combat');
   await mia.until(`location.hash.endsWith('/docs/Combat.md')`, 'the link in the notes of a card to be followed');
   await mia.close();
+});
+
+test('browser: a view with nothing in it asks what to show, and writes the question', { skip }, async () => {
+  const made = await project('Asked', {
+    'data/tasks.csv': 'id,title,status,owner\ngate,Write the gate,todo,mia\npears,Price the pears,doing,dana\n',
+    'docs/plan.md': '# Plan\n\n- [ ] Ship it\n',
+    'mine.view': '',
+  });
+  const mia = await person('mia');
+  await mia.goto(`/app#/p/${made.id}/mine.view`);
+  await mia.until(`document.querySelector('.view-setup select')`, 'the question of what to show');
+  // What can be read: the tables and data files, the folders of documents, the tasks.
+  assert.deepEqual(await mia.js(`[...document.querySelectorAll('.view-setup select[aria-label="Source"] option')].map((o) => o.textContent)`), ['Choose what to read…', 'data/tasks.csv', 'Documents in docs', 'Tasks: the checklist items in documents']);
+  await mia.js(`(() => { const s = document.querySelector('.view-setup select[aria-label="Source"]'); s.value = 'data/tasks.csv'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await mia.until(`document.querySelectorAll('.view-setup .view-check').length === 4`, 'the columns of the table');
+  // Leave a column out, and ask for a board: the column that looks like a status is offered for the lanes.
+  await mia.js(`document.querySelector('.view-setup .view-check input').click()`);
+  await mia.click('.view-setup .chip', 'A board');
+  await mia.until(`document.querySelector('.view-setup select[aria-label="A lane for each"]')?.value === 'status'`, 'the lanes to be by status');
+  if (process.env.BEEDUCK_SHOT_SETUP) writeFileSync(process.env.BEEDUCK_SHOT_SETUP, Buffer.from((await mia.send('Page.captureScreenshot')).data, 'base64'));
+  await mia.click('.view-setup button', 'Make the view');
+  await eventually(() => assert.equal(made.text('mine.view'), 'from data/tasks.csv\nshow title, status, owner\nas board by status: todo, doing\n'));
+  await mia.until(`[...document.querySelectorAll('.board-lane h3')].map((h) => h.textContent).join() === 'todo,doing'`, 'the board');
 });
 
 test('browser: a view shows other files as a table or a board, and what is changed in it is written where it came from', { skip }, async () => {

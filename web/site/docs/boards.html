@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Boards · BeeDuck</title>
+  <meta name="description" content="Kanban boards in BeeDuck: a .board file is columns of cards that the whole team moves at once, kept as JSON beside the game's content.">
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/site.css">
+  <link rel="stylesheet" href="/docs.css">
+  <script src="/site.js"></script>
+</head>
+<body class="reading">
+<header class="mast">
+  <a class="wordmark" href="/"><img alt="" src="/logo.svg" width="44" height="44">BeeDuck</a>
+  <a href="/docs/godot" aria-current="page">Docs</a>
+  <a href="/#price">Pricing</a>
+  <button id="mode" aria-label="Toggle dark mode" aria-pressed="false" hidden>☾</button>
+  <a class="go" href="/app">Open app ↗</a>
+</header>
+  <main class="doc">
+    <h1>Boards</h1>
+    <p class="intro">A file whose name ends in <code>.board</code> is a board: columns of cards, for tasks, bugs, scenes to write. It lives in the project beside the dialogue and the tables, everyone moves cards on it at once, and its notes link to the rest of the project.</p>
+
+    <h2 id="make">Making one</h2>
+    <p>Choose <b>New file</b>, then <b>Board</b>, and give it a name. It starts with three columns and no cards.</p>
+
+    <h2 id="cards">Cards and columns</h2>
+    <ul>
+      <li><b>Drag a card</b> to another column, or up and down within one. Click a card to give it a title, an owner, tags and notes. Notes are Markdown, and their <code>[[links]]</code> lead into the project.</li>
+      <li><b>Click a column’s name to change it.</b> <b>Add a column</b> is above the board; an empty column can be removed.</li>
+      <li><b>Order</b>, above the board, shows the cards as arranged by hand, or by title, owner, or a list the board declares. While a board is ordered that way a card cannot be dragged up or down, only between columns; the order made by hand is kept for when you switch back.</li>
+      <li><b>Everyone sees the same board</b>, and two people can move different cards at once.</li>
+    </ul>
+    <h2 id="file">The file</h2>
+    <p>The whole board is the file, as JSON. <b>Text</b>, above the board, shows it:</p>
+<pre><code class="lang-json">{
+  "version": 1,
+  "columns": [
+    { "id": "todo", "name": "To do" },
+    { "id": "done", "name": "Done" }
+  ],
+  "fields": { "priority": ["high", "medium", "low"] },
+  "cards": [
+    { "id": "c1", "title": "Write the gate scene", "column": "todo", "order": "V", "priority": "high", "owner": "mia" }
+  ]
+}</code></pre>
+    <ul>
+      <li><code>fields</code> gives a property a list of allowed values, in order. A card’s details then offer them to choose from, and the board can be ordered by them: here, high before low.</li>
+      <li><code>order</code> is where a card stands in its column: a key that sorts between its neighbours’. Moving a card writes one new key and touches no other card.</li>
+      <li>A card whose column is not one of the board’s shows in an <b>Unsorted</b> column until someone moves it. That can happen when two people move the same card at the same instant.</li>
+    </ul>
+
+    <h2 id="views">A board of rows kept elsewhere</h2>
+    <p>A board holds its own cards. To see the rows of a table, or the documents of a folder, as cards in lanes, make a <a href="views">view</a>: it reads them where they are and writes back what you move.</p>
+
+    <h2 id="limits">Not there yet</h2>
+    <ul>
+      <li>Bringing in a board from Trello or from an Obsidian Kanban file.</li>
+      <li>A card that is a document of its own.</li>
+      <li>Comments on a card.</li>
+    </ul>
+  </main>
+
+  <footer><a href="https://github.com/Amelia-Mowers/beeduck">GitHub</a><a href="/docs/self-hosting">Self-hosting</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></footer>
+</body>
+</html>

@@ -67,6 +67,27 @@ count
 | Market | Loud and warm |
 
 This project lives in this tab until you reload.
+`,
+  'tasks.board': `{
+  "version": 1,
+  "columns": [
+    { "id": "todo", "name": "To do" },
+    { "id": "doing", "name": "Doing" },
+    { "id": "done", "name": "Done" }
+  ],
+  "fields": { "priority": ["high", "medium", "low"] },
+  "cards": [
+    { "id": "c1", "title": "Decide what the light is for", "column": "todo", "order": "V", "priority": "high", "notes": "It is in [[design]], under To do." },
+    { "id": "c2", "title": "Price the pears", "column": "todo", "order": "k", "priority": "low", "tags": ["market"] },
+    { "id": "c3", "title": "The merchant's lines", "column": "doing", "order": "V", "priority": "medium", "owner": "visitor", "notes": "In [[market]]." },
+    { "id": "c4", "title": "The keeper's greeting", "column": "done", "order": "V", "owner": "visitor" }
+  ]
+}
+`,
+  'crossings.view': `from fares.csv
+sort price
+show destination, price
+as table
 `
 }
 

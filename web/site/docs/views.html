@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Views · BeeDuck</title>
+  <meta name="description" content="Views in BeeDuck: a .view file is a saved question about other files, shown as a table or a board, with changes written back to the source.">
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/site.css">
+  <link rel="stylesheet" href="/docs.css">
+  <script src="/site.js"></script>
+</head>
+<body class="reading">
+<header class="mast">
+  <a class="wordmark" href="/"><img alt="" src="/logo.svg" width="44" height="44">BeeDuck</a>
+  <a href="/docs/godot" aria-current="page">Docs</a>
+  <a href="/#price">Pricing</a>
+  <button id="mode" aria-label="Toggle dark mode" aria-pressed="false" hidden>☾</button>
+  <a class="go" href="/app">Open app ↗</a>
+</header>
+  <main class="doc">
+    <h1>Views</h1>
+    <p class="intro">A file whose name ends in <code>.view</code> is a question about other files, shown as a table or a board: the open tasks in a table, the quests of a folder, one person’s work. It holds nothing itself. What you change in it is written where it came from.</p>
+
+    <h2 id="make">Making one</h2>
+    <p>Choose <b>New file</b>, then <b>View</b>, and give it a name. A new view asks what it should show:</p>
+    <ul>
+      <li><b>Read from</b>: a table or data file of the project, the documents of a folder, or the tasks (checklist items) in documents.</li>
+      <li><b>Show</b>: the columns to show. Untick the ones to leave out.</li>
+      <li><b>As</b>: a table, or a board with a lane for each value of one column. A column called status is offered first.</li>
+    </ul>
+    <p><b>Make the view</b> writes the question into the file. From then on the view shows the answer, and <b>Text</b>, above it, shows the question, to change, filter and sort.</p>
+
+    <h2 id="question">The question</h2>
+<pre><code class="lang-markdown">from data/tasks.csv
+where owner == "mia"
+sort title
+show title, owner, status
+as board by status: todo, doing, done</code></pre>
+    <ul>
+      <li>The lines are those of a <a href="documents#queries">query</a> in a document, and read from the same places: a table, a folder of documents, <code>tasks</code>.</li>
+      <li>The last line says how to show the answer: <code>as table</code>, or <code>as board by</code> one of the columns shown. The lanes named after the colon come first and are there even when empty; any other value the rows have gets a lane after them.</li>
+      <li>A list of your own work is a view with <code>where owner == "…"</code>. Any number of views can read the same file.</li>
+    </ul>
+
+    <h2 id="change">Changing what it shows</h2>
+    <ul>
+      <li><b>What you change is written where the row came from.</b> Type in a cell of the table, or drag a card to another lane, and the cell of the CSV file, the property of the JSON object or of the document, or the task’s tick, is what changes. Everyone looking at that file sees it.</li>
+      <li>A column that is worked out, such as <code>points * 2 as double</code>, cannot be typed in. Nor can the first column of a table, which is what names its rows.</li>
+      <li>Click a card, or the arrow at the end of a row, to open what it came from.</li>
+    </ul>
+
+    <h2 id="or-board">A view or a board</h2>
+    <ul>
+      <li><b>A <a href="boards">board</a> keeps its own cards.</b> Use one for work that lives nowhere else.</li>
+      <li><b>A view shows rows kept elsewhere.</b> Use one when the rows are already a table the game reads, or a folder of documents, and you want to see them in lanes or filtered.</li>
+    </ul>
+
+    <h2 id="limits">Not there yet</h2>
+    <ul>
+      <li>Arranging the cards of a view by hand: they stand in the order the view sorts them.</li>
+      <li>Adding a row from a view. Add it in the file the view reads.</li>
+      <li>Changing the question of a view that is already written with the form: that is done under Text.</li>
+    </ul>
+  </main>
+
+  <footer><a href="https://github.com/Amelia-Mowers/beeduck">GitHub</a><a href="/docs/self-hosting">Self-hosting</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></footer>
+</body>
+</html>

@@ -281,6 +281,10 @@ user-facing account is the Documents chapter of the docs; how it is built:
   rewrites a card's `column` and `order` and nothing else, and `order` is a
   key that sorts between its neighbours' (`orderBetween`), so no other card
   is touched. The file is never rewritten whole.
+- A view with nothing written in it shows a form (`drawSetup` in
+  `web/src/view.ts`): source, columns, table or board. It writes the query text.
+- The homepage demo (`web/src/demo.ts`) holds a sample of every kind of file,
+  and each kind has a docs chapter of its own (`web/docs-layout.mjs`).
 - **A `.view` file is a saved query** (`format: 'view'`) shown as a table or
   a board (`shared/view.ts`, `web/src/view.ts`). It holds no data: `writeBack`
   turns a change into an edit of the file the row came from (a CSV cell, a
