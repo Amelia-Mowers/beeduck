@@ -134,6 +134,7 @@ async function start(){
   }
   return action=>{
     if(action==='try-price'||action==='fares') return showPrice()
+    if(action==='try-doc'){clearSearch();if(hasFile('design.md'))go('design.md');else $('dialog').showModal();$('#demo').scrollIntoView({block:'center'});return}
     if(action==='return' && hasFile(initial)){clearSearch();go(initial);$('#demo').scrollIntoView({block:'center'});return}
     clearSearch()
     $('.panel-head button')?.click()
@@ -161,7 +162,7 @@ const observer=new IntersectionObserver(entries=>{
 },{rootMargin:'500px'})
 observer.observe($('#demo'))
 document.addEventListener('click',async event=>{
-  if(!['try','try-price','fares','return'].includes(event.target.id))return
+  if(!['try','try-price','try-doc','fares','return'].includes(event.target.id))return
   event.preventDefault()
   const run=await load()
   run?.(event.target.id)

@@ -25,7 +25,49 @@ Merchant: Fresh pears from the hills!
 - Just looking.
     Merchant: Come back before dark.
 @end market`,
-  'notes.txt': 'Lantern Coast\n\nChange the ferry price in fares.csv, then return to harbor.bdtalk. A ticket costs more than the traveler has if you set the fare above 8.\n\nTry changing coins in the preview, or place the cursor on a line and choose From cursor.\n\nThis project lives in this tab until you reload.'
+  'design.md': `---
+route: ferry
+budget: 8
+tags: [design, harbor]
+---
+# Lantern Coast
+
+A short game about the **last ferry** out of a harbor town. The opening scene is [[harbor#harbor|the harbor]], and the stalls are in [[market|the market]]. #design
+
+> [!tip] Try it
+> Change the ferry's price in [[fares.csv#ferry|the fares table]], then come back: the numbers below follow.
+
+## The fare
+
+The {{route}} to {{fares[route].destination}} costs {{fares[route].price}} coins. The traveler starts with {{coins}}, so {{coins - fares[route].price}} are left for pears.
+
+Change \`route\` at the top to \`skiff\` and this section describes the other boat.
+
+## Every crossing
+
+\`\`\`query
+from fares.csv
+where price <= budget
+sort price
+show destination, price, budget - price as "coins left"
+count
+\`\`\`
+
+## To do
+
+- [x] Write the keeper's greeting
+- [ ] Decide what the light is for
+- [ ] Price the pears
+
+## Notes
+
+| Place | Mood |
+| --- | --- |
+| Harbor | Quiet, a little sad |
+| Market | Loud and warm |
+
+This project lives in this tab until you reload.
+`
 }
 
 

@@ -929,3 +929,20 @@ test('browser: a viewer reads a document as it is drawn, and cannot tick its box
   if (process.env.BEEDUCK_SHOT_LIGHT) { await sam.goto(`/app?fresh=1#/p/${made.id}/docs/GDD.md`); await sam.until(`document.querySelector('.md-query')`, 'the document again'); writeFileSync(process.env.BEEDUCK_SHOT_LIGHT, Buffer.from((await sam.send('Page.captureScreenshot')).data, 'base64')); }
   await sam.close();
 });
+
+test('browser: the homepage demo holds a design document that reads the sample\'s own data', { skip }, async () => {
+  const visitor = await person(null);
+  await visitor.goto('/');
+  // The documents section's own button opens it.
+  await visitor.click('#try-doc');
+  await visitor.until(`document.querySelector('#demo .cm-editor.md-visual .md-h1') && document.querySelector('#demo .md-query')`, 'the document to be drawn');
+  const text = (selector: string): Promise<string[]> => visitor.js(`[...document.querySelectorAll(${JSON.stringify(selector)})].map((e) => e.textContent)`);
+  assert.deepEqual((await text('#demo .md-line .md-value, #demo .cm-line .md-value')).slice(0, 5), ['ferry', 'Moon Bay', '5', '8', '3']);
+  assert.deepEqual(await text('#demo .md-query tbody td'), ['Reed Island', '3', '5', 'Moon Bay', '5', '3']);
+  assert.equal(await visitor.js(`document.querySelectorAll('#demo .md-broken, #demo .md-value-error, #demo .cm-lintRange').length`), 0, 'nothing in it is broken');
+  // A link leads to the scene it names.
+  await visitor.click('#demo .md-link', 'the fares table');
+  await visitor.until("document.querySelector('#demo .grid input')", 'the fares table');
+  if (process.env.BEEDUCK_SHOT_DEMO) { await visitor.click('#demo .tree .row-main', 'design.md'); await visitor.until(`document.querySelector('#demo .md-query')`, 'the document again'); await visitor.js(`document.querySelector('#demo').scrollIntoView()`); await new Promise((done) => setTimeout(done, 400)); writeFileSync(process.env.BEEDUCK_SHOT_DEMO, Buffer.from((await visitor.send('Page.captureScreenshot')).data, 'base64')); }
+  await clean();
+});
