@@ -654,3 +654,42 @@ export function twoHomes(path: string, text: string, project: Project): Problem[
   }
   return problems;
 }
+
+// ---- finding things -----------------------------------------------------------------
+
+export type Found = { path: string; at: number; line: number; text: string; /** Where in `text` the match is. */ from: number; to: number };
+
+/**
+ * Lines of the project's files that hold some words, whatever the letters' case.
+ * `#name` finds a tag, in the words of documents and in their `tags` property.
+ */
+export function search(words: string, project: Project, limit = 300): Found[] {
+  const wanted = words.trim().toLowerCase();
+  if (wanted === '') return [];
+  const found: Found[] = [];
+  const tag = /^#[a-z][\w/-]*$/i.test(wanted) ? wanted.slice(1) : null;
+  for (const path of project.paths().sort()) {
+    const text = project.text(path) ?? '';
+    if (tag !== null) {
+      if (project.format(path) !== 'markdown') continue;
+      const lineAt = (at: number): Found => {
+        const start = text.lastIndexOf('\n', at - 1) + 1;
+        const end = text.indexOf('\n', at);
+        const line = text.slice(start, end < 0 ? text.length : end);
+        return { path, at, line: text.slice(0, at).split('\n').length, text: line, from: at - start, to: Math.min(line.length, at - start + tag.length + 1) };
+      };
+      const listed = frontmatter(text).properties.find((property) => property.name === 'tags');
+      if (listed && (listed.list ?? String(listed.value ?? '').split(/[\s,]+/)).some((name) => name.replace(/^#/, '').toLowerCase() === tag)) found.push({ ...lineAt(listed.from), from: 0, to: 0 });
+      for (const entry of tagsIn(text)) if (entry.name.toLowerCase() === tag) found.push(lineAt(entry.from));
+    } else {
+      const lower = text.toLowerCase();
+      for (let at = lower.indexOf(wanted); at >= 0 && found.length < limit; at = lower.indexOf(wanted, at + wanted.length)) {
+        const start = text.lastIndexOf('\n', at - 1) + 1;
+        const end = text.indexOf('\n', at);
+        found.push({ path, at, line: text.slice(0, at).split('\n').length, text: text.slice(start, end < 0 ? text.length : end), from: at - start, to: at - start + wanted.length });
+      }
+    }
+    if (found.length >= limit) break;
+  }
+  return found;
+}

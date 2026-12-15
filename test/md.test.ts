@@ -1,7 +1,7 @@
 // Markdown documents: properties, links, renames, values and queries.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { backlinks, candidates, expressionsIn, fencesIn, frontmatter, headingsIn, linkProblems, linksIn, namesFor, placeOf, query, resolve, retarget, show, tagsOf, tasksIn, twoHomes, wikiName, type Format, type Project } from '../shared/md.ts';
+import { backlinks, candidates, expressionsIn, fencesIn, frontmatter, headingsIn, linkProblems, linksIn, namesFor, placeOf, query, resolve, retarget, search, show, tagsOf, tasksIn, twoHomes, wikiName, type Format, type Project } from '../shared/md.ts';
 import { applyEdit } from '../shared/csv.ts';
 import { int, toText } from '../shared/talk-expr.ts';
 
@@ -136,4 +136,14 @@ test('md: a stat kept both in a table and in a document about one of its rows is
   const files = { ...FILES, 'docs/maul.md': '---\nitem: maul\ndamage: 13\nlore: heavy\n---\n' };
   assert.deepEqual(twoHomes('docs/maul.md', files['docs/maul.md'], project(files)).map((p) => p.message), ['damage is also a column of data/items.csv. Keep it in one place, and show the table\'s value here with {{ }}.']);
   assert.deepEqual(twoHomes('docs/enemies/slime.md', FILES['docs/enemies/slime.md'], project()), []);
+});
+
+test('md: search finds words in any file, and a tag in documents', () => {
+  assert.deepEqual(search('MAUL', project()).map((f) => [f.path, f.line, f.text.slice(f.from, f.to)]), [
+    ['data/items.csv', 3, 'maul'], ['data/items.csv', 3, 'Maul'], ['docs/Combat.md', 3, 'maul'], ['docs/Combat.md', 12, 'maul'], ['docs/GDD.md', 3, 'maul'], ['docs/GDD.md', 3, 'maul'], ['docs/GDD.md', 10, 'maul'],
+  ]);
+  assert.deepEqual(search('#core', project()).map((f) => [f.path, f.line]), [['docs/Combat.md', 4], ['docs/enemies/bat.md', 4]]);
+  assert.deepEqual(search('#balance', project()).map((f) => [f.path, f.text.slice(f.from, f.to)]), [['docs/Combat.md', '#balance'], ['docs/b/Notes.md', '#balance']]);
+  assert.deepEqual(search('  ', project()), []);
+  assert.equal(search('a', project(), 5).length, 5);
 });

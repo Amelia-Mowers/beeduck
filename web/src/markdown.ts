@@ -20,6 +20,8 @@ export type Host = {
   project: Project;
   /** Go to a file of the project, and a place in it. */
   open(path: string, anchor: string): void;
+  /** Look for words, or a #tag, across the project. */
+  search?(words: string): void;
 };
 
 const hostFacet = Facet.define<Host, Host | null>({ combine: (values) => values[0] ?? null });
@@ -404,6 +406,8 @@ const clicks = EditorView.domEventHandlers({
     const target = event.target as HTMLElement;
     const link = target.closest<HTMLElement>('.md-link[data-href]');
     if (link) { event.preventDefault(); follow(view, link.dataset.href ?? ''); return true; }
+    const tag = target.closest<HTMLElement>('.md-visual .md-tag[data-tag]');
+    if (tag && host.search && (event.ctrlKey || event.metaKey || !view.hasFocus)) { event.preventDefault(); host.search(`#${tag.dataset.tag}`); return true; }
     // With Ctrl or Cmd held, a link is followed from its text as written too.
     if (!(event.ctrlKey || event.metaKey)) return false;
     const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
@@ -430,14 +434,19 @@ function complete(context: CompletionContext): CompletionResult | null {
   if (open >= 0 && !before.slice(open).includes(']]')) {
     const typed = before.slice(open + 2);
     if (typed.includes('|')) return null;
-    const closes = after.startsWith(']]') ? '' : ']]';
+    void after;
+    /** Write the name and leave the cursor after the closing brackets, whether or not they are there already. */
+    const finish = (name: string) => (view: EditorView, _completion: Completion, from: number, to: number): void => {
+      const closed = view.state.sliceDoc(to, to + 2) === ']]';
+      view.dispatch({ changes: { from, to, insert: closed ? name : `${name}]]` }, selection: { anchor: from + name.length + 2 }, userEvent: 'input.complete' });
+    };
     const hash = typed.indexOf('#');
     const paths = host.project.paths();
     if (hash < 0) {
       const wanted = typed.toLowerCase();
       const options: Completion[] = paths.filter((path) => path !== host.path && path.toLowerCase().includes(wanted)).slice(0, 80).map((path) => {
         const name = wikiName(path, paths);
-        return { label: name, detail: path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '', type: 'text', apply: `${/\.md$/i.test(path) || !name.includes('.') ? name : name}${closes}`, boost: path.toLowerCase().endsWith(`${wanted}.md`) ? 2 : 0 };
+        return { label: name, detail: path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '', type: 'text', apply: finish(name), boost: path.toLowerCase().endsWith(`${wanted}.md`) ? 2 : 0 };
       });
       return { from: at.from + open + 2, options, filter: false };
     }
@@ -449,7 +458,7 @@ function complete(context: CompletionContext): CompletionResult | null {
     const options: Completion[] = placesIn(whole, host.project.format(path)).map((place) => {
       const end = whole.indexOf('\n', place.at);
       const words = place.kind === 'line' ? whole.slice(place.at, end < 0 ? whole.length : end).replace(/^\s*(?:-\s+)?\[[a-z0-9]{6}\]\s*/, '') : place.kind;
-      return { label: place.name, detail: words.length > 60 ? `${words.slice(0, 60)}…` : words, type: 'text', apply: `${place.name}${closes}` };
+      return { label: place.name, detail: words.length > 60 ? `${words.slice(0, 60)}…` : words, type: 'text', apply: finish(place.name) };
     }).filter((option) => `${option.label} ${option.detail}`.toLowerCase().includes(wanted)).slice(0, 80);
     return { from: at.from + open + 2 + hash + 1, options, filter: false };
   }

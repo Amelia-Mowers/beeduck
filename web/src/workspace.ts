@@ -14,7 +14,7 @@ import { cleanType, cleanTypes, DEFAULT_TYPES, takenLive, typeFor, validPattern,
 import { dataProblems } from './checks.ts';
 import { gamesAt, talk, talkProblems, valueButton, worldIs } from './talk.ts';
 import { markdownEditor, mdProblems, projectChanged, setVisual, type Host as MarkdownHost } from './markdown.ts';
-import { placeOf, retarget, type Project as MarkdownProject } from '../../shared/md.ts';
+import { backlinks, headingsIn, linksIn, placeOf, resolve as resolveLink, retarget, search, tagsOf, type Project as MarkdownProject } from '../../shared/md.ts';
 import { parse as parseTalk, readLine, variableProblems, type NamedData, type Talk } from '../../shared/talk.ts';
 import { type Data, float, int, readData, type Value } from '../../shared/talk-expr.ts';
 import { Memory, Play, type Part } from '../../shared/talk-play.ts';
@@ -44,7 +44,7 @@ type ProjectInfo = {
 };
 type HistoryEntry = { version: number; authors: string[]; created_at: number; deleted: number };
 type Token = { id: number; label: string; created_at: number; last_used_at: number | null; holder: string | null; mine: number };
-type Tab = 'history' | 'snapshots' | 'types' | 'access';
+type Tab = 'search' | 'links' | 'history' | 'snapshots' | 'types' | 'access';
 type GrammarInfo = { id: string; name: string };
 /** What a game engine said about a file, from the server's compile reports. */
 type EngineDiagnostic = { range: { start: { line: number; character: number }; end: { line: number; character: number } }; severity: number; message: string };
@@ -321,7 +321,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       !sample && h('span', { class: 'sep', 'aria-hidden': 'true' }, '/'),
       projectTitle,
       status, !info.canEdit && h('span', { class: 'pill', title: 'You can read this project. The owner decides who can change it.' }, 'View only'), peers, h('span', { class: 'spacer' }),
-      tabButton('history', 'clock', 'History'), ...(sample?.controls ?? [tabButton('snapshots', 'tag', 'Snapshots'), tabButton('types', 'braces', 'File types'), tabButton('access', 'people', 'Access'),
+      tabButton('search', 'search', 'Search'), tabButton('links', 'link', 'Links'), tabButton('history', 'clock', 'History'), ...(sample?.controls ?? [tabButton('snapshots', 'tag', 'Snapshots'), tabButton('types', 'braces', 'File types'), tabButton('access', 'people', 'Access'),
       accountMenu(user)])),
     h('div', { class: 'scrim', onclick: () => drawer(false) }),
     tree,
@@ -358,7 +358,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
         if (sample) version = sample.save();
         else ({ project: { version } } = await api<ProjectInfo>('GET', `/projects/${projectId}`));
         showSaved();
-        if (tab === 'history') void renderPanel();
+        if (tab === 'history' || tab === 'links') void renderPanel();
         void checkReports();
       } catch { showSaved('Not saved yet. Will retry on the next edit.'); }
     }, 2600);
@@ -378,7 +378,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     filebar.hidden = banner.hidden = playBox.hidden = true;
     put(stage, h('div', { class: 'empty' }, ...content));
     renderTree();
-    if (tab === 'history') void renderPanel();
+    if (tab === 'history' || tab === 'links') void renderPanel();
   }
 
   function restingState(): void {
@@ -458,7 +458,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     drawer(false);
     renderTree();
     void checkReports();
-    if (tab === 'history') void renderPanel();
+    if (tab === 'history' || tab === 'links') void renderPanel();
     if (sample) {
       if (!playButton.hidden && !playing) startPlay();
       sample.opened(path);
@@ -686,7 +686,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     format: (path) => typeFor(path, settings()).format,
     names: () => new Map<string, Value | Data>([...startsNow(), ...dataNow()]),
   };
-  const markdownHost = (path: string): MarkdownHost => ({ path, project: asProject, open: (target, anchor) => openAt(target, anchor) });
+  const markdownHost = (path: string): MarkdownHost => ({ path, project: asProject, open: (target, anchor) => openAt(target, anchor), search: (words) => searchFor(words) });
 
   /** Open a file at a place in it: a heading, a dialogue line's key or a label, a row of a table. */
   function openAt(path: string, anchor: string): void {
@@ -706,6 +706,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
 
   /** Other files changed: what the open document shows of them may read differently now. */
   let docsTimer: ReturnType<typeof setTimeout> | undefined;
+  let panelTimer: ReturnType<typeof setTimeout> | undefined;
   doc.on('update', () => {
     clearTimeout(docsTimer);
     docsTimer = setTimeout(() => {
@@ -713,6 +714,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       view.dispatch({ effects: projectChanged.of(null) });
       relint(view);
     }, 400);
+    if (tab === 'links' || (tab === 'search' && searchWords.trim() !== '')) { clearTimeout(panelTimer); panelTimer = setTimeout(() => { if (tab === 'links') void renderPanel(); else if (tab === 'search') { const list = panel.querySelector<HTMLElement>('.found-list'); if (list) renderSearch(list); } }, 600); }
   });
 
   function renameFile(from: string, to: string): void {
@@ -899,8 +901,68 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     version = info.project.version;
   }
 
+  /** What is being looked for in the Search panel. */
+  let searchWords = '';
+  function renderSearch(list: HTMLElement): void {
+    const found = search(searchWords, asProject, 300);
+    const byFile = new Map<string, typeof found>();
+    for (const entry of found) byFile.set(entry.path, [...(byFile.get(entry.path) ?? []), entry]);
+    put(list,
+      searchWords.trim() !== '' && h('p', { class: 'note' }, found.length === 0 ? 'Nothing found.' : `${found.length >= 300 ? 'The first 300 places' : found.length === 1 ? '1 place' : `${found.length} places`} in ${byFile.size === 1 ? '1 file' : `${byFile.size} files`}.`),
+      ...[...byFile].map(([path, entries]) => h('div', { class: 'found' },
+        h('button', { type: 'button', class: 'found-file', onclick: () => openAt(path, '') }, path),
+        ...entries.slice(0, 40).map((entry) => {
+          const start = Math.max(0, entry.from - 30);
+          return h('button', { type: 'button', class: 'found-line', title: `Line ${entry.line}`, onclick: () => { if (narrow.matches) showTab(null); openAt(path, `@${entry.at}`); } },
+            h('span', { class: 'found-number' }, String(entry.line)),
+            h('span', {}, (start > 0 ? '…' : '') + entry.text.slice(start, entry.from), h('mark', {}, entry.text.slice(entry.from, entry.to)), entry.text.slice(entry.to, entry.to + 80)));
+        }))));
+  }
+  function searchFor(words: string): void {
+    searchWords = words;
+    if (tab === 'search') void renderPanel(); else showTab('search');
+  }
+
   async function renderPanel(): Promise<void> {
     const showing = tab;
+    if (showing === 'search') {
+      const list = h('div', { class: 'found-list' });
+      const input = h('input', { type: 'search', class: 'file-filter', value: searchWords, placeholder: 'Words, or #tag', 'aria-label': 'Search the project', autocomplete: 'off', spellcheck: 'false' });
+      input.addEventListener('input', () => { searchWords = input.value; renderSearch(list); });
+      panelFrame('Search', input, list);
+      renderSearch(list);
+      if (!narrow.matches || searchWords === '') input.focus();
+      return;
+    }
+    if (showing === 'links') {
+      const path = openPath;
+      if (!path) return panelFrame('Links', h('p', { class: 'note' }, 'Open a file to see its headings and what links to it.'));
+      const text = files.get(path)?.toString() ?? '';
+      const isDocument = typeFor(path, settings()).format === 'markdown';
+      const headings = isDocument ? headingsIn(text) : [];
+      const top = Math.min(6, ...headings.map((heading) => heading.level));
+      const from = backlinks(path, asProject);
+      const tags = isDocument ? tagsOf(text) : [];
+      const out = isDocument ? linksIn(text).filter((link) => link.target !== '') : [];
+      const paths = [...files.keys()];
+      return panelFrame('Links',
+        isDocument && h('h3', {}, 'Outline'),
+        isDocument && (headings.length ? h('div', { class: 'outline' }, ...headings.map((heading) =>
+          h('button', { type: 'button', class: 'outline-item', style: `padding-left: ${10 + (heading.level - top) * 14}px`, onclick: () => { if (narrow.matches) showTab(null); openAt(path, `@${heading.from}`); } }, heading.text || '(no words)')))
+          : h('p', { class: 'note' }, 'No headings. A line that starts with # is one.')),
+        h('h3', {}, 'Linked from'),
+        from.length ? h('div', { class: 'found-list' }, ...from.map((link) => h('button', { type: 'button', class: 'found-line', onclick: () => { if (narrow.matches) showTab(null); openAt(link.path, `@${link.from}`); } },
+          h('span', { class: 'found-number' }, link.path.slice(link.path.lastIndexOf('/') + 1).replace(/\.md$/, '')), h('span', {}, link.line.length > 120 ? `${link.line.slice(0, 120)}…` : link.line))))
+          : h('p', { class: 'note' }, `Nothing links here yet. In a document, type [[ and choose ${path.slice(path.lastIndexOf('/') + 1)}.`),
+        isDocument && out.length > 0 && h('h3', {}, 'Links to'),
+        isDocument && out.length > 0 && h('div', { class: 'found-list' }, ...[...new Map(out.map((link) => [`${link.target}#${link.anchor}`, link])).values()].map((link) => {
+          const target = resolveLink(link, path, paths);
+          return h('button', { type: 'button', class: `found-line${target === null ? ' broken' : ''}`, disabled: target === null, title: target ?? 'No such file', onclick: () => { if (narrow.matches) showTab(null); if (target !== null) openAt(target, link.anchor); } },
+            h('span', {}, link.target + (link.anchor ? ` › ${link.anchor}` : '')));
+        })),
+        tags.length > 0 && h('h3', {}, 'Tags'),
+        tags.length > 0 && h('div', { class: 'chips' }, ...tags.map((tag) => h('button', { type: 'button', class: 'chip', onclick: () => searchFor(`#${tag}`) }, `#${tag}`))));
+    }
     if (showing === 'history') {
       const path = openPath;
       if (!path) return panelFrame('History', h('p', { class: 'note' }, 'Open a file to see its earlier versions.'));

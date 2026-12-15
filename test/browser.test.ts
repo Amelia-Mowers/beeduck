@@ -806,3 +806,57 @@ test('browser: a document is drawn without its markup, shows live values, and it
   await mia.until(`location.hash.endsWith('/data/items.csv')`, 'the row\'s table to open');
   await mia.close();
 });
+
+test('browser: links are completed as they are typed, kept through a rename, and listed with the outline and a search', { skip }, async () => {
+  const made = await project('Linked', { ...GDD, 'docs/notes.md': '# Notes\n\nStart: \n', 'dialogue/intro.bdtalk': '~ start\n[k3f9x2] Old Marlow: Welcome, traveller.\n' });
+  const mia = await person('mia');
+  await mia.goto(`/app#/p/${made.id}/docs/notes.md`);
+  const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
+  const text = (selector: string): Promise<string[]> => mia.js(`[...document.querySelectorAll(${JSON.stringify(selector)})].map((e) => e.textContent)`);
+  await mia.until(`document.querySelector('.cm-editor.md-visual .md-h1')`, 'the notes');
+  await mia.js(`(() => { const view = document.querySelector('.cm-content'); view.focus(); const line = [...view.querySelectorAll('.cm-line')].find((l) => l.textContent.startsWith('Start:')); getSelection().collapse(line.firstChild, line.textContent.length); })()`);
+
+  // [[ offers the project's files by name; # then offers the places in the one chosen: here a line of dialogue, by its words.
+  await mia.type('[[comb');
+  await mia.until(`document.querySelector('.cm-tooltip-autocomplete li')?.textContent.includes('Combat')`, 'the file to be offered');
+  await pause(250); // a completion is not taken in the instant it appears
+  await mia.press('Enter');
+  await eventually(async () => assert.match(await made.text('docs/notes.md') ?? '', /Start: \[\[Combat\]\]/));
+  await mia.type(' [[intro#welc');
+  await mia.until(`document.querySelector('.cm-tooltip-autocomplete li')?.textContent.includes('Old Marlow: Welcome')`, 'the line of dialogue to be offered');
+  await pause(250);
+  await mia.press('Enter');
+  await eventually(async () => assert.match(await made.text('docs/notes.md') ?? '', /\[\[Combat\]\] \[\[intro#k3f9x2\]\]/));
+  await mia.type(' {{it');
+  await mia.until(`[...document.querySelectorAll('.cm-tooltip-autocomplete li')].some((li) => li.textContent.startsWith('items'))`, 'the data name to be offered');
+  await mia.press('Escape');
+
+  // The Links panel: the open file's headings, and every place that links to it.
+  await mia.goto(`/app#/p/${made.id}/docs/Combat.md`);
+  await mia.until(`document.querySelector('.crumb .leaf')?.textContent === 'Combat.md'`, 'the linked document');
+  await mia.click('.topbar .tool', 'Links');
+  await mia.until(`document.querySelector('.outline-item')`, 'the outline');
+  assert.deepEqual(await text('.outline-item'), ['Combat', 'Damage']);
+  assert.deepEqual((await text('.panel .found-line .found-number')).sort(), ['GDD', 'GDD', 'notes']);
+
+  // Renamed and moved, the file keeps its links: each document that named it now names it as it is.
+  await mia.click('.tree button', 'Rename or move docs/Combat.md');
+  await mia.until(`document.activeElement?.matches('.tree input')`, 'the name to be editable');
+  await mia.press('a', { control: true });
+  await mia.type('systems/Fighting.md');
+  await mia.press('Enter');
+  await eventually(async () => {
+    assert.match(await made.text('docs/notes.md') ?? '', /Start: \[\[Fighting\]\] \[\[intro#k3f9x2\]\]/);
+    assert.match(await made.text('docs/GDD.md') ?? '', /See \[\[Fighting\]\] and \[\[Fighting#Damage\|how damage works\]\]/);
+  });
+
+  // Search: words anywhere in the project, or a tag; a result opens the file at that line.
+  await mia.click('.topbar .tool', 'Search');
+  await mia.until(`document.activeElement?.matches('.panel input[type=search]')`, 'the search box');
+  await mia.type('traveller');
+  await mia.until(`document.querySelector('.panel .found-line mark')?.textContent === 'traveller'`, 'the line to be found');
+  assert.deepEqual(await text('.panel .found-file'), ['dialogue/intro.bdtalk']);
+  await mia.click('.panel .found-line');
+  await mia.until(`location.hash.endsWith('/dialogue/intro.bdtalk')`, 'the file with the words to open');
+  await mia.close();
+});
