@@ -140,7 +140,7 @@ export function createCore(db: Db, options: Options) {
   const lastWait = new Map<string, number>();
   // Other things a person asks of their own running game from the editor: go back a line, or set a variable.
   // A short queue each, in memory, for the same games a jump reaches. An older addon never asks for these.
-  type Ask = { seq: number; at: number; back?: true; set?: { name: string; value: boolean | number | string }; seen?: { key: string; on: boolean } };
+  type Ask = { seq: number; at: number; back?: true; set?: { name: string; value: boolean | number | string }; seen?: { key: string; on: boolean }; restart?: { path: string; section: string | null } };
   const asks = new Map<string, Ask[]>();
   const asksFor = (projectId: string, userId: number | null, seen: number | null): Ask[] => {
     if (userId === null || seen === null) return [];
@@ -930,15 +930,17 @@ export function createCore(db: Db, options: Options) {
 
       case 'POST projects/:id/ask': {
         // Any member, for their own games: it changes the game's own memory, and nothing in the project.
-        const { back, set, seen } = await readBody(request);
+        const { back, set, seen, restart } = await readBody(request);
+        const again = (restart as { path?: unknown; section?: unknown } | undefined) ?? {};
+        const restarting = typeof again.path === 'string' && validPath(again.path) && (again.section === null || (typeof again.section === 'string' && /^(?:[A-Za-z_][A-Za-z0-9_]{0,63})?$/.test(again.section)));
         const marked = (seen as { key?: unknown; on?: unknown } | undefined) ?? {};
         const marking = typeof marked.key === 'string' && validKey(marked.key) && typeof marked.on === 'boolean';
         const value = (set as { value?: unknown } | undefined)?.value;
         const name = (set as { name?: unknown } | undefined)?.name;
         const setting = typeof name === 'string' && /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(name) && (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value)) || (typeof value === 'string' && value.length <= 500));
-        if (back !== true && !setting && !marking) throw new HttpError(400, 'Ask a game to go back a line, to set a variable to a plain value, or to take a line as seen or not');
+        if (back !== true && !setting && !marking && !restarting) throw new HttpError(400, 'Ask a game to go back a line, to set a variable to a plain value, to take a line as seen or not, or to start its conversation again');
         const mine = (asks.get(`${project.id}/${user.id}`) ?? []).filter((ask) => Date.now() - ask.at <= JUMP_LASTS_MS).slice(-19);
-        mine.push({ seq: ++jumpSeq, at: Date.now(), ...(back === true ? { back: true as const } : setting ? { set: { name: name as string, value: value as boolean | number | string } } : { seen: { key: marked.key as string, on: marked.on as boolean } }) });
+        mine.push({ seq: ++jumpSeq, at: Date.now(), ...(back === true ? { back: true as const } : setting ? { set: { name: name as string, value: value as boolean | number | string } } : marking ? { seen: { key: marked.key as string, on: marked.on as boolean } } : { restart: { path: again.path as string, section: again.section as string | null } }) });
         asks.set(`${project.id}/${user.id}`, mine);
         const waitingNow = [...(waiting.get(project.id)?.values() ?? [])].filter((holder) => holder === user.id).length;
         const games = waitingNow || (Date.now() - (lastWait.get(`${project.id}/${user.id}`) ?? 0) < 10_000 ? 1 : 0);

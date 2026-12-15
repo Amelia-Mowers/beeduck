@@ -226,7 +226,7 @@ test('browser: a dialogue file is played in the editor with the project\'s varia
   // What asks the game is marked; what needs only variables is not. With nothing playing, no values are shown.
   await eventually(async () => assert.deepEqual(await text('.talk-game'), ['{{purse.max}}']));
   assert.deepEqual(await text('.talk-now'), []);
-  assert.ok(!(await mia.sees('.tool', '◀ Back game')));
+  assert.ok(!(await mia.sees('.talk-play:not([hidden])')));
   // The project's data is read by the name the file gives it: not the game's, and a row that is not there is marked.
   await eventually(async () => assert.deepEqual(await text('.cm-lintRange-error'), ['{{items.swrod.x}}']));
 
@@ -279,7 +279,15 @@ test('browser: a dialogue file is played in the editor with the project\'s varia
   const asked = async (): Promise<any[]> => (await (await fetch(`${server.base}/raw/${made.id}/wait?after=999999&ask=0`, { headers })).json()).asks ?? [];
   await mia.click('.talk-now .talk-value');
   await mia.type('25\n');
-  await mia.click('.filebar .tool', '◀ Back game');
+  // Game, beside Preview, shows the game in the same panel with the same controls: the two are never open together.
+  await mia.click('.filebar .tool', 'Game');
+  await mia.until(`document.querySelector('.talk-play-bar strong')?.textContent === 'Your game' && document.querySelector('.filebar .tool[aria-pressed="true"]')?.textContent === 'Game'`, 'the panel on the game');
+  await mia.until(`document.querySelector('.talk-play-text')?.textContent.includes('You have')`, 'the line the game is on');
+  assert.deepEqual(await text('.talk-play-var'), ['gold 4', 'met true']);
+  assert.deepEqual(await text('.talk-play-bar .tool'), ['◀ Back', 'Restart', 'Go here', 'Close']);
+  assert.equal(await mia.js(`[...document.querySelectorAll('.talk-play-bar .tool')].find((b) => b.textContent === 'Restart').disabled`), true, 'an addon that does not say what it has seen is not asked to start again');
+  if (process.env.BEEDUCK_SHOT_GAME) writeFileSync(process.env.BEEDUCK_SHOT_GAME, Buffer.from((await mia.send('Page.captureScreenshot')).data, 'base64'));
+  await mia.click('.talk-play-bar .tool', '◀ Back');
   await eventually(async () => assert.deepEqual((await asked()).map((ask) => ask.back ?? ask.set), [{ name: 'gold', value: 25 }, true]));
   // The other file declares met: its value shows there, and true and false swap with a click.
   await open(mia, made.id, 'dialogue/flags.bdtalk');
@@ -290,7 +298,7 @@ test('browser: a dialogue file is played in the editor with the project\'s varia
 });
 
 test('browser: what is marked once says whether it has been seen, in the preview and in a running game, and can be told otherwise', { skip }, async () => {
-  const made = await project('Once', { 'talk.bdtalk': 'Guard: Welcome. [once]\nonce\n    Guard: Sit down.\nGuard: Well?\n- Again. [once]\n    Guard: No.\n' });
+  const made = await project('Once', { 'talk.bdtalk': 'Guard: Welcome. [once]\nonce\n    Guard: Sit down.\nGuard: Well?\n- Again. [once]\n    Guard: No.\n~ later [entry]\nGuard: Later.\n' });
   const mia = await person('mia');
   await open(mia, made.id, 'talk.bdtalk');
   await eventually(() => assert.match(made.text('talk.bdtalk') ?? '', /\[[a-z0-9]{6}\] - Again/));
@@ -306,6 +314,12 @@ test('browser: what is marked once says whether it has been seen, in the preview
   await mia.click('.talk-play-choices button', 'Continue');
   await mia.until(`document.querySelector('.talk-play-text')?.textContent.startsWith('Well?')`, 'the line after the block');
   if (process.env.BEEDUCK_SHOT_ONCE) writeFileSync(process.env.BEEDUCK_SHOT_ONCE, Buffer.from((await mia.send('Page.captureScreenshot')).data, 'base64'));
+  // The file marks a place to start from, so Restart asks where: the start of the file, or there.
+  await mia.click('.talk-play-bar .tool', 'Restart ▾');
+  assert.deepEqual(await mia.js(`[...document.querySelectorAll('.talk-starts .tool')].map((b) => b.textContent)`), ['The start of the file', 'later']);
+  await mia.click('.talk-starts .tool', 'later');
+  await mia.until(`document.querySelector('.talk-play-text')?.textContent.startsWith('Later.')`, 'the preview started at the entry');
+  await eventually(async () => assert.deepEqual(await states(), ['not seen', 'not seen', 'not seen']));
   await mia.click('.talk-play-bar .tool', 'Close');
   await eventually(async () => assert.deepEqual(await states(), []));
 
@@ -316,6 +330,12 @@ test('browser: what is marked once says whether it has been seen, in the preview
   await mia.click('.talk-seen .talk-value', 'seen');
   const asked = async (): Promise<any[]> => (await (await fetch(`${server.base}/raw/${made.id}/wait?after=999999&ask=0`, { headers })).json()).asks ?? [];
   await eventually(async () => assert.deepEqual((await asked()).map((ask) => ask.seen), [{ key: keyOf('Guard: Welcome'), on: false }]));
+  // The game is asked to start again: as it started, at the start of the file, or at a place the file marks.
+  await mia.click('.filebar .tool', 'Game');
+  await mia.click('.talk-play-bar .tool', 'Restart ▾');
+  assert.deepEqual(await mia.js(`[...document.querySelectorAll('.talk-starts .tool')].map((b) => b.textContent)`), ['As the game started it', 'The start of the file', 'later']);
+  await mia.click('.talk-starts .tool', 'later');
+  await eventually(async () => assert.deepEqual((await asked()).at(-1)?.restart, { path: 'talk.bdtalk', section: 'later' }));
   await clean();
 });
 
@@ -361,13 +381,15 @@ test('browser: dialogue keys stay out of sight while lines are written, split, e
   await mia.type('\n=> nowhere');
   await mia.until(`document.querySelector('.cm-lintRange-error, .cm-lint-marker-error')`, 'the bad jump to be marked');
 
-  // "Jump game here" is offered in a dialogue file and nowhere else, and says so when no game of this person's is running.
-  assert.ok(await mia.sees('button.tool', 'Jump game here'));
+  // Game is offered in a dialogue file and nowhere else, and says so when no game of this person's is running.
+  await mia.click('.filebar .tool', 'Game');
+  await mia.until(`document.querySelector('.talk-play-end')?.textContent.includes('No game of yours is running')`, 'the panel to say no game is running');
   await mia.caretAfter('Mind the slimes.');
-  await mia.click('button.tool', 'Jump game here');
+  await mia.press('Enter', { control: true });
   await mia.until(`document.querySelector('.toasts')?.textContent.includes('No game of yours is listening')`, 'the answer that no game is listening');
   await open(mia, made.id, 'data/enemies.json');
-  assert.ok(!(await mia.sees('button.tool', 'Jump game here')));
+  assert.ok(!(await mia.sees('.filebar .tool', 'Game')));
+  assert.ok(!(await mia.sees('.talk-play:not([hidden])')));
   await clean();
 });
 

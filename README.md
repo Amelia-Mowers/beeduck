@@ -610,7 +610,9 @@ Guard: [#stern] Halt. You have {{player.gold}} gold.
 
 - A choice's `[if …]` says when it may be taken: when false the game still gets
   the choice, with `allowed` false. `[show_if …]` leaves a choice out.
-- Jump to line: "Jump game here" in the editor (`POST /api/projects/:id/jump`)
+- The Game panel in the editor (beside Preview, never open with it) drives the
+  asker's own game: Go here (`POST /api/projects/:id/jump`), Back, Restart and
+  setting values (`POST /api/projects/:id/ask`: `back`, `restart`, `set`, `seen`)
   sends the asker's own running game to the line under the cursor. The request
   rides on the answer to the game's wait for changes, and goes only to games
   reading with a read token of that person's own.

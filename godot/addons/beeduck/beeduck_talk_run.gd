@@ -224,6 +224,34 @@ func jump_to(key: String) -> bool:
 	return true
 
 
+## Start the conversation again: where it started, or at [param section] (a label or section
+## of its file; "" is the start of the file). Its temp variables start again, the values it
+## was started with go back in, and the lines it showed are forgotten: there is no going back
+## past this. False, and nothing happens, if it is over, a slow [code]$>[/code] is in the
+## middle of running, or there is no such place.
+func restart(section: Variant = null) -> bool:
+	if finished or _busy:
+		return false
+	var from: String = section if section is String else _start_section
+	var start: Variant = _aim(talk.path, from)
+	if start is String:
+		problem.emit(start)
+		return false
+	if not _begun:
+		_begun = true
+		talk._runs.append(weakref(self))
+		BeeDuckTalk.memory.changed.connect(_on_memory)
+	_leave()
+	_carried = ""
+	_stack.clear()
+	_history.clear()
+	BeeDuckTalk.memory.restart(_program["temps"])
+	for name: String in _start_values:
+		BeeDuckTalk.memory.set_value(name, _start_values[name])
+	_go(start)
+	return true
+
+
 ## The conversation is leaving the line on screen: going back to it puts the variables
 ## back as they are now, so what changed while it was showing is kept.
 func _leave() -> void:

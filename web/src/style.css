@@ -309,6 +309,8 @@ button.link { display: inline; min-height: 0; padding: 0; border: 0; background:
 .talk-play { flex: 0 1 auto; max-height: 46%; overflow: auto; border-top: 1px solid var(--line); background: var(--bg); display: flex; flex-direction: column; }
 .talk-play-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 14px; border-bottom: 1px solid var(--line); font-size: 13px; }
 .talk-play-about { color: var(--muted); font-size: 12px; }
+.talk-starts { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
+.talk-starts .tool { text-align: left; font-family: var(--mono); font-size: 12.5px; }
 .talk-play-line, .talk-play-end { margin: 0; padding: 12px 14px 4px; max-width: 46rem; }
 .talk-play-end { color: var(--muted); padding-bottom: 12px; }
 .talk-play-speaker { font-weight: 700; font-size: 13px; margin-bottom: 2px; }

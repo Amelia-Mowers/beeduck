@@ -21,14 +21,14 @@ import { mountView } from './view.ts';
 import { STARTER as VIEW_STARTER } from '../../shared/view.ts';
 import { STARTER as BOARD_STARTER } from '../../shared/board.ts';
 import { backlinks, headingsIn, linksIn, placeOf, resolve as resolveLink, retarget, search, tagsOf, type Project as MarkdownProject } from '../../shared/md.ts';
-import { importProblems, labelsOf, parse as parseTalk, readLine, variableProblems, type NamedData, type Talk } from '../../shared/talk.ts';
+import { entriesOf, importProblems, labelsOf, parse as parseTalk, readLine, variableProblems, type NamedData, type Talk } from '../../shared/talk.ts';
 import { type Data, float, int, readData, type Value } from '../../shared/talk-expr.ts';
 import { Memory, Play, type Part } from '../../shared/talk-play.ts';
 import { mountGrid, type Grid } from './grid.ts';
 import { fitsTable, MAX_TABLE_CELLS, readCsv } from '../../shared/csv.ts';
 import { loadGrammar, syntax, syntaxErrorsIn, type Reader } from './syntax.ts';
 import { accountMenu, api, ApiError, colorFor, fileHash, PATH_RULES, validPath, type User } from './shared.ts';
-import { confirmButton, copyText, errorMessage, h, icon, iconButton, inlineForm, put, timeAgo, toast } from './ui.ts';
+import { confirmButton, copyText, errorMessage, h, icon, iconButton, inlineForm, menuButton, put, timeAgo, toast } from './ui.ts';
 import { editorTheme } from './themes.ts';
 import { lightFor } from '../../shared/presence.ts';
 import { megabytes, type Limits } from '../../shared/plans.ts';
@@ -290,8 +290,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     else fileTypes.set(openPath, typePick.value);
   } });
   const gamePill = h('span', { class: 'pill', hidden: true });
-  // In a dialogue file: send your own running game to the line the cursor is on.
-  const jumpButton = h('button', { type: 'button', class: 'tool', hidden: true, title: 'Take your running game to the line the cursor is on (Ctrl+Enter)', onclick: () => void jumpGame() }, 'Jump game here');
+  /** Send your own running game to the line the cursor is on. */
   async function jumpGame(): Promise<void> {
     if (!view || !openPath) return;
     // The line the cursor is on, or the nearest line of dialogue above it.
@@ -330,15 +329,16 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       button.setAttribute('aria-pressed', String(button.dataset.view === pressed));
     }
   }
-  // In a dialogue file: send your own running game back to the line it showed before.
-  const backButton = h('button', { type: 'button', class: 'tool', hidden: true, title: 'Take your running game back to the line before. Changes to variables since then are taken back too; what $> lines did to the game is not.', onclick: () => void askGame({ back: true }) }, '◀ Back game');
-  async function askGame(body: { back: true } | { set: { name: string; value: boolean | number | string } } | { seen: { key: string; on: boolean } }): Promise<void> {
+  async function askGame(body: { back: true } | { set: { name: string; value: boolean | number | string } } | { seen: { key: string; on: boolean } } | { restart: { path: string; section: string | null } }): Promise<void> {
     try {
       const { games } = await api<{ games: number }>('POST', `/projects/${info.project.id}/ask`, body);
       if (games === 0) toast('No game of yours is listening any more.', { error: true });
     } catch (error) { toast(error instanceof Error ? error.message : 'The game could not be reached.', { error: true }); }
   }
-  const playButton = h('button', { type: 'button', class: 'tool', hidden: true, 'aria-pressed': 'false', title: 'Play this file here, without the game', onclick: () => { if (playing) stopPlay(); else startPlay(); } }, 'Preview');
+  // A dialogue file is played in one of two places, never both at once: here, without the game, or in your own running game.
+  let gameMode = false;
+  const playButton = h('button', { type: 'button', class: 'tool', hidden: true, 'aria-pressed': 'false', title: 'Play this file here, without the game', onclick: () => { if (playing) stopPlay(); else { gameMode = false; startPlay(); } } }, 'Preview');
+  const gameButton = h('button', { type: 'button', class: 'tool', hidden: true, 'aria-pressed': 'false', title: 'Drive your own running game from here: go to a line, go back, start again, change what it holds', onclick: () => { if (gameMode) stopPlay(); else { playing = null; gameMode = true; renderPlay(); } } }, 'Game');
   /** Where links and search results were followed from, latest last, so one press goes back there. */
   const trail: { path: string; at: number }[] = [];
   const returnButton = h('button', { type: 'button', class: 'tool return', hidden: true, onclick: () => goBack() });
@@ -363,7 +363,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   root.addEventListener('keydown', (event) => { if (event.altKey && event.key === 'ArrowLeft' && !event.ctrlKey && !event.metaKey && trail.length && goBack()) event.preventDefault(); });
   const filebar = h('div', { class: 'filebar', hidden: true },
     h('div', { class: 'file-state' }, returnButton, crumb, h('span', { class: 'spacer' }), gamePill, saved),
-    h('div', { class: 'file-actions' }, playButton, backButton, jumpButton, viewPick, !sample && typePick));
+    h('div', { class: 'file-actions' }, playButton, gameButton, viewPick, !sample && typePick));
   const banner = h('div', { class: 'notice', hidden: true });
   /** What the game said is wrong with the open file, in words, where a phone or a table can show it too. */
   const gameSays = h('div', { class: 'game-says', role: 'status', hidden: true });
@@ -466,7 +466,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     grid?.destroy();
     grid = null;
     put(stage);
-    view = new EditorView({ parent: stage, state: EditorState.create({ doc: text, extensions: [keymap.of([{ key: 'Mod-Enter', run: () => { if (sample && !playButton.hidden && !previewing) { startPlay(true); return true; } if (jumpButton.hidden) return false; void jumpGame(); return true; } }]), basicSetup, EditorView.contentAttributes.of({ 'aria-label': openPath ?? 'File editor' }), keymap.of([indentWithTab]), editorTheme, EditorView.lineWrapping, ...extensions] }) });
+    view = new EditorView({ parent: stage, state: EditorState.create({ doc: text, extensions: [keymap.of([{ key: 'Mod-Enter', run: () => { if ((sample || playing) && !playButton.hidden && !previewing) { startPlay(true); return true; } if (gameButton.hidden) return false; void jumpGame(); return true; } }]), basicSetup, EditorView.contentAttributes.of({ 'aria-label': openPath ?? 'File editor' }), keymap.of([indentWithTab]), editorTheme, EditorView.lineWrapping, ...extensions] }) });
     showGames();
     showWorld();
   }
@@ -481,14 +481,14 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     const type = typeFor(path, settings());
     const extensions = await languageFor(type, () => engineMarks, (content) => shapeProblems(path, content), { host: markdownHost(path), visual: !mdAsText });
     if (turn !== opening) return;
-    if (playing && openPath !== path) { playing = null; playBox.hidden = true; playButton.setAttribute('aria-pressed', 'false'); }
+    if (playing && openPath !== path) { playing = null; playBox.hidden = !gameMode; playButton.setAttribute('aria-pressed', 'false'); }
     openPath = path;
     openType = JSON.stringify(type);
     engineMarks = [];
     checkedText = null;
     gamePill.hidden = gameSays.hidden = true;
     renderTypePick();
-    playButton.disabled = jumpButton.disabled = false;
+    playButton.disabled = gameButton.disabled = false;
     previewing = null;
     banner.hidden = true;
     filebar.hidden = false;
@@ -568,7 +568,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     const extensions = await languageFor(typeFor(path, settings()));
     if (openPath !== path) return;
     if (playing) stopPlay();
-    playButton.disabled = jumpButton.disabled = true;
+    playButton.disabled = gameButton.disabled = true;
     previewing = entry;
     previewedSince = since;
     engineMarks = [];
@@ -718,8 +718,9 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     typePick.value = chosen;
     typePick.disabled = !info.canEdit;
     playButton.hidden = typeFor(openPath, { types, overrides }).format !== 'talk';
-    jumpButton.hidden = !!sample || playButton.hidden;
+    gameButton.hidden = !!sample || playButton.hidden;
     if (playButton.hidden && playing) stopPlay();
+    else if (gameMode) renderPlay();
     showWorld();
   }
 
@@ -1478,25 +1479,31 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     return null;
   }
 
+  /** What a running game says its variables hold. The game says a number; whether it is whole is how the variable was declared. */
+  function gameValues(game: { vars?: Record<string, boolean | number | string> }): Map<string, Value> {
+    const starts = startsNow();
+    const held = new Map<string, Value>();
+    for (const [name, value] of Object.entries(game.vars ?? {})) {
+      const start = starts.get(name);
+      held.set(name, typeof value !== 'number' ? value : (start !== undefined && typeof start === 'object' && !start.int) || !Number.isInteger(value) ? float(value) : int(value));
+    }
+    return held;
+  }
+  const setInGame = (name: string, value: Value): void => void askGame({ set: { name, value: typeof value === 'object' ? value.n : value } });
+
   /** Tell the open editor what the variables hold: in the preview while one is playing here, otherwise in this person's running game. */
   function showWorld(): void {
     const isTalk = !!openPath && typeFor(openPath, settings()).format === 'talk';
     const game = isTalk ? myGame() : null;
-    backButton.hidden = !isTalk || game?.back !== true;
     if (!view || !isTalk) return;
     const starts = startsNow();
     let values: { where: string; of: Map<string, Value>; set: (name: string, value: Value) => void; seen?: Set<string>; see?: (key: string, on: boolean) => void } | null = null;
     if (playing) values = { where: 'the preview', of: new Map(playMemory.values), set: (name, value) => { playMemory.set(name, value); playing?.refresh(); renderPlay(); },
       seen: new Set(playMemory.seen), see: (key, on) => { playMemory.setSeen(key, on); playing?.refresh(); renderPlay(); } };
     else if (game && (game.vars || Array.isArray(game.seen))) {
-      // The game says a number; whether it is whole is how the variable was declared.
-      const held = new Map<string, Value>();
-      for (const [name, value] of Object.entries(game.vars ?? {})) {
-        const start = starts.get(name);
-        held.set(name, typeof value !== 'number' ? value : (start !== undefined && typeof start === 'object' && !start.int) || !Number.isInteger(value) ? float(value) : int(value));
-      }
+      const held = gameValues(game);
       // A game with an addon from before 0.6 does not say what it has seen, and is not asked to change it.
-      values = { where: 'your running game', of: held, set: (name, value) => void askGame({ set: { name, value: typeof value === 'object' ? value.n : value } }),
+      values = { where: 'your running game', of: held, set: setInGame,
         ...(Array.isArray(game.seen) ? { seen: new Set(game.seen), see: (key: string, on: boolean) => void askGame({ seen: { key, on } }) } : {}) };
     }
     const data = dataNow();
@@ -1524,7 +1531,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     const text = files.get(path);
     return text instanceof Y.Text && typeFor(path, settings()).format === 'talk' ? parseTalk(text.toString()) : null;
   }
-  function startPlay(fromCursor = false): void {
+  function startPlay(fromCursor = false, section = ''): void {
     if (!view || !openPath) return;
     playMemory.declare(startsNow());
     playMemory.watched = new Set([...parsed.values()].flatMap((entry) => entry.talk.watched));
@@ -1538,11 +1545,12 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
         key = readLine(line.text, n - 1, line.from).key;
       }
     }
-    if (!key || !playing.jumpTo(key)) playing.begin();
+    if (!key || !playing.jumpTo(key)) playing.begin(section);
     renderPlay();
   }
   function stopPlay(): void {
     playing = null;
+    gameMode = false;
     renderPlay();
   }
   /** The open file or another dialogue file changed: the preview takes the new text and keeps its place. */
@@ -1575,11 +1583,55 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     view.dispatch({ selection: { anchor: at.to }, scrollIntoView: true });
     view.focus();
   }
+  /**
+   * Restart, in the preview or the game: at once if the file marks no places to start from, otherwise
+   * a list to choose from, the start of the file among them.
+   */
+  function restartControl(title: string, disabled: boolean, first: [string, string | null][], run: (section: string | null) => void): HTMLElement {
+    const entries = view ? entriesOf(parseTalk(view.state.doc.toString())) : [];
+    if (entries.length === 0 || disabled) return h('button', { type: 'button', class: 'tool', title, disabled, onclick: () => run(first[0][1]) }, 'Restart');
+    const trigger = h('button', { type: 'button', class: 'tool', title, 'aria-haspopup': 'true', 'aria-expanded': 'false' }, 'Restart ▾');
+    return menuButton(trigger, (close) => [h('div', { class: 'menu-legend' }, 'Start again from'), h('div', { class: 'talk-starts' },
+      ...[...first, ...entries.map((name): [string, string] => [name, name])].map(([label, section]) => h('button', { type: 'button', class: 'tool', onclick: () => { close(); run(section); } }, label)))]);
+  }
   function renderPlay(): void {
-    playBox.hidden = !playing;
+    const isTalk = !!openPath && !playButton.hidden;
+    playBox.hidden = !playing && !(gameMode && isTalk);
+    playBox.setAttribute('aria-label', gameMode ? 'Game' : 'Preview');
     playButton.setAttribute('aria-pressed', String(!!playing));
+    gameButton.setAttribute('aria-pressed', String(gameMode));
     showWorld();
     showGames();
+    if (playBox.hidden) return;
+    // The same controls whichever is playing: only where they act differs. Preview and Game, above the file, switch between them.
+    if (gameMode) {
+      const game = myGame();
+      const talking = !!game && game.key !== '';
+      const current = talking && view ? (game.path === openPath ? parseTalk(view.state.doc.toString()) : talkAt(game.path)) : null;
+      const on = current?.lines.find((entry) => entry.key === game!.key) ?? null;
+      const held = game ? gameValues(game) : new Map<string, Value>();
+      // Starting again is asked of the addon from 0.6 on, which is the one that says what it has seen.
+      const canRestart = talking && Array.isArray(game.seen);
+      put(playBox,
+        h('div', { class: 'talk-play-bar' },
+          h('strong', {}, 'Your game'),
+          h('span', { class: 'talk-play-about' }, 'What you do here happens in your running game, with everything $> lines do. Lines are gone on from, and choices taken, in the game.'),
+          h('span', { class: 'spacer' }),
+          h('button', { type: 'button', class: 'tool', disabled: game?.back !== true, title: 'Take your running game back to the line before. Changes to variables since then are taken back too; what $> lines did to the game is not.', onclick: () => void askGame({ back: true }) }, '◀ Back'),
+          restartControl(!talking ? 'There is no conversation to start again' : canRestart ? 'Start the conversation in your game again. Variables marked temp start again; the others stay.' : 'Starting again from here needs version 0.6 of the addon', !canRestart,
+            [['As the game started it', null], ...(game?.path === openPath ? [['The start of the file', ''] as [string, string]] : [])], (section) => void askGame({ restart: { path: openPath!, section } })),
+          h('button', { type: 'button', class: 'tool', disabled: !game, title: 'Take your running game to the line the cursor is on (Ctrl+Enter)', onclick: () => void jumpGame() }, 'Go here'),
+          h('button', { type: 'button', class: 'tool', onclick: () => stopPlay() }, 'Close')),
+        !game ? h('p', { class: 'talk-play-end' }, 'No game of yours is running. Run the game with a read token marked as yours (Access, Read tokens): it shows up here by itself.')
+          : !talking ? h('p', { class: 'talk-play-end' }, 'Your game is running, with no conversation open.')
+          : h('div', { class: 'talk-play-line' },
+              on?.speaker && h('div', { class: 'talk-play-speaker' }, on.speaker),
+              h('p', { class: 'talk-play-text' }, on ? (on.kind === 'choice' ? `- ${on.text ?? ''}` : on.text ?? '') : 'A line that is not in the file as it is now.'),
+              game.path !== openPath && h('p', { class: 'talk-play-about' }, h('button', { type: 'button', class: 'tool', onclick: () => openAt(game.path, game.key) }, `In ${game.path} →`))),
+        held.size > 0 && h('div', { class: 'talk-play-vars' },
+          ...[...held].sort(([a], [b]) => a.localeCompare(b)).map(([name, value]) => h('span', { class: 'talk-play-var' }, `${name} `, valueButton(name, value, 'your running game', (next) => setInGame(name, next))))));
+      return;
+    }
     if (!playing) return;
     const play = playing;
     const step = (act: () => unknown) => (): void => { act(); renderPlay(); };
@@ -1593,8 +1645,8 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
         h('span', { class: 'talk-play-about' }, 'Played here with the project\'s variables and no game. Lines that talk to the game ($>) are skipped.'),
         h('span', { class: 'spacer' }),
         h('button', { type: 'button', class: 'tool', disabled: !play.canGoBack, title: 'The line before, with changes to variables since then taken back', onclick: step(() => play.back()) }, '◀ Back'),
-        h('button', { type: 'button', class: 'tool', title: 'From the start, with every variable at its starting value', onclick: () => startPlay() }, 'Restart'),
-        h('button', { type: 'button', class: 'tool', title: 'Start at the line the cursor is on, keeping the variables as they are', onclick: () => startPlay(true) }, 'From cursor'),
+        restartControl('Start again, with every variable at its starting value', false, [['The start of the file', '']], (section) => startPlay(false, section ?? '')),
+        h('button', { type: 'button', class: 'tool', title: 'Go to the line the cursor is on, keeping the variables as they are (Ctrl+Enter)', onclick: () => startPlay(true) }, 'Go here'),
         h('button', { type: 'button', class: 'tool', onclick: () => stopPlay() }, 'Close')),
       line
         ? h('div', { class: 'talk-play-line' },
@@ -1616,6 +1668,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     // an editor cannot be changed while it is updating. Doing so made it switch caret sharing off.
     queueMicrotask(showGames);
     queueMicrotask(showWorld);
+    queueMicrotask(() => { if (gameMode) renderPlay(); });
     const names = new Set<string>();
     for (const [clientId, state] of awareness.getStates()) {
       if (clientId !== doc.clientID && state.user?.name) names.add(state.user.name);

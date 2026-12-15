@@ -73,7 +73,7 @@ func _process(_delta: float) -> void:
       <tr><td><code>BeeDuck.register_name(name, object)</code></td><td>Lets every conversation use a node, object or Dictionary by that name: <code>{{main.score}}</code>, <code>$&gt; main.shake()</code>. See <a href="/docs/dialogue#names">Giving dialogue your game’s objects</a>.</td></tr>
       <tr><td><code>BeeDuck.unregister_name(name)</code></td><td>Takes the name away again.</td></tr>
       <tr><td><code>BeeDuck.memory</code></td><td>The project’s variables, declared in dialogue files with <code>var</code>: <code>BeeDuck.memory.gold += 5</code>, a <code>changed(name, value)</code> signal, <code>save()</code> and <code>restore()</code>. See <a href="/docs/dialogue#variables">Variables</a>.</td></tr>
-      <tr><td><code>BeeDuck.jump_requested(path, key)</code></td><td>A signal: someone pressed <b>Jump game here</b> in the editor. See <a href="/docs/dialogue#live">Jump the game to a line</a>.</td></tr>
+      <tr><td><code>BeeDuck.jump_requested(path, key)</code></td><td>A signal: someone pressed <b>Go here</b> for the game in the editor. See <a href="/docs/dialogue#live">Jump the game to a line</a>.</td></tr>
     </table>
 
     <h2 id="sources">Where content comes from</h2>

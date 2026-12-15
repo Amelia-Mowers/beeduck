@@ -733,6 +733,14 @@ test('talk: variables declared in one file are used in another, shown to the edi
   await ask({ seen: { key: keyOf('Keeper: Only once'), on: false } });
   await helpers.eventually(() => { assert.deepEqual(client.games().mia?.seen, []); });
 
+  // Started again from the editor: the first line, and no going back past it.
+  await helpers.call(server.base, 'POST', `/api/projects/${projectId}/jump`, { cookie, body: { path, key: keyOf('Keeper: Now') } });
+  await helpers.eventually(() => { assert.equal(client.games().mia?.key, keyOf('Keeper: Now')); });
+  from = events.length;
+  await ask({ restart: { path, section: null } });
+  assert.equal((await seen('the first line, started again', talked('shown'), from)).text, 'You have 50.');
+  await helpers.eventually(() => { assert.equal(client.games().mia?.back, undefined); });
+
   // A new variable, declared while the game runs, is there at once.
   client.files.get('dialogue/flags.bdtalk')!.insert(0, 'var keys = 2\n');
   await helpers.eventually(() => { assert.equal(client.games().mia?.vars?.keys, 2); });

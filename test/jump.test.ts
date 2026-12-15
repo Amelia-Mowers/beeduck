@@ -96,6 +96,8 @@ test('ask: going back and setting a variable reach the asker\'s own game, in ord
   await call('POST', `/api/projects/${id}/ask`, { cookie: owner, body: { seen: { key: 'k3f9x2', on: true } } });
   assert.deepEqual((await wait(tokens.olive, `${taken}&ask=${next.asks[1].seq}`)).asks.map((ask: any) => ask.seen), [{ key: 'k3f9x2', on: true }]);
   assert.equal((await call('POST', `/api/projects/${id}/ask`, { cookie: owner, body: { seen: { key: 'not a key', on: true } } })).status, 400);
+  assert.equal((await call('POST', `/api/projects/${id}/ask`, { cookie: owner, body: { restart: { path: 'dialogue/a.bdtalk', section: 'gate' } } })).status, 200);
+  assert.equal((await call('POST', `/api/projects/${id}/ask`, { cookie: owner, body: { restart: { path: 'dialogue/a.bdtalk', section: 'not a name' } } })).status, 400);
   // An addon from before this, which does not say what it has taken, is never sent one.
   assert.equal((await wait(tokens.olive, taken)).asks, undefined);
   for (const body of [{}, { back: false }, { set: { name: 'a b', value: 1 } }, { set: { name: 'gold', value: [1] } }, { set: { name: 'gold' } }]) {

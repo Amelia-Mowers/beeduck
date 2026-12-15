@@ -511,7 +511,7 @@ func _jump(path: String, key: String, newer_first: bool) -> void:
 
 
 ## Something asked of this game from the editor, by the person whose token it reads with:
-## go back a line, or set a variable.
+## go back a line, set a variable, take a line as seen or not, or start the conversation again.
 func _asked(ask: Dictionary) -> void:
 	if ask.get("back") == true:
 		var run: Variant = _last_run.get_ref() if _last_run != null else null
@@ -524,6 +524,15 @@ func _asked(ask: Dictionary) -> void:
 		if value is float and memory.value(name) is int and value == floorf(value):
 			value = int(value)
 		memory.set_value(name, value)
+	elif ask.get("restart") is Dictionary:
+		# As the game started it, or at a place of the file the editor has open.
+		var section: Variant = ask["restart"].get("section")
+		var run: Variant = _last_run.get_ref() if _last_run != null else null
+		if section is String and ask["restart"].get("path") is String and _talks.has(ask["restart"]["path"]):
+			for open: BeeDuckTalkRun in (_talks[ask["restart"]["path"]] as BeeDuckTalk).runs():
+				open.restart(section)
+		elif section == null and run != null:
+			run.restart()
 	elif ask.get("seen") is Dictionary and ask["seen"].get("key") is String and ask["seen"].get("on") is bool:
 		memory.set_seen(ask["seen"]["key"], ask["seen"]["on"])
 		# The line on screen may read differently now: a choice marked once comes or goes.

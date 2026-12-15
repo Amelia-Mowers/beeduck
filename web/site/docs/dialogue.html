@@ -504,6 +504,7 @@ func _on_choice_pressed(choice: Dictionary) -&gt; void:
       <tr><td><code>stop(reason)</code></td><td>Ends the conversation now. The reason, if you give one, is what <code>ended</code> carries.</td></tr>
       <tr><td><code>jump_to(key)</code></td><td>Goes straight to a line and shows it.</td></tr>
       <tr><td><code>back()</code></td><td>Shows the line before, with the variables as they were then. See <a href="#back">Going back a line</a>.</td></tr>
+      <tr><td><code>restart(section)</code></td><td>Starts the conversation again: where it started, or at a label or section given (<code>""</code> is the start of the file). Its <code>temp</code> variables start again, and there is no going back past it.</td></tr>
       <tr><td><code>can_go_back</code></td><td>True when <code>back()</code> has a line to go to.</td></tr>
       <tr><td><code>line_shown(line)</code></td><td>A line to show.</td></tr>
       <tr><td><code>line_changed(line)</code></td><td>The line on screen was edited: show it again.</td></tr>
@@ -606,8 +607,18 @@ BeeDuck.memory.restore(save["memory"])</code></pre>
       <li>It goes with compile reports. To turn both off on a computer, set <code>BEEDUCK_REPORT=off</code>, or the project setting <code>beeduck/report</code>.</li>
     </ul>
 
+    <h3>Drive the game from the editor</h3>
+    <p>With a dialogue file open, press <b>Game</b>, beside <b>Preview</b>. The panel that opens shows the line your running game is on and what its variables hold, with the same buttons the <a href="#preview">preview</a> has. Here they act on the game:</p>
+    <ul>
+      <li><b>◀ Back</b> takes your game <a href="#back">back a line</a>.</li>
+      <li><b>Restart</b> starts its conversation again. Variables marked <code>temp</code> start again; the others stay. If the file marks <a href="#entries">places to start from</a>, it asks which: as the game started it, the start of the file, or one of them. This needs addon 0.6.</li>
+      <li><b>Go here</b> takes it to the line the cursor is on. So does Ctrl+Enter.</li>
+      <li>Lines are gone on from, and choices taken, in the game itself.</li>
+      <li><b>Preview and Game are never open together</b>: the values beside <code>var</code> lines, and the marks beside <code>once</code>, are those of whichever is open, or of your game when neither is.</li>
+    </ul>
+
     <h3>Jump the game to a line</h3>
-    <p>With a dialogue file open in the editor, put the cursor on a line and press <b>Jump game here</b>, or Ctrl+Enter. Your running game goes straight to that line.</p>
+    <p>Put the cursor on a line and press <b>Go here</b> in the Game panel, or Ctrl+Enter. Your running game goes straight to that line.</p>
     <ul>
       <li>It reaches only your own game: one reading with a read token marked as yours (Access, Read tokens). Nobody else’s game moves.</li>
       <li>A conversation in progress from that file goes to the line. Nothing between where it was and there runs, and any <code>=&gt;&lt;</code> it was inside is forgotten.</li>
@@ -624,7 +635,6 @@ BeeDuck.memory.restore(save["memory"])</code></pre>
     <ul>
       <li>You see and set your own game’s values only: one reading with a read token marked as yours.</li>
       <li>The line on screen in the game follows the new value.</li>
-      <li><b>◀ Back game</b> takes your game <a href="#back">back a line</a>.</li>
       <li>This needs addon 0.5 or later in the game.</li>
     </ul>
 
@@ -644,7 +654,7 @@ BeeDuck.memory.restore(save["memory"])</code></pre>
       <li><b>Only what matters is asked.</b> <code>if gold &gt; 5 and player.has_key()</code> is false when gold is 3, whatever the game would say, so the preview takes it without complaint. It is listed only when the answer hangs on the game.</li>
       <li><b><code>preview</code></b> is a name that is true in the preview and false in the game. Use it to take a side where the preview cannot tell: <code>if player.has_key() or preview</code>.</li>
       <li>Each <code>var</code> line shows the variable’s value in the preview. Click it to change it, there or in the list under the line.</li>
-      <li><b>◀ Back</b> goes back a line and takes the changes to variables with it. <b>Restart</b> begins again with every variable at its start. <b>From cursor</b> begins at the line the cursor is on, keeping the variables as they are.</li>
+      <li><b>◀ Back</b> goes back a line and takes the changes to variables with it. <b>Restart</b> begins again with every variable at its start; if the file marks <a href="#entries">places to start from</a>, it asks which, the start of the file among them. <b>Go here</b> goes to the line the cursor is on, keeping the variables as they are.</li>
       <li>Edits show in the preview as you type, and it keeps its place, as a running game does.</li>
       <li>The preview is yours alone: nobody else sees it, and it changes nothing in the project or in any game.</li>
       <li>Properties on words show as bold, italic, underlined or struck through; any other property is underlined with dashes and named when you point at it. Writing letter by letter and tags in the middle of a line are the box’s work in the game, and are not played here.</li>
