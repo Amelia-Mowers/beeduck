@@ -1,0 +1,105 @@
+// The editor's preview of a conversation: the same plays the game is held to, where they
+// need nothing but variables, and what the preview does where a line asks for the game.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { float, int, type Value } from '../shared/talk-expr.ts';
+import { parse } from '../shared/talk.ts';
+import { Memory, Play, readText, type Shown } from '../shared/talk-play.ts';
+
+type Step = 'advance' | 'back' | { choose: number } | { edit: string } | { memory: Record<string, number> };
+const plays = JSON.parse(readFileSync(new URL('./talk-plays.json', import.meta.url), 'utf8')) as { name: string; text: string; steps: Step[]; expect: { said: unknown[][]; state?: { memory?: Record<string, unknown> } } }[];
+
+const declared = (text: string): Map<string, Value> => new Map(parse(text).vars.map((found) => [found.name, found.value]));
+function start(text: string): { play: Play; memory: Memory } {
+  const memory = new Memory();
+  memory.declare(declared(text));
+  const play = new Play(parse(text), memory);
+  play.begin();
+  return { play, memory };
+}
+const look = (line: Shown | null): unknown[] => line ? [line.speaker, line.plain, line.choices.map((choice) => choice.allowed ? choice.plain : `(${choice.plain})`)] : [];
+
+for (const entry of plays.filter((play) => /^(variables: declared|back:)/.test(play.name))) {
+  test(`preview, as in the game: ${entry.name}`, () => {
+    const { play, memory } = start(entry.text);
+    const said: unknown[][] = [['shown', ...look(play.line)]];
+    for (const step of entry.steps) {
+      const before = play.line;
+      // What the game says: a line shown when the conversation moves, changed when the one on screen reads differently.
+      const differs = (): boolean => JSON.stringify(look(play.line)) !== JSON.stringify(look(before));
+      const move = (name: string, done: boolean): void => { if (done && play.line) said.push(['shown', ...look(play.line)]); said.push([name, done]); };
+      if (step === 'advance') move('advance', play.advance());
+      else if (step === 'back') move('back', play.back());
+      else if ('choose' in step) move('choose', play.choose(step.choose));
+      else if ('edit' in step) {
+        memory.declare(declared(step.edit));
+        play.adopt(parse(step.edit));
+        if (play.line && play.line.key !== before?.key) said.push(['shown', ...look(play.line)]);
+        else if (differs()) said.push(['changed', ...look(play.line)]);
+        said.push(['edit', true]);
+      } else {
+        for (const [name, value] of Object.entries(step.memory)) memory.set(name, int(value));
+        play.refresh();
+        if (differs()) said.push(['changed', ...look(play.line)]);
+      }
+    }
+    // The game's record also holds the tags of each line shown, and its problems: neither is compared here.
+    const expected = entry.expect.said.filter((line) => line[0] !== 'problem').map((line) => line[0] === 'shown' ? line.slice(0, 4) : line);
+    assert.deepEqual(said, expected);
+    if (entry.expect.state?.memory) assert.deepEqual(Object.fromEntries([...memory.values].map(([name, value]) => [name, typeof value === 'object' ? value.n : value])), entry.expect.state.memory);
+  });
+}
+
+test('preview: what is the game\'s is skipped, counted as false or left as written, and said with its line', () => {
+  const { play, memory } = start('var gold = 3\n[b2b2b2] Guard: {{gold}} of {{purse.max}}. \\{{not a value}}\n$> purse.gold -= 1\nif purse.open\n    [c3c3c3] Open.\nelif preview or purse.open\n    [d4d4d4] In the preview.\nif not preview or purse.open\n    [k5k5k5] Never here.\n[f6f6f6] - Pay. [if gold >= 5]\n[g7g7g7] - Beg. [show_if purse.gold == 0]\n[h8h8h8] - Steal. [if gold < 5 and purse.open]\n    set gold += 100\n[j9j9j9] Done {{gold}}.\n');
+  assert.deepEqual(look(play.line), ['Guard', '3 of {{purse.max}}. {{not a value}}', []]);
+  assert.ok(play.advance());
+  assert.deepEqual(look(play.line), ['', 'In the preview.', []]);
+  assert.ok(play.advance());
+  assert.deepEqual(look(play.line), ['', '', ['(Pay.)', '(Steal.)']], 'a hidden choice is hidden, a choice that cannot be judged cannot be taken');
+  assert.ok(play.advance(), 'with no choice to take, it goes on');
+  assert.deepEqual(look(play.line), ['', 'Done 3.', []]);
+  assert.deepEqual(play.said.map((said) => [said.line, said.message.replace(/, so .*|: .*/s, ''), said.skipped ?? false]), [
+    [1, '"purse" is the game\'s to know', false],
+    [2, 'The preview has no game', true],
+    [3, '"purse" is the game\'s to know', false],
+    [7, '"purse" is the game\'s to know', false],
+    [10, '"purse" is the game\'s to know', false],
+    [11, '"purse" is the game\'s to know', false],
+    [9, 'None of the choices here can be taken', false],
+  ]);
+  assert.ok(play.advance());
+  assert.deepEqual([play.finished, play.reason, play.line], [true, '', null]);
+  // A value set by hand stays when the conversation goes back; a set line's change does not.
+  const again = start('var gold = 3\n[b2b2b2] One {{gold}}.\nset gold += 1\n[c3c3c3] Two {{gold}}.\n');
+  again.play.advance();
+  again.memory.set('gold', int(40), false);
+  again.play.refresh();
+  assert.equal(again.play.line?.plain, 'Two 40.');
+  again.play.back();
+  assert.equal(again.play.line?.plain, 'One 3.');
+  void memory;
+});
+
+test('preview: jumps, returns, sections, a set that cannot be done, and a line jumped to by key', () => {
+  const { play, memory } = start('var gold = 3\nvar name = "Ash"\n~ start\n[b2b2b2] Start.\n=> aside\n[c3c3c3] After the aside.\nset gold = "lots"\nset gold /= 0\nset name += 1\nset gold = purse.gold\nset gold *= 2.5\n=> END\n~ aside\n[d4d4d4] Aside.\n=> nowhere\n');
+  play.advance();
+  assert.deepEqual([play.line?.plain, play.line?.section], ['Aside.', 'aside']);
+  play.advance();
+  assert.match(play.reason, /no section named nowhere/);
+  assert.ok(play.jumpTo('c3c3c3'));
+  assert.ok(!play.jumpTo('zzzzzz'));
+  play.advance();
+  assert.ok(play.finished);
+  assert.deepEqual(play.said.map((said) => said.line), [6, 7, 8, 9]);
+  assert.deepEqual(memory.values.get('gold'), float(7.5), 'a number may become a fraction');
+});
+
+test('preview: a line\'s words, as the game reads them', () => {
+  assert.deepEqual(readText('Plain [b]bold [wave=3]both[/wave][/b] \\[not] [#ping] [#mood=sad, shake]end[br]x'), {
+    plain: 'Plain bold both [not] end\nx',
+    parts: [{ text: 'Plain ', properties: {} }, { text: 'bold ', properties: { b: true } }, { text: 'both', properties: { b: true, wave: '3' } }, { text: ' [not] end\nx', properties: {} }],
+    marks: [{ at: 22, name: 'ping', value: true }, { at: 22, name: 'mood', value: 'sad' }, { at: 22, name: 'shake', value: true }],
+  });
+});
