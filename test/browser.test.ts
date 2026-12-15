@@ -791,6 +791,7 @@ test('browser: homepage demo edits and switches files locally and shares its the
   await visitor.goto('/');
   await visitor.click('#mode');
   const theme = await visitor.js('document.documentElement.dataset.theme');
+  if (process.env.BEEDUCK_SHOT_HOME) for (const id of ['boards', 'translations']) { await visitor.js(`document.getElementById('${id}').scrollIntoView({ block: 'center' })`); await new Promise((resolve) => setTimeout(resolve, 700)); writeFileSync(`${process.env.BEEDUCK_SHOT_HOME}-${id}.png`, Buffer.from((await visitor.send('Page.captureScreenshot')).data, 'base64')); }
   await visitor.click('#try');
   await visitor.until("document.querySelector('.talk-play-text') && document.activeElement.matches('.cm-content')", 'the editable first line');
   // The sample's two dialogue files import each other, and nothing in them is marked as wrong.
@@ -1276,6 +1277,38 @@ test('browser: a translation table brings in the dialogue\'s lines, is translate
   // The same file is still a table, and text.
   await mia.click('.filebar .seg button', 'Table');
   await mia.until(`document.querySelector('.grid input')`, 'the plain table');
+  await clean();
+});
+
+// The pictures of a board and of the translation table on the homepage: BEEDUCK_STILLS=web/site makes them again.
+test('site: the homepage\'s pictures of a board and of translating', { skip: skip || !process.env.BEEDUCK_STILLS }, async () => {
+  const BOARD = JSON.stringify({ version: 1, columns: [{ id: 'todo', name: 'To do' }, { id: 'doing', name: 'Doing' }, { id: 'done', name: 'Done' }], fields: { priority: ['high', 'medium', 'low'] }, cards: [
+    { id: 'c1', title: 'Write the gate scene', column: 'todo', order: 'G', priority: 'high', owner: 'mia', tags: ['act1'], notes: 'The guard should recognise you after [[gate]].' },
+    { id: 'c2', title: 'Price the pears', column: 'todo', order: 'V', priority: 'low', owner: 'dana', tags: ['economy'] },
+    { id: 'c3', title: 'Slime boss is too easy', column: 'todo', order: 'k', priority: 'medium', tags: ['bug', 'balance'] },
+    { id: 'c4', title: 'Merchant banter', column: 'doing', order: 'G', priority: 'medium', owner: 'dana', notes: 'Three lines for [[market]], one a day.' },
+    { id: 'c5', title: 'French pass on act 1', column: 'doing', order: 'V', priority: 'high', owner: 'sam', tags: ['translation'] },
+    { id: 'c6', title: 'Ferry timetable', column: 'done', order: 'G', owner: 'mia' },
+    { id: 'c7', title: 'Sword damage curve', column: 'done', order: 'V', owner: 'dana', tags: ['balance'] },
+  ] }, null, 2);
+  const GATE = '[b2b2b2] Guard: Halt! The bridge is closed.\n[c3c3c3] - Ask why.\n    [d4d4d4] Guard: Slimes. Hundreds of them.\n[f5f5f5] - Offer {{toll}} coins.\n    [g6g6g6] Guard: Keep your money. Nobody crosses tonight.\n[h7h7h7] Marlow: Then we go under it.\n[j8j8j8] Guard: Your funeral, friend.\n';
+  const TABLE = 'keys,_file,_speaker,en,fr,_stale\nspeaker/Guard,,,Guard,Garde,\nspeaker/Marlow,,,Marlow,Marlow,\nb2b2b2,gate.bdtalk,Guard,Halt! The bridge is closed.,Halte ! Le pont est fermé.,\nc3c3c3,gate.bdtalk,,Ask why.,Demander pourquoi.,\nd4d4d4,gate.bdtalk,Guard,Slimes. Hundreds of them.,Des slimes. Par centaines.,\nf5f5f5,gate.bdtalk,,Offer {{toll}} coins.,Offrir {{toll}} pièces.,\ng6g6g6,gate.bdtalk,Guard,Keep your money. Nobody crosses tonight.,Garde ton argent. Personne ne passe.,fr\nh7h7h7,gate.bdtalk,Marlow,Then we go under it.,,\nj8j8j8,gate.bdtalk,Guard,"Your funeral, friend.",,\n';
+  const made = await project('Lantern Coast', { 'tasks.board': BOARD, 'gate.bdtalk': GATE, 'market.bdtalk': 'Merchant: Pears!\n', 'lines.translation.csv': TABLE }, { dana: 'editor', sam: 'editor' });
+  const mia = await person('mia');
+  // The part of the window the file is shown in, at the size the homepage shows its pictures.
+  const still = async (name: string): Promise<void> => {
+    const at = await mia.js(`(() => { const b = document.querySelector('.main').getBoundingClientRect(); return { x: b.left, y: b.top, width: b.width }; })()`);
+    writeFileSync(join(process.env.BEEDUCK_STILLS!, name), Buffer.from((await mia.send('Page.captureScreenshot', { clip: { x: at.x, y: at.y, width: at.width, height: Math.round(at.width * 0.68), scale: 1520 / at.width } })).data, 'base64'));
+  };
+  await mia.send('Emulation.setDeviceMetricsOverride', { width: 1130, height: 700, deviceScaleFactor: 1, mobile: false });
+  await mia.goto(`/app#/p/${made.id}/tasks.board`);
+  await mia.until(`document.querySelectorAll('.board-card').length === 7`, 'the board');
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  await still('board-page.png');
+  await mia.goto(`/app#/p/${made.id}/lines.translation.csv`);
+  await mia.until(`document.querySelectorAll('.translation-table tbody tr').length === 9`, 'the table');
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  await still('translation-page.png');
   await clean();
 });
 

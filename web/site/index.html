@@ -80,6 +80,41 @@
       <figcaption><span>The maul’s damage is read from <b>items.csv</b>. Change it there and this page changes too.</span></figcaption>
     </figure>
   </section>
+  <section class="intro story" id="boards">
+    <div><div class="eyebrow">Boards</div>
+      <h2>The to-do list lives<br><em>next to the work.</em></h2>
+      <p>A board is a file in the project, beside the dialogue and the tables it is about.</p>
+      <ul class="points">
+        <li><b>Drag cards between columns</b>, together: two people can move different cards at once.</li>
+        <li><b>Owners, tags and priorities</b>, and an order to sort by.</li>
+        <li><b>Notes that link into the game.</b> A card can point at the scene, the line or the row it is about.</li>
+        <li><b>Views.</b> Show the rows of any table as a board or a filtered list, and what you change is written back to the table.</li>
+      </ul>
+      <div class="actions"><a href="/docs/boards">Boards guide →</a><a href="/docs/views">Views guide →</a></div>
+    </div>
+    <figure class="still">
+      <img src="/board-page.png" width="1520" height="1033" loading="lazy" alt="A board in BeeDuck: To do, Doing and Done columns of cards with priorities, tags and owners, and notes that link to dialogue files.">
+      <figcaption><span>The card’s note links to <b>gate</b>, the scene it is about.</span></figcaption>
+    </figure>
+  </section>
+  <section class="intro story" id="translations">
+    <div><div class="eyebrow">Translations</div>
+      <h2>Translate it<br><em>while it is still being written.</em></h2>
+      <p>Every line of dialogue in one table, one language at a time, beside the writers.</p>
+      <ul class="points">
+        <li><b>Lines keep their translations</b> when they are edited, moved or pasted into another file.</li>
+        <li><b>Stale is marked.</b> When a writer changes a line, its translations say so until someone looks.</li>
+        <li><b>Missing, stale and done</b>, counted for each language.</li>
+        <li><b>Hear it.</b> Play the dialogue in the editor in any language, or in the running game, where a translation shows as you type it.</li>
+        <li><b>It is Godot’s own format</b>: a CSV file, yours to keep.</li>
+      </ul>
+      <div class="actions"><a href="/docs/translations">Translations guide →</a></div>
+    </div>
+    <figure class="still">
+      <img src="/translation-page.png" width="1520" height="1033" loading="lazy" alt="The translation table in BeeDuck: English lines beside their French, one marked as changed since it was translated, and two still to do.">
+      <figcaption><span>The guard’s line was rewritten, so its French is marked until someone checks it.</span></figcaption>
+    </figure>
+  </section>
   <section id="practice">
     <span id="preview" aria-hidden="true"></span>
     <div><h2>Try the browser preview</h2>
@@ -90,7 +125,7 @@
     <div id="app"><p class="loading">Loading the sample project… <a href="/app">Open the app</a></p></div>
   </section>
   <div class="caption"><span>Sample project · Edits stay in this tab until reload.</span><span>Try changing the ferry price in <button id="fares">fares.csv</button>.</span></div>
-  <p class="resources"><a href="/docs/dialogue">Writing dialogue</a> · <a href="/docs/dialogue#preview">Preview guide</a> · <a href="/docs/documents">Documents guide</a> · <a href="/docs/boards">Boards</a> · <a href="/docs/views">Views</a></p>
+  <p class="resources"><a href="/docs/dialogue">Writing dialogue</a> · <a href="/docs/dialogue#preview">Preview guide</a> · <a href="/docs/documents">Documents guide</a> · <a href="/docs/boards">Boards</a> · <a href="/docs/views">Views</a> · <a href="/docs/translations">Translations</a></p>
   <section class="features">
     <div><h2>Invite your team</h2><p>Invite writers to edit or give reviewers read-only access to the project.</p></div>
     <div><h2>Catch broken data</h2><p>When your game rejects a change, BeeDuck shows the error and the game keeps the last working version.</p></div>
