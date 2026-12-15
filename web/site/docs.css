@@ -71,3 +71,5 @@
 .hl-type, .hl-target { color: var(--name); }
 .hl-section { color: var(--name); font-weight: 700; }
 .hl-speaker { color: var(--string); font-weight: 700; }
+.doc > img { display: block; width: 100%; height: auto; margin: 18px 0 8px; border: var(--stroke, 1px) solid var(--line); border-radius: 12px; }
+.doc kbd { font: 600 .82em var(--mono, ui-monospace, monospace); padding: 1px 6px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; background: var(--surface); white-space: nowrap; }

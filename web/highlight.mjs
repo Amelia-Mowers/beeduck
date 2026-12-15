@@ -65,6 +65,19 @@ const ini = (text) => byRules(text, [
   [/^[A-Za-z][A-Za-z0-9]*(?==)/, 'attr'],
 ]);
 
+/** A BeeDuck document: Markdown, with links, values, properties and the lines of a query. */
+const markdown = (text) => byRules(text, [
+  [/^(?:---|```.*)$/, 'markup'],
+  [/^#{1,6} .*$/, 'section'],
+  [/!?\[\[[^\]\n]*\]\]/, 'target'],
+  [/\{\{.*?\}\}/, 'code'],
+  [/^(?:from|where|sort|show|limit|count|sum|average|min|max)\b/, 'keyword'],
+  [/^[A-Za-z_][A-Za-z0-9_-]*(?=: )/, 'attr'],
+  [/\*\*[^*\n]+\*\*/, 'speaker'],
+  [/"(?:[^"\\\n]|\\.)*"/, 'string'],
+  [/\|/, 'markup'],
+]);
+
 /** BeeDuck Talk, by the editor's own reading of each line. */
 function talk(text) {
   let from = 0;
@@ -83,7 +96,7 @@ function talk(text) {
   }).join('\n');
 }
 
-const LANGUAGES = { talk, gdscript, sh: shell, json, yaml, ini };
+const LANGUAGES = { talk, gdscript, sh: shell, json, yaml, ini, markdown };
 
 /** A page with every sample that names its language coloured. */
 export function highlightPage(html) {

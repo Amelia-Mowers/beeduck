@@ -60,6 +60,7 @@ const VIEW_ONLY = 'You can view this project but not change it.';
 const STARTERS = [
   { name: 'Dialogue', path: 'dialogue/intro.bdtalk', content: '@harbor\nKeeper: The last ferry leaves at dusk.\n- Where is the pier?\n    Keeper: Follow the lanterns.\n- Goodbye. => END\n@end harbor\n' },
   { name: 'Table', path: 'data/items.csv', content: 'id,name,price\npear,Pear,2\nticket,Ticket,5\n' },
+  { name: 'Document', path: 'docs/design.md', content: '# Design notes\n\nWrite the game down here. Link to other files with [[ and a name.\n\n## To do\n\n- [ ] Describe the first level\n- [ ] List the enemies\n' },
   { name: 'JSON', path: 'data/enemies.json', content: '{\n  "slime": { "health": 30 }\n}\n' },
 ];
 

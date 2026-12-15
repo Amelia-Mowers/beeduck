@@ -909,3 +909,23 @@ test('browser: a table in a document is edited a cell at a time, and Ctrl+B make
   await eventually(async () => assert.match(await made.text('notes.md') ?? '', /\nLast line\n$/));
   await mia.close();
 });
+
+test('browser: a viewer reads a document as it is drawn, and cannot tick its boxes or change its tables', { skip }, async () => {
+  const made = await project('Read only design', GDD, { sam: 'viewer' });
+  const sam = await person('sam');
+  if (process.env.BEEDUCK_SHOT_LIGHT) await sam.goto('/app'), await sam.js(`localStorage.setItem('beeduck.theme', JSON.stringify({ family: 'arcade', mode: 'light' }))`);
+  await sam.goto(`/app?fresh=1#/p/${made.id}/docs/GDD.md`);
+  await sam.until(`document.querySelector('.cm-editor.md-visual .md-h1') && document.querySelector('.md-query')`, 'the document to be drawn');
+  const before = await made.text('docs/GDD.md');
+  await sam.click('.md-check');
+  await sam.click('.md-block .md-table td', '30');
+  assert.ok(!(await sam.js(`!!document.querySelector('.md-cell-input')`)), 'a cell does not open for a viewer');
+  assert.ok(!(await sam.js(`!!document.querySelector('.md-table-add')`)), 'a viewer is not offered a new row');
+  await new Promise((done) => setTimeout(done, 400));
+  assert.equal(await made.text('docs/GDD.md'), before);
+  // Links still lead somewhere.
+  await sam.click('.md-link', 'Combat');
+  await sam.until(`location.hash.endsWith('/docs/Combat.md')`, 'the link to be followed');
+  if (process.env.BEEDUCK_SHOT_LIGHT) { await sam.goto(`/app?fresh=1#/p/${made.id}/docs/GDD.md`); await sam.until(`document.querySelector('.md-query')`, 'the document again'); writeFileSync(process.env.BEEDUCK_SHOT_LIGHT, Buffer.from((await sam.send('Page.captureScreenshot')).data, 'base64')); }
+  await sam.close();
+});
