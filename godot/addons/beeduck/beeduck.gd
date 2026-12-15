@@ -45,7 +45,7 @@ const Schema := preload("res://addons/beeduck/schema.gd")
 ## How long the game may wait at startup for the project before carrying on without it.
 const FIRST_LOAD_MSEC := 4000
 const LOCK_PATH := "res://beeduck.lock"
-const PLUGIN_VERSION := "0.4.0"  # the same as plugin.cfg; a test holds them together
+const PLUGIN_VERSION := "0.5.0"  # the same as plugin.cfg; a test holds them together
 ## What a file is comes from the project's file types: the server says, for
 ## each file, how its contents are stored ("json", "csv" or "") and whether it
 ## may update live. These lists are only the fallback for a file nothing has

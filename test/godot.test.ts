@@ -763,7 +763,7 @@ test('check: one headless run checks every file, reports it, and ends with a cod
   assert.match(bad.out, new RegExp(`BeeDuck check: version ${version}, \\d+ of \\d+ checked files good\\.`));
   assert.doesNotMatch(bad.out, /not reported/);
   const said = await report('data/broken.json');
-  assert.deepEqual([said.ok, said.version, said.labels.plugin], [false, version, '0.4.0']);
+  assert.deepEqual([said.ok, said.version, said.labels.plugin], [false, version, '0.5.0']);
   assert.equal((await report('data/enemies.json')).ok, true, 'files that did not change are reported too: the check is of everything');
 
   client.write('data/broken.json', '{"bat":{"health":12}}');

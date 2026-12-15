@@ -65,13 +65,27 @@ The addon's code, its documentation and this listing were written with an AI cod
 
 | Field | Value |
 | --- | --- |
-| Version name | 0.4.0 |
+| Version name | 0.5.0 |
 | Minimum Godot version | 4.6 |
 | Changelog | The block below, pasted as it is: one line per change |
 
 **Changelog**
 
 ```
+0.5.0
+- Variables for writers: "var gold = 10" in a dialogue file, changed with "set gold -= 3". No game code needed. The game reads and writes them as BeeDuck.memory.gold, with a changed signal, save() and restore().
+- Back: run.back() shows the line before and puts the variables back as they were. The example box has a Back button in debug builds.
+- Dialogue reads the project's data: write data items = "data/items.csv", then {{items.sword.damage}}. Read-only.
+- Sections: "@town [#location=town]" to "@end town" gives every line inside those properties, however the conversation got there.
+- Properties on words: [wavy]so[/wavy] reaches the game in line.parts, with BBCode drawn by the example box. Tags in the middle of a line ([#wait=0.5]) arrive in line.marks.
+- The example box writes letter by letter, and can save and resume a conversation with its variables.
+- Choices written after an if/else belong to the line that ends each branch. Choices after a set or $> are offered under the words already on screen (line.repeated), where 0.4 showed them with no words.
+- The editor shows your running game's variables beside each var line, sets them with a click, and can send the game back a line.
+- BeeDuck.register_name() is documented: give every conversation a node, object or Dictionary by name.
+- A choice list where nothing can be taken reports an error and goes on, where 0.4 left the conversation stuck.
+- %= in $> lines. Setting part of a value ($> player.position.x = 5) is refused with a reason, where 0.4 did nothing.
+- Changed names: "~ name" is now called a label. line.section is line.label, and section_names() is label_names().
+
 0.4.0
 - A Connect button on the BeeDuck tab. It opens a page in your browser where you pick the project (or name a new one) and approve; the tab fills itself in and saves.
 - No token to copy. Pasting one by hand is still there under "Enter a token by hand".
@@ -97,24 +111,4 @@ The addon's code, its documentation and this listing were written with an AI cod
 
 0.1.0
 - First release.
-```
-
-## Next version: 0.5.0 (a draft; not uploaded until it is released)
-
-To go at the top of the changelog block above when 0.5.0 is uploaded.
-
-```
-0.5.0
-- Variables for writers: "var gold = 10" in a dialogue file, changed with "set gold -= 3". No game code needed. The game reads and writes them as BeeDuck.memory.gold, with a changed signal, save() and restore().
-- Back: run.back() shows the line before and puts the variables back as they were. The example box has a Back button in debug builds.
-- Dialogue reads the project's data: "data items = \"data/items.csv\"", then {{items.sword.damage}}. Read-only.
-- Sections: "@town [#location=town]" to "@end town" gives every line inside those properties, however the conversation got there.
-- Properties on words: [wavy]so[/wavy] reaches the game in line.parts, with BBCode drawn by the example box. Tags in the middle of a line ([#wait=0.5]) arrive in line.marks.
-- The example box writes letter by letter, and can save and resume a conversation with its variables.
-- Choices written after an if/else belong to the line that ends each branch. Choices after a set or $> are offered under the words already on screen (line.repeated), where 0.4 showed them with no words.
-- The editor shows your running game's variables beside each var line, sets them with a click, and can send the game back a line.
-- BeeDuck.register_name() is documented: give every conversation a node, object or Dictionary by name.
-- A choice list where nothing can be taken reports an error and goes on, where 0.4 left the conversation stuck.
-- %= in $> lines. Setting part of a value ($> player.position.x = 5) is refused with a reason, where 0.4 did nothing.
-- Changed names: "~ name" is now called a label. line.section is line.label, and section_names() is label_names().
 ```
