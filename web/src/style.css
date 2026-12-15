@@ -695,3 +695,10 @@ span.md-block { display: inline-block; vertical-align: top; margin: 0; }
 .view-line { font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
 .view-line span { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
 .view-note { margin: 4px 18px; }
+.view-setup { padding: 28px 24px; max-width: 34rem; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; overflow: auto; }
+.view-setup h2 { margin: 0; }
+.view-setup p { margin: 0; }
+.view-field { display: flex; flex-direction: column; gap: 6px; border: 0; padding: 0; margin: 0; }
+.view-field > span, .view-field > legend { font-weight: 600; font-size: 12.5px; padding: 0; }
+.view-field select { max-width: 100%; }
+.view-check { display: inline-flex; align-items: center; gap: 4px; margin-right: 14px; font-weight: 400; }

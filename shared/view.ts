@@ -18,14 +18,8 @@ import { frontmatter, query, tasksIn, type Answer, type Project, type Row } from
 export type Shown = { as: 'table' } | { as: 'board'; by: string; lanes: string[] };
 export type View = { answer: Answer; shown: Shown; problems: string[] };
 
-export const STARTER = `// A view shows other files of this project as a table or a board.
-// Take the slashes off these lines and name a file of yours:
-//
-// from data/tasks.csv
-// where status != "done"
-// sort title
-// as board by status: todo, doing, done
-`;
+/** A new view says nothing yet: the editor asks what it should show. */
+export const STARTER = '';
 
 /** Read a view file and answer it. */
 export function readView(path: string, text: string, project: Project): View {
