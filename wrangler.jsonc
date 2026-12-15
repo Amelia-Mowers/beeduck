@@ -11,7 +11,7 @@
     "directory": "web/dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/raw/*", "/auth/*", "/sync/*", "/*.mp4"]
+    "run_worker_first": ["/api/*", "/raw/*", "/auth/*", "/sync/*", "/*.mp4", "/*.webm"]
   },
   // A deploy replaces the running server at once. Cloudflare's default (since October 2026) lets a busy
   // object keep its old code for up to five minutes, and ours is always busy while anyone has a project

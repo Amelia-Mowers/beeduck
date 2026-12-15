@@ -89,6 +89,7 @@ export function menuButton(trigger: HTMLButtonElement, build: (close: () => void
     trigger.setAttribute('aria-expanded', 'false');
     document.removeEventListener('pointerdown', outside, true);
     document.removeEventListener('keydown', escape, true);
+    document.removeEventListener('focusin', outside, true);
   };
   const escape = (event: KeyboardEvent): void => {
     if (event.key !== 'Escape') return;
@@ -96,7 +97,7 @@ export function menuButton(trigger: HTMLButtonElement, build: (close: () => void
     trigger.focus();
   };
   const outside = (event: Event): void => { if (!wrap.contains(event.target as Node)) close(); };
-  trigger.setAttribute('aria-haspopup', 'true');
+  panel.setAttribute('role', 'group');
   trigger.setAttribute('aria-expanded', 'false');
   trigger.addEventListener('click', () => {
     if (!panel.hidden) return close();
@@ -105,6 +106,7 @@ export function menuButton(trigger: HTMLButtonElement, build: (close: () => void
     trigger.setAttribute('aria-expanded', 'true');
     document.addEventListener('pointerdown', outside, true);
     document.addEventListener('keydown', escape, true);
+    document.addEventListener('focusin', outside, true);
   });
   return wrap;
 }

@@ -1,0 +1,73 @@
+.reading {font-size:17px;line-height:1.55;overflow-wrap:anywhere}
+.doc {margin:auto;padding-inline:5%}
+.doc p {margin:1em 0}
+.doc a {color:var(--name)}
+.doc h1,.doc h2 {letter-spacing:-.035em;line-height:1.1;font-weight:950}
+/* Documentation pages: the chapters down the side, the one being read with its sections under it. */
+.docs { max-width: 72rem; margin: 0 auto; padding: 0 24px; display: grid; grid-template-columns: 15rem minmax(0, 46rem); gap: 0 56px; align-items: start; }
+.docs main.doc { max-width: none; margin: 0; padding-left: 0; padding-right: 0; }
+.side { position: sticky; top: 0; max-height: 100vh; overflow-y: auto; padding: 5vh 0 24px; font-size: 15px; }
+.side summary { display: none; }
+.side nav { display: block; font-weight: 500; }
+.side ul { list-style: none; margin: 0; padding: 0; }
+.side .chapters > li > a { display: block; padding: 6px 10px; border-radius: 6px; font-weight: 700; color: var(--muted); text-decoration: none; }
+.side .chapters > li > a:hover, .side .sections a:hover { color: var(--ink); }
+.side .chapters > li > a[aria-current="page"] { color: var(--ink); background: var(--surface); }
+.side .sections { margin: 4px 0 12px 12px; border-left: 2px solid var(--line); }
+.side .sections a { display: block; margin-left: -2px; padding: 3px 12px; border-left: 2px solid transparent; color: var(--muted); text-decoration: none; line-height: 1.35; }
+.side .sections a.here { color: var(--ink); border-left-color: var(--accent); }
+.turn { display: flex; justify-content: space-between; gap: 16px; margin: 56px 0 0; padding-top: 20px; border-top: 1px solid var(--line); }
+.turn a { font-weight: 800; text-decoration: none; }
+.turn a span { display: block; font-size: 13px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.turn .on { text-align: right; }
+@media (max-width: 900px) {
+  .docs { display: block; }
+  .side { position: static; max-height: none; margin-top: 8px; padding: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+  .side summary { display: block; padding: 10px 14px; font-weight: 800; cursor: pointer; }
+  .side summary::after { content: "▾"; float: right; color: var(--muted); }
+  .side[open] summary::after { content: "▴"; }
+  .side nav { padding: 0 6px 8px; }
+}
+.doc { max-width: 46rem; padding-top: 5vh; padding-bottom: 56px; }
+.doc h1 { font-size: clamp(30px, 4.6vw, 44px); }
+.doc h2 { margin: 40px 0 10px; font-size: 24px; }
+.doc h3 { margin: 28px 0 8px; font-size: 20px; font-weight: 800; }
+.doc .aside h3 { margin: 0 0 8px; font-size: 17px; }
+.doc h2[id], .doc h3[id] { scroll-margin-top: 16px; }
+.doc .intro { font-size: 19px; color: var(--muted); }
+.doc li { margin: 6px 0; }
+.doc ol, .doc ul { padding-left: 1.4em; }
+.doc code { font: 500 .9em/1.5 "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace; background: var(--surface); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; }
+.doc pre { margin: 12px 0; padding: 14px 16px; overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+.doc pre code { background: none; border: 0; padding: 0; }
+.shot { display: block; width: 100%; height: auto; margin: 16px 0; border-radius: 10px; border: 1px solid var(--line); }
+.aside { margin: 18px 0; padding: 16px 20px 8px; border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 10px; background: var(--surface); }
+
+/* Doc pages: links between them, and tables. */
+.doc table { width: 100%; border-collapse: collapse; margin: 14px 0 18px; font-size: 16px; }
+.doc th, .doc td { text-align: left; vertical-align: top; padding: 8px 12px 8px 0; border-bottom: 1px solid var(--line); }
+.doc th { font-size: 13px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); font-weight: 700; }
+.doc td:first-child { white-space: nowrap; }
+.doc table.words td:first-child { white-space: normal; width: 45%; }
+@media (max-width: 640px) { .doc td:first-child { white-space: normal; } }
+/* On a phone a table's rows stack: the first cell becomes the row's heading. */
+@media (max-width: 640px) {
+  .doc table, .doc tbody, .doc tr, .doc td { display: block; }
+  .doc tr:first-child:has(th) { display: none; }
+  .doc tr { padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .doc td { padding: 2px 0; border: 0; overflow-wrap: anywhere; }
+  .doc td:first-child { font-weight: 700; }
+}
+
+/* Code on a doc page is there to be typed: => stays two characters, not one arrow. */
+.doc pre, .doc code { font-variant-ligatures: none; }
+.hl-comment, .hl-key, .hl-markup { color: var(--comment); }
+.hl-comment { font-style: italic; }
+.hl-keyword { color: var(--keyword); }
+.hl-string { color: var(--string); }
+.hl-number { color: var(--number); }
+.hl-fn { color: var(--fn); }
+.hl-attr, .hl-tag, .hl-code { color: var(--variable); }
+.hl-type, .hl-target { color: var(--name); }
+.hl-section { color: var(--name); font-weight: 700; }
+.hl-speaker { color: var(--string); font-weight: 700; }

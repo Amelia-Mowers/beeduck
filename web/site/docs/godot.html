@@ -6,19 +6,19 @@
   <title>Get started with Godot · BeeDuck</title>
   <meta name="description" content="Set up BeeDuck in a Godot 4 project: make a project, install the addon, connect it, and read your files from a script.">
   <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/site.css">
-  <script src="/site.js" defer></script>
+  <link rel="stylesheet" href="/docs.css">
+  <script src="/site.js"></script>
 </head>
-<body>
-  <header class="top">
-    <a class="brand" href="/"><img src="/logo.svg" alt="" width="34" height="34"><span>Bee<b>Duck</b></span></a>
-    <nav>
-      <a href="/docs/godot" aria-current="page">Docs</a>
-      <a href="https://github.com/Amelia-Mowers/beeduck">GitHub</a>
-      <a class="button" href="/app">Open the app</a>
-    </nav>
-  </header>
-
+<body class="reading">
+<header class="mast">
+  <a class="wordmark" href="/"><img alt="" src="/logo.svg" width="44" height="44">BeeDuck</a>
+  <a href="/docs/godot" aria-current="page">Docs</a>
+  <a href="/#price">Pricing</a>
+  <button id="mode" aria-label="Toggle dark mode" aria-pressed="false" hidden>☾</button>
+  <a class="go" href="/app">Open app ↗</a>
+</header>
   <main class="doc">
     <h1>Get started with Godot</h1>
     <p class="intro">By the end of this page a script in your Godot 4 game reads a value from a file in BeeDuck, and the value changes in the running game when you edit the file in the browser. It takes about ten minutes.</p>
@@ -96,6 +96,6 @@ func _process(_delta: float) -> void:
     </ul>
   </main>
 
-  <footer><span>BeeDuck is open source.</span> <a href="https://github.com/Amelia-Mowers/beeduck">github.com/Amelia-Mowers/beeduck</a> <span class="legal"><a href="/privacy">Privacy</a><a href="/terms">Terms</a></span></footer>
+  <footer><a href="https://github.com/Amelia-Mowers/beeduck">GitHub</a><a href="/docs/self-hosting">Self-hosting</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></footer>
 </body>
 </html>

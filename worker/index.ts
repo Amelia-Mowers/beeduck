@@ -150,10 +150,10 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     // Cloudflare's file serving sends whole files only; a video must also be served in parts.
-    if (url.pathname.endsWith('.mp4')) {
+    if (url.pathname.endsWith('.mp4') || url.pathname.endsWith('.webm')) {
       const file = await env.ASSETS.fetch(new Request(url, { method: 'GET' }));
       if (!file.ok || !(file.headers.get('content-type') ?? '').startsWith('video/')) return new Response('Not found', { status: 404 });
-      const headers: Record<string, string> = { 'content-type': 'video/mp4', 'cache-control': 'public, max-age=3600' };
+      const headers: Record<string, string> = { 'content-type': file.headers.get('content-type')!, 'cache-control': 'public, max-age=3600' };
       return ranged(new Uint8Array(await file.arrayBuffer()), request.headers.get('range'), headers);
     }
     // The address Cloudflare saw the request come from, whatever the request claims.

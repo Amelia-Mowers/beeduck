@@ -30,16 +30,22 @@ if (import.meta.main) {
   const dist = join(web, 'dist');
   await mkdir(dist, { recursive: true });
   await build({
-    entryPoints: [join(web, 'src/main.ts')],
+    entryPoints: { app: join(web, 'src/main.ts'), demo: join(web, 'src/demo.ts'), home: join(web, 'site/home.js') },
     bundle: true,
     format: 'esm',
+    external: ['/demo.js'],
     minify: !process.argv.includes('--dev'),
     sourcemap: true,
-    outfile: join(dist, 'app.js'),
+    outdir: dist,
+  });
+  // The small site script applies the palette before paint. The editor loads on approach.
+  await build({
+    entryPoints: [join(web, 'site/site.js')], bundle: true, format: 'iife',
+    minify: !process.argv.includes('--dev'), outfile: join(dist, 'site.js'),
   });
   // The site is the root page; the app is the page at /app.
   await cp(join(web, 'app.html'), join(dist, 'app.html'));
-  for (const file of ['index.html', 'privacy.html', 'terms.html', 'site.css', 'site.js', 'poster.jpg', 'preview.png', 'trailer.mp4', 'docs']) await cp(join(web, 'site', file), join(dist, file), { recursive: true });
+  for (const file of ['index.html', 'privacy.html', 'terms.html', 'site.css', 'home.css', 'docs.css', 'clips', 'poster.jpg', 'preview.png', 'trailer.mp4', 'docs']) await cp(join(web, 'site', file), join(dist, file), { recursive: true });
   // Code samples are coloured here, once, so the pages show them without running anything.
   const { highlightPage } = await import('./highlight.mjs');
   const { layoutPage } = await import('./docs-layout.mjs');

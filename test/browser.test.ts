@@ -496,12 +496,18 @@ test('browser: on a phone the files are a drawer, and a typo is fixed with the t
   await mia.until(`document.querySelector('.workspace')`, 'the project to open');
   // Nothing is wider than the screen.
   assert.ok(await mia.js(`document.documentElement.scrollWidth <= innerWidth`), 'the page fits the phone\'s width');
+  assert.ok(await mia.js(`document.querySelector('.tree').inert`));
   await mia.click('button', 'Show or hide files');
   await mia.until(`document.querySelector('.workspace').classList.contains('files-open')`, 'the drawer to open');
   await new Promise((done) => setTimeout(done, 400)); // it slides in
   await mia.click('.tree a.row-main', 'intro.bdtalk');
   await mia.until(`document.querySelector('.stage .cm-content')?.textContent.includes('travellre')`, 'the file to open');
   await mia.until(`!document.querySelector('.workspace').classList.contains('files-open')`, 'the drawer to close once a file is chosen');
+  assert.ok(await mia.js(`document.querySelector('.tree').inert`));
+  await mia.click('button.tool', 'History');
+  await mia.until(`document.querySelector('.main').inert && document.activeElement.matches('.panel-head button')`, 'focus inside the mobile history panel');
+  await mia.press('Escape');
+  await mia.until(`!document.querySelector('.main').inert && document.activeElement.title === 'History'`, 'return to History');
   await mia.caretAfter('travellre');
   await mia.press('Backspace');
   await mia.press('Backspace');
@@ -608,6 +614,30 @@ test('browser: light and dark, and the choice is kept', { skip }, async () => {
   await clean();
 });
 
+test('browser: homepage demo edits and switches files locally and shares its theme with docs', { skip }, async () => {
+  const visitor = await person(null);
+  await visitor.goto('/');
+  await visitor.click('#mode');
+  const theme = await visitor.js('document.documentElement.dataset.theme');
+  await visitor.click('#try');
+  await visitor.until("document.querySelector('.talk-play-text') && document.activeElement.matches('.cm-content')", 'the editable first line');
+  await visitor.type('A new crossing');
+  await visitor.until("document.querySelector('.talk-play-text')?.textContent.includes('A new crossing')", 'the live preview to update');
+  await visitor.click('#fares');
+  await visitor.until("document.querySelector('.grid input')", 'the fares table');
+  await visitor.click('#return');
+  await visitor.until("document.querySelector('.talk-play-text')?.textContent.includes('A new crossing')", 'the local edit to survive switching files');
+  await visitor.until("document.querySelector('.saved')?.textContent.includes('version 2')", 'a local revision');
+  await visitor.click('button', 'History');
+  await visitor.click('.panel button.item', 'Version 1');
+  await visitor.click('button', 'Restore this version');
+  await visitor.until("document.querySelector('.talk-play-text')?.textContent.includes('last ferry')", 'the original greeting to return');
+  assert.equal(await visitor.js("performance.getEntriesByType('resource').some(r=>new URL(r.name).pathname.startsWith('/api/'))"), false);
+  await visitor.goto('/docs/godot');
+  assert.equal(await visitor.js('document.documentElement.dataset.theme'), theme);
+  await clean();
+});
+
 test('browser: the site\'s pages load clean, their links lead somewhere, and code samples are coloured', { skip }, async () => {
   const visitor = await person(null);
   const pages = ['/', '/privacy', '/terms', ...readdirSync(join(root, 'web/site/docs')).filter((name) => name.endsWith('.html')).map((name) => `/docs/${name.replace('.html', '')}`)];
@@ -667,5 +697,36 @@ test('browser: a person changes their user name; a taken one is refused with one
   await other.type('5');
   await eventually(() => assert.match(made.text('data/enemies.json') ?? '', /"speed": 1\.55/));
   await dana.until(`document.querySelector('.peers .avatar[title="wren is here"]') && !document.querySelector('.peers .avatar[title="robin is here"]')`, 'dana to see wren, not robin, as here');
+  await clean();
+});
+
+test('browser: a dialogue starter opens a playable conversation and file search finds it', { skip }, async () => {
+  const made = await project('Starter', {});
+  const mia = await person('mia');
+  await mia.goto(`/app#/p/${made.id}`);
+  await mia.click('.starter-list button', 'Dialogue');
+  await mia.until(mia.find('.cm-content', 'The last ferry'), 'the starter dialogue to open');
+  await mia.click('.filebar button', 'Preview');
+  assert.ok(await mia.js(`(() => {
+    const state = document.querySelector('.file-state');
+    const pill = state.querySelector('.pill');
+    const saved = state.querySelector('.saved');
+    const stage = document.querySelector('.stage');
+    const original = saved.textContent;
+    const before = stage.getBoundingClientRect().top;
+    pill.hidden = false;
+    pill.textContent = 'Game: passed';
+    saved.textContent = 'Saved · version 12345';
+    const after = stage.getBoundingClientRect().top;
+    pill.hidden = true;
+    saved.textContent = original;
+    return before === after;
+  })()`), 'the file stays put when save and game states change');
+  await mia.click('.talk-play-choices button', 'Where is the pier?');
+  await mia.until(mia.find('.talk-play-text', 'Follow the lanterns'), 'the starter branch to play');
+  await mia.fill('.file-filter', 'Find a file', 'missing');
+  await mia.until(mia.find('.tree-note', 'No matching files'), 'an empty search result');
+  await mia.press('Escape');
+  await mia.until(mia.find('.row-main', 'intro.bdtalk'), 'Escape to clear the filter');
   await clean();
 });

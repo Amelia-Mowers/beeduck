@@ -6,19 +6,19 @@
   <title>Run your own server · BeeDuck</title>
   <meta name="description" content="Host BeeDuck yourself: one Node process and one SQLite file. Settings, sign-in, HTTPS, backups and updates.">
   <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/site.css">
-  <script src="/site.js" defer></script>
+  <link rel="stylesheet" href="/docs.css">
+  <script src="/site.js"></script>
 </head>
-<body>
-  <header class="top">
-    <a class="brand" href="/"><img src="/logo.svg" alt="" width="34" height="34"><span>Bee<b>Duck</b></span></a>
-    <nav>
-      <a href="/docs/godot" aria-current="page">Docs</a>
-      <a href="https://github.com/Amelia-Mowers/beeduck">GitHub</a>
-      <a class="button" href="/app">Open the app</a>
-    </nav>
-  </header>
-
+<body class="reading">
+<header class="mast">
+  <a class="wordmark" href="/"><img alt="" src="/logo.svg" width="44" height="44">BeeDuck</a>
+  <a href="/docs/godot" aria-current="page">Docs</a>
+  <a href="/#price">Pricing</a>
+  <button id="mode" aria-label="Toggle dark mode" aria-pressed="false" hidden>☾</button>
+  <a class="go" href="/app">Open app ↗</a>
+</header>
   <main class="doc">
     <h1>Run your own server</h1>
     <p class="intro">BeeDuck is open source, and the whole service is one Node process and one database file. This page takes you from an empty machine to a server your team signs in to.</p>
@@ -107,6 +107,6 @@ sudo systemctl restart beeduck</code></pre>
     <p>The database is brought up to date when the server starts. Back it up before updating.</p>
   </main>
 
-  <footer><span>BeeDuck is open source.</span> <a href="https://github.com/Amelia-Mowers/beeduck">github.com/Amelia-Mowers/beeduck</a> <span class="legal"><a href="/privacy">Privacy</a><a href="/terms">Terms</a></span></footer>
+  <footer><a href="https://github.com/Amelia-Mowers/beeduck">GitHub</a><a href="/docs/self-hosting">Self-hosting</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></footer>
 </body>
 </html>

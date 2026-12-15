@@ -54,6 +54,8 @@ test('talk in Godot: the same cases, and conversations that keep their place thr
 
   // The demo's talk scene, from the local copy of the content, played with key presses.
   const demoed = spawnSync('godot', ['--headless', '--path', project, 'res://tests/demo_probe.tscn'], { env: { ...process.env, BEEDUCK_SOURCE: 'local' }, encoding: 'utf8', timeout: 60_000 });
+  const edit = demoed.stdout.split('\n').find(line => line.startsWith('EDIT|'));
+  assert.deepEqual(JSON.parse(edit?.slice(5) ?? 'null'), [true, true, 'Welcome, traveller. The road north is crawling with slimes.'], demoed.stdout + demoed.stderr);
   const demo = demoed.stdout.split('\n').filter((l) => l.startsWith('BD|')).map((l) => JSON.parse(l.slice(3)));
   assert.deepEqual(demo.map((said) => [said.text, said.choices]), [
     ['Welcome, traveller. The road north is closed.', ['What closed it?', 'I\'ll find another way.']],

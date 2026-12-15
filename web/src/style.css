@@ -150,6 +150,7 @@ input::placeholder { color: var(--muted); opacity: .8; }
 .tree .field-error { padding: 2px 8px 6px; }
 
 .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.file-state, .file-actions { display: contents; }
 .filebar { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 4px 14px; border-bottom: 1px solid var(--line); font-size: 13px; flex-wrap: wrap; row-gap: 4px; }
 .crumb { display: flex; gap: 5px; color: var(--muted); flex: none; max-width: 60%; overflow: hidden; white-space: nowrap; }
 .crumb .leaf { color: var(--ink); font-weight: 600; }
@@ -320,3 +321,194 @@ button.link { display: inline; min-height: 0; padding: 0; border: 0; background:
 .talk-note:hover, .talk-note:focus-visible { background: var(--tint); }
 .talk-play-props { display: flex; flex-wrap: wrap; gap: 4px 8px; margin: -4px 0 10px; font: 11.5px var(--mono); color: var(--muted); }
 .talk-play-props span { padding: 0 6px; border: 1px solid var(--line); border-radius: 9px; }
+
+/* Application surfaces. The marketing sandbox has its own outer layout. */
+html[data-theme="arcade-light"] { --page: #fff9eb; --edge: #253032; --shadow: #253032; }
+html[data-theme="arcade-dark"] { --page: #10161d; --edge: #50606e; --shadow: #080e16; }
+.application {
+  background: var(--page, var(--bg));
+  --raised: 3px 4px var(--shadow, transparent);
+  --border: var(--edge, var(--line));
+}
+.application :is(button,.button,select,input) { border-radius: 8px; min-height: 36px; }
+.application :is(button,.button) { font-weight: 700; }
+.application :is(button,.button):hover:not(:disabled) { border-color: var(--name); }
+.application :is(button,.button).primary { font-weight: 850; border-color: var(--border); padding-inline: 16px; }
+.application input[type=checkbox] { min-height: auto; }
+.application .icon-button { min-height: 30px; }
+.application .topbar { min-height: 56px; padding: 9px 18px; gap: 10px; }
+.application .brand { font-size: 19px; letter-spacing: -.045em; font-weight: 1000; gap: 3px; }
+.application .brand img { width: 32px; height: 32px; }
+.application .account { border-radius: 24px; }
+.application .account .label { max-width: 10rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.application .menu { width: min(310px,94vw); max-height: calc(100dvh - 70px); overflow: auto; padding: 16px; border-radius: 14px; }
+.application .menu-title { font-weight: 850; overflow-wrap: anywhere; }
+.application .choices button { padding-inline: 9px; min-height: 32px; }
+.application .menu-item { justify-content: start; padding-left: 14px; }
+.application h1 { font-weight: 950; font-size: clamp(29px,4vw,40px); letter-spacing: -.05em; }
+.application h2 { font-size: 19px; letter-spacing: -.025em; font-weight: 850; }
+.application :is(.card,.table-scroll) { background: var(--bg); padding: 22px; border-radius: 16px; }
+.application .inline-form { gap: 9px; }
+.application .inline-form label { font-weight: 800; font-size: 14px; }
+.application .field-row > :is(input,button,select) { min-height: 40px; }
+.application .signin-page { background: radial-gradient(color-mix(in srgb,var(--ink) 9%,transparent) 1px,transparent 1px) center/22px 22px; }
+.application .signin-card { max-width: 29rem; padding: clamp(20px,4vw,38px); border: 2px solid var(--border); box-shadow: var(--raised); gap: 20px; }
+.application .signin-card h1 { font-size: 30px; }
+.application .signin-intro { font-size: 16px; line-height: 1.5; color: var(--muted); }
+.application .signin { min-height: 48px; font-weight: 800; }
+.application .projects-page { max-width: 54rem; padding-top: clamp(28px,7vh,78px); gap: 22px; }
+.projects-title { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; justify-content: space-between; }
+.application .projects-page .card { border: 2px solid var(--border); box-shadow: var(--raised); }
+.application .project-list { gap: 10px; }
+.application .project-list :is(a,.closed) { align-items: center; padding: 17px 20px; border-radius: 12px; }
+.application .project-list a:hover { border-color: var(--name); }
+.application .project-name { font-size: 17px; font-weight: 850; flex: 1; overflow-wrap: anywhere; }
+.project-role { color: var(--name); font-weight: 750; font-size: 13px; }
+.application .project-meta { min-width: 6rem; text-align: right; font-size: 13px; }
+.application .plan-page { max-width: 43rem; padding-top: 44px; gap: 20px; }
+.application .plan-card { gap: 15px; }
+.application .plan-card .pill { color: var(--name); }
+.application .plan-allows { gap: 6px; }
+.application .table-scroll { padding: 0; }
+.application .accounts thead { background: var(--panel); }
+.application .accounts tbody tr:hover { background: var(--hover); }
+.application .accounts :is(button,select) { min-height: 30px; }
+/* Project navigation, connection and file state */
+.application .workspace { background: var(--bg); grid-template-columns: clamp(218px,18vw,290px) minmax(0,1fr) auto; height: 100dvh; }
+.application .workspace > .topbar { background: var(--panel); }
+.application .project-title { color: inherit; text-decoration: none; font-size: 16px; font-weight: 850; letter-spacing: -.02em; }
+.application .peers { max-width: 14vw; overflow: auto; }
+.application .pill { padding: 3px 9px; font-weight: 750; }
+.application .topbar .tool:not([aria-pressed=true]) { background: transparent; border-color: transparent; }
+.application .topbar .tool:hover { background: var(--hover); }
+.application .tool .label { display: inline; }
+.application .tree { padding: 12px 9px; background: var(--panel); }
+.application .tree-head { font-weight: 900; letter-spacing: .09em; }
+.file-filter { display: block; margin: 0 0 12px; width: 100%; background: var(--bg); font-size: 13px; }
+.application .row { margin: 2px 0; border-radius: 8px; }
+.application .row-main { min-height: 37px; font-size: 14px; }
+.application .row.current { box-shadow: inset 3px 0 var(--accent); font-weight: 850; }
+.application .current .icon, .application .row-main.folder .icon { color: var(--name); }
+.application .row-actions button:last-child[aria-label^=Delete]:hover { color: var(--danger); }
+.application .filebar { min-height: 51px; padding: 7px 14px; gap: 8px; }
+.application .filebar .crumb { min-width: 0; max-width: 100%; overflow: auto; scrollbar-width: thin; }
+.application .crumb .leaf { font: 650 13px var(--mono); }
+.application .filebar .saved { color: var(--muted); margin-right: 6px; }
+.application .filebar button[title^="Play this"] { font-weight: 850; color: var(--name); }
+.application .stage { min-width: 0; overflow: auto; }
+.application .empty { max-width: 40rem; overflow: auto; gap: 18px; }
+.application .empty h2 { font-size: 28px; letter-spacing: -.04em; }
+.starter-list { display: grid; gap: 8px; }
+.starter-list button { justify-content: space-between; min-height: 44px; gap: 8px; flex-wrap: wrap; white-space: normal; }
+.starter-list button:hover { background: var(--tint); }
+.starter-list code { color: var(--name); overflow-wrap: anywhere; }
+.application .cm-editor .cm-scroller { font: 14px/1.72 var(--mono); }
+.application .cm-editor .cm-content { padding-block: 18px; }
+.application .cm-editor .cm-line { padding-inline: 10px; }
+.application .cm-search { white-space: normal; }
+.application .cm-search button { padding: 3px 7px; min-height: 30px; }
+.application .cm-search button[name=close] { min-height: 22px; }
+.application .grid-wrap { padding: 18px; }
+.application .grid th { top: -18px; }
+.application .grid input { border-radius: 0; min-height: 40px; padding-inline: 12px; min-width: 8.5rem; }
+.application .grid th input { font-weight: 850; color: var(--name); }
+.application .grid tr:focus-within td { background: var(--panel); }
+.application .grid-actions { position: sticky; left: 0; flex-wrap: wrap; }
+.application .panel { width: clamp(320px,26vw,400px); }
+.application .panel-head { padding: 12px 16px; min-height: 51px; }
+.application .panel-body { grid-template-columns: minmax(0,1fr); gap: 16px; padding: 18px; overflow-wrap: anywhere; }
+.application .panel :is(.list,.item,.type-form,.field-row,.person,.person>*) { min-width: 0; }
+.application .panel .item { padding: 11px; flex-wrap: wrap; }
+.application .panel h3 { letter-spacing: .09em; }
+.application .panel .person { flex-wrap: wrap; }
+.application .panel .type-form { gap: 9px; }
+.application .panel .note { line-height: 1.55; }
+.application .project-title:hover { text-decoration: underline; }
+.application .panel .field-row:has(select) input { flex-basis: 100%; }
+.application .panel .field-row select { flex: 1; }
+.application .panel .field-row .confirm { flex-wrap: wrap; }
+.application .panel .confirm button { white-space: normal; }
+.application .panel .field-row:has(select) { display: flex; }
+.application .panel .field-row:has(select) input { min-width: 100%; }
+.application .panel .secret { user-select: all; }
+/* On large screens keep the playing line and its source in view together. */
+.application .talk-play { background: var(--panel); }
+.application .talk-play-bar { padding: 10px 14px; gap: 6px; }
+.application .talk-play-bar strong { font-size: 16px; font-weight: 900; }
+.application .talk-play-about { flex: 1 1 100%; order: 1; }
+.application .talk-play-line { padding: 18px 16px 8px; overflow-wrap: anywhere; }
+.application .talk-play-speaker { color: var(--name); font-size: 15px; font-weight: 900; }
+.application .talk-play-text { font-size: 17px; }
+.application .talk-play-choices button { padding: 9px 13px; white-space: normal; overflow-wrap: anywhere; }
+.application .talk-value { min-height: 22px; padding-inline: 8px; }
+.application .talk-value-input { min-height: 24px; }
+.application .talk-play-vars { padding: 8px 16px 16px; }
+.application .talk-play-bar button { min-height: 32px; padding-inline: 8px; }
+.application .talk-note { min-height: 28px; }
+@media(min-width:1150px) {
+  .application .workspace:not(:has(.panel:not([hidden]))) .main:has(.talk-play:not([hidden])) {
+    display: grid; grid-template: repeat(5,auto) minmax(0,1fr) / minmax(0,1fr) minmax(365px,35%);
+  }
+  .application .main > * { grid-column: 1/-1; }
+  .application .main .stage { grid-column: 1; grid-row: 6; }
+  .application .main .talk-play { grid-column: 2; grid-row: 6; }
+  .application .workspace:not(:has(.panel:not([hidden]))) .talk-play { max-height: none; border-left: 1px solid var(--line); border-top: 0; }
+  .application .talk-play-choices button { width: 100%; }
+}
+@media(max-width:1100px) {
+  .application .workspace > .topbar { flex-wrap: wrap; padding: 7px 10px; gap: 6px; }
+  .application .workspace .brand-name, .application .workspace .topbar .sep, .application .topbar .tool .icon { display: none; }
+  .application .workspace .project-title { max-width: 19vw; }
+  .application .topbar .tool { padding-inline: 7px; }
+  .application .panel { width: 315px; }
+}
+@media(max-width:760px) {
+  .application .workspace { grid-template-columns: minmax(0,1fr); }
+  .application .workspace > .topbar { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 4px; }
+  .application .workspace .topbar > .only-narrow { width: auto; color: var(--ink); justify-self: start; padding: 4px; }
+  .application .workspace .brand { display: none; }
+  .application .workspace .topbar > .spacer { display: none; }
+  .application .workspace .project-title { max-width: none; font-size: 14px; width: calc(200% - 48px); }
+  .application .workspace .topbar > .pill { justify-self: end; font-size: 11px; padding-inline: 4px; }
+  .application .workspace .topbar > .pill + .pill, .application .workspace .peers:not(:empty) { grid-row: 3; }
+  .application .workspace .peers:empty { display: none; }
+  .application .workspace .menu-wrap { grid-row: 1; grid-column: 4; justify-self: end; }
+  .application .workspace .topbar .tool { grid-row: 2; font-size: 12px; padding-inline: 2px; justify-content: center; }
+  .application .workspace .topbar .account .label { display: none; }
+  .application .tree { visibility: hidden; width: min(335px,90vw); }
+  .application .files-open .tree { visibility: visible; }
+  .application .panel { top: 0; width: min(395px,100vw); }
+  .application .filebar { padding: 6px 10px; }
+  .application .filebar .crumb { flex: 1 1 45%; }
+  .application .filebar .spacer { display: none; }
+  .application .filebar .type-pick { max-width: 160px; }
+  .application .empty { padding: 18px; }
+  .application .project-list :is(a,.closed) { padding: 14px; flex-wrap: wrap; }
+  .application .project-name { flex-basis: 100%; }
+  .application .project-meta { min-width: 0; }
+  .application .talk-play-bar { padding: 7px; }
+  .application .talk-play-bar .tool { font-size: 12px; min-height: 36px; }
+  .application .talk-play-about { display: none; }
+  .application .talk-play-line { padding: 10px; }
+  .application .talk-play-choices { flex-direction: row; flex-wrap: wrap; }
+  .application .talk-play-text { font-size: 15px; }
+  .application .grid input, .application .inline-form input, .application .file-filter { font-size: 16px; }
+  .application .cm-editor .cm-scroller { font-size: 13px; }
+}
+
+/* A changing save message or game report must never move the editor under the cursor. */
+.application .main { container-type: inline-size; }
+.application .file-state, .application .file-actions { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.application .file-state { flex: 1 1 0; min-height: 25px; }
+.application .file-actions { flex-wrap: wrap; }
+.application .file-state .crumb { flex: 1; }
+.application .file-state .spacer { display: none; }
+.application .file-state .saved { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+@container (max-width: 850px) {
+  .application .filebar:has(.tool:not([hidden])) .file-state { flex-basis: 100%; }
+}
+@container (max-width: 600px) {
+  .application .filebar .file-state { flex-basis: 100%; }
+  .application .file-actions { width: 100%; }
+  .application .file-actions .type-pick { margin-left: auto; flex: 1; }
+}

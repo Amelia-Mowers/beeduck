@@ -18,7 +18,7 @@ export type Options = CoreOptions & { dbPath: string; port?: number; host?: stri
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css',
-  '.json': 'application/json', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.map': 'application/json', '.mp4': 'video/mp4', '.jpg': 'image/jpeg', '.zip': 'application/zip',
+  '.json': 'application/json', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.map': 'application/json', '.mp4': 'video/mp4', '.webm': 'video/webm', '.png': 'image/png', '.jpg': 'image/jpeg', '.zip': 'application/zip',
 };
 
 export async function startApp(options: Options): Promise<{ server: Server; port: number; db: Db; close: () => Promise<void> }> {

@@ -1,3 +1,4 @@
+import { Awareness } from 'y-protocols/awareness';
 // The project workspace: file tree, shared editor, and the side panel for
 // history, snapshots and access.
 import * as Y from 'yjs';
@@ -54,7 +55,11 @@ type Folder = { path: string; folders: Map<string, Folder>; files: string[] };
 type Edit = { kind: 'new' } | { kind: 'rename'; path: string };
 
 const VIEW_ONLY = 'You can view this project but not change it.';
-const STARTERS = ['data/enemies.json', 'data/items.csv', 'notes.txt'];
+const STARTERS = [
+  { name: 'Dialogue', path: 'dialogue/intro.bdtalk', content: '@harbor\nKeeper: The last ferry leaves at dusk.\n- Where is the pier?\n    Keeper: Follow the lanterns.\n- Goodbye. => END\n@end harbor\n' },
+  { name: 'Table', path: 'data/items.csv', content: 'id,name,price\npear,Pear,2\nticket,Ticket,5\n' },
+  { name: 'JSON', path: 'data/enemies.json', content: '{\n  "slime": { "health": 30 }\n}\n' },
+];
 
 const readGrammar: Reader = async (file) => {
   const res = await fetch(`/grammars/${file}`);
@@ -118,10 +123,19 @@ async function languageFor(type: FileType, engine: () => Diagnostic[] = () => []
   return extensions;
 }
 
-export async function openWorkspace(root: HTMLElement, user: User, projectId: string, initialPath: string | null, denied: () => void = () => {}): Promise<Workspace | null> {
+export interface SampleProject {
+  info: ProjectInfo;
+  doc: Y.Doc;
+  controls: HTMLElement[];
+  history: Map<string,(HistoryEntry & {content?:string})[]>;
+  save: () => number;
+  opened: (path: string) => void;
+}
+
+export async function openWorkspace(root: HTMLElement, user: User, projectId: string, initialPath: string | null, denied: () => void = () => {}, sample?: SampleProject): Promise<Workspace | null> {
   let info: ProjectInfo;
   try {
-    info = await api<ProjectInfo>('GET', `/projects/${projectId}`);
+    info = sample?.info ?? await api<ProjectInfo>('GET', `/projects/${projectId}`);
   } catch (e) {
     put(root, h('main', { class: 'welcome' }, h('h1', {}, 'Project not found'),
       h('p', { class: 'lede' }, `${errorMessage(e)}. It may not exist, or you may not be a member.`),
@@ -129,14 +143,15 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     return null;
   }
 
-  const doc = new Y.Doc();
+  const doc = sample?.doc ?? new Y.Doc();
   const files = doc.getMap<Y.Text>('files');
   // File types are project settings, synced like the files are.
   const settingsMap = doc.getMap<string>('settings');
   const fileTypes = doc.getMap<string>('fileTypes');
   // Tabs do not pass edits to each other directly: everything goes through the server, which knows who may have it.
-  const provider = new WebsocketProvider(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/sync`, projectId, doc, { disableBc: true });
-  provider.awareness.setLocalStateField('user', { name: user.login, color: colorFor(user.login), colorLight: lightFor(user.login) });
+  const provider = sample ? null : new WebsocketProvider(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/sync`, projectId, doc, { disableBc: true });
+  const awareness = provider?.awareness ?? new Awareness(doc);
+  awareness.setLocalStateField('user', { name: user.login, color: colorFor(user.login), colorLight: lightFor(user.login) });
 
   let wantedPath = initialPath;
   let openPath: string | null = null;
@@ -184,9 +199,25 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
 
   // ---- skeleton -----------------------------------------------------------
 
-  const status = h('span', { class: 'pill' }, 'Connecting…');
+  const status = h('span', { class: 'pill', role: 'status', title: 'Connection to the project' }, 'Connecting…');
   const peers = h('span', { class: 'peers' });
-  const tree = h('nav', { class: 'tree', 'aria-label': 'Files' });
+  const tree = h('nav', { class: 'tree', id: 'files', 'aria-label': 'Files' });
+  const narrow = matchMedia('(max-width: 760px)');
+  const fileToggle = iconButton('menu', 'Show or hide files', () => drawer(!shell.classList.contains('files-open')), 'only-narrow');
+  fileToggle.setAttribute('aria-controls', 'files');
+  fileToggle.append('Files');
+  const filter = h('input', { class: 'file-filter', type: 'search', placeholder: 'Find a file', 'aria-label': 'Find a file' });
+  filter.addEventListener('input', () => renderTree());
+  filter.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') tree.querySelector<HTMLAnchorElement>('a.row-main')?.click();
+    if (event.key === 'Escape' && filter.value) {
+      event.preventDefault();
+      event.stopPropagation();
+      filter.value = '';
+      renderTree();
+      filter.focus();
+    }
+  });
   const offline = h('div', { class: 'notice warn', hidden: true }, 'Connection lost. Keep typing: your edits stay in this tab and sync when it returns.');
   /** Shown while the project holds more than its owner's account allows. Nothing is lost; it only cannot grow. */
   const full = h('div', { class: 'notice warn', hidden: true });
@@ -206,7 +237,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   }
   doc.on('update', () => { clearTimeout(fullTimer); fullTimer = setTimeout(showFull, 1500); });
   const crumb = h('span', { class: 'crumb' });
-  const saved = h('span', { class: 'saved' });
+  const saved = h('span', { class: 'saved', role: 'status' });
   const typePick = h('select', { class: 'type-pick', 'aria-label': 'File type', title: 'What this file is: how it is highlighted and whether a game reads it as data', onchange: () => {
     if (!openPath || !info.canEdit) return;
     if (typePick.value === '') fileTypes.delete(openPath);
@@ -244,35 +275,52 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     } catch (error) { toast(error instanceof Error ? error.message : 'The game could not be reached.', { error: true }); }
   }
   const playButton = h('button', { type: 'button', class: 'tool', hidden: true, 'aria-pressed': 'false', title: 'Play this file here, without the game', onclick: () => { if (playing) stopPlay(); else startPlay(); } }, 'Preview');
-  const filebar = h('div', { class: 'filebar', hidden: true }, crumb, h('span', { class: 'spacer' }), gamePill, saved, playButton, backButton, jumpButton, viewPick, typePick);
+  const filebar = h('div', { class: 'filebar', hidden: true },
+    h('div', { class: 'file-state' }, crumb, h('span', { class: 'spacer' }), gamePill, saved),
+    h('div', { class: 'file-actions' }, playButton, backButton, jumpButton, viewPick, !sample && typePick));
   const banner = h('div', { class: 'notice', hidden: true });
   /** What the game said is wrong with the open file, in words, where a phone or a table can show it too. */
   const gameSays = h('div', { class: 'game-says', role: 'status', hidden: true });
   const stage = h('div', { class: 'stage' });
   const playBox = h('section', { class: 'talk-play', 'aria-label': 'Preview', hidden: true });
-  const panel = h('aside', { class: 'panel', hidden: true });
+  const panel = h('aside', { class: 'panel', id: 'project-panel', hidden: true });
   const tabButtons = {} as Record<Tab, HTMLButtonElement>;
   const tabButton = (name: Tab, glyph: Parameters<typeof icon>[0], label: string): HTMLButtonElement =>
-    tabButtons[name] = h('button', { type: 'button', class: 'tool', 'aria-pressed': 'false', onclick: () => showTab(tab === name ? null : name) }, icon(glyph), h('span', { class: 'label' }, label));
-  const projectTitle = h('span', { class: 'project-title' }, info.project.name);
+    tabButtons[name] = h('button', { type: 'button', class: 'tool', title: label, 'aria-label': label, 'aria-controls': 'project-panel', 'aria-pressed': 'false', onclick: () => showTab(tab === name ? null : name) }, icon(glyph), h('span', { class: 'label' }, label));
+  const projectTitle = sample ? h('span', {class:'project-title'}, info.project.name) : h('a', { class: 'project-title', href: '#/', title: 'All projects' }, info.project.name);
+  if (sample) { status.textContent = 'Local demo'; status.title = 'Edits stay in this tab until reload'; }
   const shell = h('div', { class: 'workspace' },
     h('header', { class: 'topbar' },
-      iconButton('menu', 'Show or hide files', () => shell.classList.toggle('files-open'), 'only-narrow'),
-      h('a', { class: 'brand', href: '#/', title: 'All projects' }, h('img', { src: '/logo.svg', alt: 'BeeDuck', width: '22', height: '22' }), h('span', { class: 'brand-name' }, 'BeeDuck')),
-      h('span', { class: 'sep', 'aria-hidden': 'true' }, '/'),
+      fileToggle,
+      !sample && h('a', { class: 'brand', href: '#/', title: 'All projects' }, h('img', { src: '/logo.svg', alt: 'BeeDuck', width: '22', height: '22' }), h('span', { class: 'brand-name' }, 'BeeDuck')),
+      !sample && h('span', { class: 'sep', 'aria-hidden': 'true' }, '/'),
       projectTitle,
       status, !info.canEdit && h('span', { class: 'pill', title: 'You can read this project. The owner decides who can change it.' }, 'View only'), peers, h('span', { class: 'spacer' }),
-      tabButton('history', 'clock', 'History'), tabButton('snapshots', 'tag', 'Snapshots'), tabButton('types', 'braces', 'File types'), tabButton('access', 'people', 'Access'),
-      accountMenu(user)),
-    h('div', { class: 'scrim', onclick: () => shell.classList.remove('files-open') }),
+      tabButton('history', 'clock', 'History'), ...(sample?.controls ?? [tabButton('snapshots', 'tag', 'Snapshots'), tabButton('types', 'braces', 'File types'), tabButton('access', 'people', 'Access'),
+      accountMenu(user)])),
+    h('div', { class: 'scrim', onclick: () => drawer(false) }),
     tree,
     h('main', { class: 'main' }, offline, full, filebar, banner, gameSays, stage, playBox),
     panel);
 
+  function drawer(open: boolean): void {
+    const visible = open && narrow.matches;
+    if (visible && tab) showTab(null);
+    shell.classList.toggle('files-open', visible);
+    tree.inert = narrow.matches && !visible;
+    fileToggle.setAttribute('aria-expanded', String(visible));
+    if (visible) tree.querySelector<HTMLElement>('.close-files')?.focus();
+    shell.querySelector<HTMLElement>('.topbar')!.inert = visible || (narrow.matches && !!tab);
+    shell.querySelector<HTMLElement>('.main')!.inert = visible || (narrow.matches && !!tab);
+  }
+  const resize = (): void => drawer(false);
+  narrow.addEventListener('change', resize);
+  resize();
+
   // ---- saving indicator ---------------------------------------------------
 
   function showSaved(text?: string): void {
-    saved.textContent = text ?? (version ? `Saved · version ${version}` : '');
+    saved.textContent = text ?? (version ? `${sample ? 'Local' : 'Saved'} · version ${version}` : '');
   }
 
   doc.on('update', () => {
@@ -282,7 +330,8 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     clearTimeout(saveTimer);
     saveTimer = setTimeout(async () => {
       try {
-        ({ project: { version } } = await api<ProjectInfo>('GET', `/projects/${projectId}`));
+        if (sample) version = sample.save();
+        else ({ project: { version } } = await api<ProjectInfo>('GET', `/projects/${projectId}`));
         showSaved();
         if (tab === 'history') void renderPanel();
         void checkReports();
@@ -308,18 +357,22 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   }
 
   function restingState(): void {
-    if (!provider.synced) return empty(h('p', {}, 'Loading files…'));
+    if (!(provider?.synced ?? true)) return empty(h('p', {}, 'Loading files…'));
     wasEmpty = files.size === 0;
     if (files.size > 0) {
       return empty(h('h2', {}, 'No file open'), h('p', {}, 'Choose a file from the list to start editing.'),
-        h('button', { type: 'button', class: 'only-narrow', onclick: () => shell.classList.add('files-open') }, 'Show files'));
+        h('button', { type: 'button', class: 'only-narrow', onclick: () => drawer(true) }, 'Show files'));
     }
     if (!info.canEdit) return empty(h('h2', {}, 'No files yet'), h('p', {}, 'This project is empty. Files appear here as soon as someone adds them.'));
     empty(h('h2', {}, 'Add the first file'),
-      h('p', {}, 'Files are plain text. Everyone in the project sees edits as they happen, and each file gets a URL your engine can read.'),
-      inlineForm({ label: 'File path', placeholder: STARTERS[0], action: 'Create file', submit: (path) => createFile(path) }),
-      h('div', { class: 'chips' }, h('span', {}, 'Or start from:'),
-        ...STARTERS.map((path) => h('button', { type: 'button', class: 'chip', onclick: () => createFile(path) }, path))));
+      h('p', {}, 'Start with a working example or enter a file path below. Everyone in the project can see your changes.'),
+      h('div', { class: 'starter-list' }, ...STARTERS.map(({ name, path, content }) =>
+        h('button', { type: 'button', onclick: () => {
+          if (!files.has(path)) files.set(path, new Y.Text(content));
+          goto(path);
+        } }, h('strong', {}, name), h('code', {}, path)))),
+      inlineForm({ label: 'File path', placeholder: 'notes.txt', action: 'Create file', submit: (path) => createFile(path) }),
+      h('a', { href: '/docs/godot', target: '_blank', rel: 'noopener' }, 'Connect your Godot project ↗'));
   }
 
   function mount(text: string, extensions: Extension[]): void {
@@ -327,7 +380,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     grid?.destroy();
     grid = null;
     put(stage);
-    view = new EditorView({ parent: stage, state: EditorState.create({ doc: text, extensions: [keymap.of([{ key: 'Mod-Enter', run: () => { if (jumpButton.hidden) return false; void jumpGame(); return true; } }]), basicSetup, keymap.of([indentWithTab]), editorTheme, EditorView.lineWrapping, ...extensions] }) });
+    view = new EditorView({ parent: stage, state: EditorState.create({ doc: text, extensions: [keymap.of([{ key: 'Mod-Enter', run: () => { if (sample && !playButton.hidden && !previewing) { startPlay(true); return true; } if (jumpButton.hidden) return false; void jumpGame(); return true; } }]), basicSetup, EditorView.contentAttributes.of({ 'aria-label': openPath ?? 'File editor' }), keymap.of([indentWithTab]), editorTheme, EditorView.lineWrapping, ...extensions] }) });
     showGames();
     showWorld();
   }
@@ -349,6 +402,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     checkedText = null;
     gamePill.hidden = gameSays.hidden = true;
     renderTypePick();
+    playButton.disabled = jumpButton.disabled = false;
     previewing = null;
     banner.hidden = true;
     filebar.hidden = false;
@@ -368,17 +422,20 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       view = null;
       grid?.destroy();
       put(stage);
-      grid = mountGrid(stage, text, !info.canEdit, { awareness: provider.awareness, path }, () => { if (openPath === path) void open(path); }, (content) => shapeProblems(path, content));
+      grid = mountGrid(stage, text, !info.canEdit, { awareness, path }, () => { if (openPath === path) void open(path); }, (content) => shapeProblems(path, content));
     } else {
-      mount(text.toString(), [keymap.of(yUndoManagerKeymap), language.of(extensions), yCollab(text, provider.awareness, { undoManager: new Y.UndoManager(text) }),
+      mount(text.toString(), [keymap.of(yUndoManagerKeymap), language.of(extensions), yCollab(text, awareness, { undoManager: new Y.UndoManager(text) }),
         ...(info.canEdit ? [] : [EditorState.readOnly.of(true)])]);
     }
     watchSchema(path);
-    shell.classList.remove('files-open');
+    drawer(false);
     renderTree();
     void checkReports();
     if (tab === 'history') void renderPanel();
-    if (matchMedia('(pointer: fine)').matches) view?.focus();
+    if (sample) {
+      if (!playButton.hidden && !playing) startPlay();
+      sample.opened(path);
+    } else if (matchMedia('(pointer: fine)').matches) view?.focus();
   }
 
   function replaceText(path: string, content: string): void {
@@ -394,10 +451,13 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   async function preview(path: string, entry: HistoryEntry): Promise<void> {
     let content = '';
     try {
-      if (!entry.deleted) ({ content } = await api('GET', `/projects/${projectId}/file?path=${encodeURIComponent(path)}&version=${entry.version}`));
+      if (sample) content = sample.history.get(path)?.find(e => e.version === entry.version)?.content ?? '';
+      else if (!entry.deleted) ({ content } = await api('GET', `/projects/${projectId}/file?path=${encodeURIComponent(path)}&version=${entry.version}`));
     } catch (e) { return toast(errorMessage(e), { error: true }); }
     const extensions = await languageFor(typeFor(path, settings()));
     if (openPath !== path) return;
+    if (playing) stopPlay();
+    playButton.disabled = jumpButton.disabled = true;
     previewing = entry;
     engineMarks = [];
     checkedText = null;
@@ -426,6 +486,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
    * the editor still holds exactly that text.
    */
   async function checkReports(): Promise<void> {
+    if (sample) return;
     const path = openPath;
     if (!path || previewing || !(view || grid)) return;
     let found: FileStatus;
@@ -531,11 +592,12 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     const byName = typeFor(openPath, { types, overrides: {} });
     const chosen = types.some((type) => type.id === overrides[openPath!]) ? overrides[openPath] : '';
     put(typePick,
-      h('option', { value: '', selected: chosen === '' }, `${byName.name} (from the file name)`),
+      h('option', { value: '', selected: chosen === '' }, `Auto · ${byName.name}`),
       ...types.map((type) => h('option', { value: type.id, selected: chosen === type.id }, type.name)));
     typePick.value = chosen;
     typePick.disabled = !info.canEdit;
-    jumpButton.hidden = playButton.hidden = typeFor(openPath, { types, overrides }).format !== 'talk';
+    playButton.hidden = typeFor(openPath, { types, overrides }).format !== 'talk';
+    jumpButton.hidden = !!sample || playButton.hidden;
     if (playButton.hidden && playing) stopPlay();
     showWorld();
   }
@@ -565,6 +627,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   // ---- files --------------------------------------------------------------
 
   const goto = (path: string | null): void => {
+    if (sample) return navigate(path);
     const hash = fileHash(projectId, path);
     if (location.hash === hash) navigate(path);
     else location.hash = hash;
@@ -572,7 +635,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
 
   function navigate(path: string | null): void {
     wantedPath = path;
-    if (!provider.synced) return;
+    if (!(provider?.synced ?? true)) return;
     if (!path) return restingState();
     if (path !== openPath || previewing) void open(path);
   }
@@ -630,6 +693,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   const editError = h('p', { class: 'field-error', role: 'alert', hidden: true });
 
   function startEdit(next: Edit, value: string): void {
+    filter.value = '';
     edit = next;
     editInput.value = value;
     editError.hidden = true;
@@ -644,7 +708,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   }
 
   editInput.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') return stopEdit();
+    if (event.key === 'Escape') { event.stopPropagation(); return stopEdit(); }
     if (event.key !== 'Enter' || !edit) return;
     const value = editInput.value.trim();
     try {
@@ -663,8 +727,10 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   editInput.addEventListener('blur', () => { if (!rendering && edit) stopEdit(); });
 
   function folderTree(): Folder {
+    const query = filter.value.trim().toLowerCase();
     const top: Folder = { path: '', folders: new Map(), files: [] };
     for (const path of [...files.keys()].filter(validPath).sort((a, b) => a.localeCompare(b))) {
+      if (query && !path.toLowerCase().includes(query)) continue;
       let at = top;
       const parts = path.split('/');
       for (const part of parts.slice(0, -1)) {
@@ -681,9 +747,9 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     const indent = `padding-left:${8 + depth * 14}px`;
     const rows: Node[] = [];
     for (const [name, child] of folder.folders) {
-      const isOpen = !collapsed.has(child.path);
+      const isOpen = !!filter.value || !collapsed.has(child.path);
       rows.push(h('div', { class: 'row' },
-        h('button', { type: 'button', class: 'row-main folder', style: indent, 'aria-expanded': String(isOpen), onclick: () => {
+        h('button', { type: 'button', class: 'row-main folder', style: indent, disabled: !!filter.value, 'aria-expanded': String(isOpen), onclick: () => {
           if (isOpen) collapsed.add(child.path); else collapsed.delete(child.path);
           renderTree();
         } }, icon('chevron'), h('span', { class: 'name' }, name)),
@@ -696,8 +762,8 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
         continue;
       }
       rows.push(h('div', { class: `row${path === openPath ? ' current' : ''}` },
-        h('a', { class: 'row-main', style: indent, href: fileHash(projectId, path), title: path, 'aria-current': path === openPath ? 'page' : undefined,
-          onclick: () => { if (path === openPath) navigate(path); },
+        h('a', { class: 'row-main', style: indent, href: sample ? '#demo' : fileHash(projectId, path), title: path, 'aria-current': path === openPath ? 'page' : undefined,
+          onclick: (event: MouseEvent) => { drawer(false); if (sample) event.preventDefault(); if (sample || path === openPath) navigate(path); },
           onkeydown: (event: KeyboardEvent) => {
             if (!info.canEdit) return;
             if (event.key === 'F2') startEdit({ kind: 'rename', path }, path);
@@ -713,15 +779,19 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   function renderTree(): void {
     rendering = true;
     const hadFocus = document.activeElement === editInput;
+    const filtering = document.activeElement === filter;
     const rows = renderFolder(folderTree(), 0);
     put(tree,
       h('div', { class: 'tree-head' }, h('span', {}, 'Files'),
-        info.canEdit && h('button', { type: 'button', class: 'quiet', onclick: () => startEdit({ kind: 'new' }, openPath?.includes('/') ? openPath.slice(0, openPath.lastIndexOf('/') + 1) : '') }, icon('plus'), 'New file')),
+        info.canEdit && h('button', { type: 'button', class: 'quiet', onclick: () => startEdit({ kind: 'new' }, openPath?.includes('/') ? openPath.slice(0, openPath.lastIndexOf('/') + 1) : '') }, icon('plus'), 'New file'),
+        iconButton('close', 'Close files', () => { drawer(false); fileToggle.focus(); }, 'only-narrow close-files')),
+      files.size > 0 && filter,
       edit?.kind === 'new' && h('div', { class: 'row editing' }, editInput),
       edit?.kind === 'new' && editError,
       ...rows,
-      !rows.length && !edit && h('p', { class: 'tree-note' }, provider.synced ? 'No files yet.' : 'Loading…'));
+      !rows.length && !edit && h('p', { class: 'tree-note' }, filter.value ? 'No matching files.' : (provider?.synced ?? true) ? 'No files yet.' : 'Loading…'));
     if (hadFocus) editInput.focus();
+    if (filtering) filter.focus({ preventScroll: true });
     rendering = false;
   }
 
@@ -730,7 +800,10 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   function showTab(next: Tab | null): void {
     // A token on show is put away whenever the panel closes or moves on, and an answer still on its way is ignored.
     if (next !== tab) { revealedToken = null; tokenAsk++; }
+    const previous = tab;
     tab = next;
+    drawer(false);
+    if (!next && previous && narrow.matches) tabButtons[previous].focus();
     if (!tab) put(panel);
     for (const [name, button] of Object.entries(tabButtons)) button.setAttribute('aria-pressed', String(name === tab));
     panel.hidden = !tab;
@@ -738,7 +811,10 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   }
 
   function panelFrame(title: string, ...body: (Node | string | false | null | undefined)[]): void {
+    const firstOpen = !panel.firstChild;
+    panel.setAttribute('aria-label', title);
     put(panel, h('div', { class: 'panel-head' }, h('h2', {}, title), iconButton('close', 'Close panel', () => showTab(null))), h('div', { class: 'panel-body' }, ...body));
+    if (firstOpen && narrow.matches) panel.querySelector('button')?.focus();
   }
 
   async function refreshInfo(): Promise<void> {
@@ -753,15 +829,16 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       if (!path) return panelFrame('History', h('p', { class: 'note' }, 'Open a file to see its earlier versions.'));
       let entries: HistoryEntry[] = [];
       try {
-        ({ history: entries } = await api('GET', `/projects/${projectId}/history?path=${encodeURIComponent(path)}`));
+        if (sample) entries = sample.history.get(path) ?? [];
+        else ({ history: entries } = await api('GET', `/projects/${projectId}/history?path=${encodeURIComponent(path)}`));
       } catch (e) { return panelFrame('History', h('p', { class: 'field-error' }, errorMessage(e))); }
       if (tab !== showing || path !== openPath) return;
       panelFrame('History',
         h('p', { class: 'note' }, `Versions of ${path}. A version is saved about two seconds after typing stops.`),
         h('ol', { class: 'list' },
-          h('li', {}, h('button', { type: 'button', class: 'item', 'aria-current': String(!previewing), onclick: () => void open(path) },
-            h('strong', {}, 'Current'), h('small', {}, 'The live file everyone is editing'))),
-          ...entries.map((entry) => h('li', {}, h('button', { type: 'button', class: 'item', 'aria-current': String(previewing?.version === entry.version), onclick: () => void preview(path, entry) },
+          h('li', {}, h('button', { type: 'button', class: 'item', 'aria-current': String(!previewing), onclick: () => { if (sample) showTab(null); void open(path); } },
+            h('strong', {}, 'Current'), h('small', {}, sample ? 'Your local edits' : 'The live file everyone is editing'))),
+          ...entries.map((entry) => h('li', {}, h('button', { type: 'button', class: 'item', 'aria-current': String(previewing?.version === entry.version), onclick: () => { if (sample || narrow.matches) showTab(null); void preview(path, entry); } },
             h('strong', {}, `Version ${entry.version}${entry.deleted ? ' · deleted' : ''}`),
             h('small', {}, `${entry.authors.join(', ') || 'unknown'} · ${timeAgo(entry.created_at)}`))))),
         !entries.length && h('p', { class: 'note' }, 'Nothing saved for this file yet.'));
@@ -933,7 +1010,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
               })
             : null))),
         info.isOwner
-          ? inlineForm({ label: 'Add a person', placeholder: 'their user name', action: 'Add', extra: newRole, hint: 'They need to have signed in to this server once. "Can edit" lets them change every file; "Can view" lets them read everything and change nothing. What an editor changes reaches teammates’ running games at once, and that can include code, so give "Can edit" only to people you would let push to your game’s repository.', submit: async (login) => {
+          ? inlineForm({ label: 'Add a person', placeholder: 'their user name', action: 'Add', extra: newRole, hint: 'Ask them to sign in once first. Viewers can read all files. Editors can change every file, including code that reaches running games. Only grant editing to people you trust with your repository.', submit: async (login) => {
               const role = newRole.value;
               await api('POST', `/projects/${projectId}/members`, { login: login.toLowerCase(), role });
               toast(role === 'viewer' ? `${login} can now view this project.` : `${login} can now edit this project.`);
@@ -941,6 +1018,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
             } })
           : h('p', { class: 'note' }, `Only the owner${owner ? ` (${owner})` : ''} can add people.`),
         h('h3', {}, 'Read tokens'),
+        h('a', { href: '/docs/godot', target: '_blank', rel: 'noopener' }, 'Connect a game with the Godot addon ↗'),
         h('p', { class: 'note' }, 'A token lets your game read this project on your computer. It cannot edit. Each person makes their own, and it stops working if they leave the project.',
           info.isOwner ? ' As the owner you see everyone’s tokens and can revoke any of them.' : ''),
         revealedToken && h('div', { class: 'reveal' },
@@ -1000,7 +1078,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       if (!selfChange) toast(`${openPath} was deleted or moved by someone else.`);
       openPath = null;
       if (selfChange !== 'rename') goto(null);
-    } else if (!openPath && provider.synced && !wantedPath && wasEmpty !== (files.size === 0)) {
+    } else if (!openPath && (provider?.synced ?? true) && !wantedPath && wasEmpty !== (files.size === 0)) {
       restingState();
     }
     renderTree();
@@ -1031,7 +1109,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       rechecking = false;
     }
   }
-  provider.on('status', ({ status: state }: { status: string }) => {
+  provider?.on('status', ({ status: state }: { status: string }) => {
     const live = state === 'connected';
     everConnected ||= live;
     status.textContent = live ? 'Live' : everConnected ? 'Offline' : 'Connecting…';
@@ -1041,13 +1119,13 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     if (wasConnected && state !== 'connecting') void recheckAccess();
     wasConnected ||= live;
   });
-  provider.on('sync', (synced: boolean) => { if (synced && !openPath) navigate(wantedPath); });
+  provider?.on('sync', (synced: boolean) => { if (synced && !openPath) navigate(wantedPath); });
   /** Tell the open editor where people's running games are in its file. The server says, as its own presence. */
   let gamesShown = '[]';
   let gamesView: EditorView | null = null;
   function showGames(): void {
     const here: { key: string; login: string }[] = [];
-    for (const state of provider.awareness.getStates().values()) {
+    for (const state of awareness.getStates().values()) {
       for (const [login, game] of Object.entries((state.games ?? {}) as Record<string, { path?: unknown; key?: unknown }>)) {
         if (game.path === openPath && typeof game.key === 'string') here.push({ key: game.key, login });
       }
@@ -1106,7 +1184,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
 
   /** This person's own running game, as the server says: where it is and what the variables hold. */
   function myGame(): { path: string; key: string; vars?: Record<string, boolean | number | string>; back?: boolean } | null {
-    for (const state of provider.awareness.getStates().values()) {
+    for (const state of awareness.getStates().values()) {
       const game = (state.games as Record<string, any> | undefined)?.[user.login];
       if (game && typeof game.path === 'string') return game;
     }
@@ -1224,32 +1302,43 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       problems.length > 0 && h('div', { class: 'talk-notes' }, h('div', { class: 'talk-notes-title' }, 'The preview could not do these as the game would:'), ...problems.slice(-8).map(noteFor)),
       skipped.length > 0 && h('details', { class: 'talk-notes' }, h('summary', {}, `${skipped.length === 1 ? '1 line that talks to the game was' : `${skipped.length} lines that talk to the game were`} skipped`), ...skipped.slice(-20).map(noteFor)));
   }
-  provider.awareness.on('change', () => {
+  awareness.on('change', () => {
     // Not now: presence also changes from inside the editor's own update, when it shares this person's caret, and
     // an editor cannot be changed while it is updating. Doing so made it switch caret sharing off.
     queueMicrotask(showGames);
     queueMicrotask(showWorld);
     const names = new Set<string>();
-    for (const [clientId, state] of provider.awareness.getStates()) {
+    for (const [clientId, state] of awareness.getStates()) {
       if (clientId !== doc.clientID && state.user?.name) names.add(state.user.name);
     }
     put(peers, ...[...names].sort().map((name) => h('span', { class: 'avatar', style: `background:${colorFor(name)}`, title: `${name} is here` }, name[0].toUpperCase())));
   });
   const onKey = (event: KeyboardEvent): void => {
-    if (event.key === 'Escape' && shell.classList.contains('files-open')) shell.classList.remove('files-open');
+    if (event.defaultPrevented || event.key !== 'Escape') return;
+    if (shell.classList.contains('files-open')) {
+      drawer(false);
+      fileToggle.focus();
+    } else if (tab && !shell.querySelector('.cm-search, .menu:not([hidden])')) {
+      const button = tabButtons[tab];
+      showTab(null);
+      button.focus();
+    }
   };
   document.addEventListener('keydown', onKey);
 
   put(root, shell);
-  restingState();
+  if (sample && initialPath) await open(initialPath);
+  else restingState();
   // A game may report at any time after a save; look again every few seconds while a file is open.
-  reportTimer = setInterval(() => { if (!document.hidden) void checkReports(); }, 3000);
+  if (!sample) reportTimer = setInterval(() => { if (!document.hidden) void checkReports(); }, 3000);
 
   return {
     projectId,
     navigate,
     destroy: () => {
       clearTimeout(saveTimer);
+      clearTimeout(playTimer);
+      narrow.removeEventListener('change', resize);
       clearTimeout(fullTimer);
       clearInterval(reportTimer);
       document.removeEventListener('keydown', onKey);
@@ -1258,7 +1347,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       watchSchema(null);
       view?.destroy();
       grid?.destroy();
-      provider.destroy();
+      if (provider) provider.destroy(); else awareness.destroy();
       doc.destroy();
       put(root);
     },

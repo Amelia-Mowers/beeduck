@@ -39,6 +39,7 @@ function signInView(devLogin: boolean, providers: string[]): void {
     h('section', { class: 'card signin-card' },
       h('a', { class: 'signin-brand', href: '/' }, h('img', { src: '/logo.svg', alt: '', width: '56', height: '56' })),
       h('h1', {}, 'Sign in to BeeDuck'),
+      h('p', { class: 'signin-intro' }, 'Edit dialogue and data with your team. See changes in your running Godot game.'),
       failed ? h('p', { class: 'field-error', role: 'alert' }, 'Sign-in did not finish. Nothing was changed; try again.') : '',
       providers.length ? h('div', { class: 'providers' }, ...providers.map((name) => h('a', { class: `signin signin-${name}`, href: `/auth/${name}` }, brandMark(name), h('span', {}, `Continue with ${PROVIDER_NAMES[name] ?? name}`)))) : '',
       devLogin ? form : '',
@@ -59,22 +60,36 @@ async function projectsView(user: User, limits?: { projects: number; plan: strin
       location.hash = fileHash(project.id);
     },
   });
+  const list = h('ul', { class: 'project-list' });
+  const noMatches = h('p', { class: 'empty-note', hidden: true }, 'No projects match this name.');
+  const filter = h('input', { type: 'search', placeholder: 'Find a project', 'aria-label': 'Find a project' });
+  const showProjects = (): void => {
+    const query = filter.value.trim().toLowerCase();
+    const visible = projects.filter(p => p.name.toLowerCase().includes(query));
+    noMatches.hidden = !projects.length || !!visible.length;
+    put(list, ...visible.map(p => {
+      const name = h('span', { class: 'project-name' }, p.name);
+      const role = h('span', { class: 'project-role' }, p.mine ? 'Owner' : 'Shared');
+      const meta = h('span', { class: 'project-meta' }, p.closed ? 'Unavailable: owner suspended' : p.version ? `Version ${p.version}` : 'Empty');
+      return h('li', {}, p.closed
+        ? h('div', { class: 'closed', title: 'Nothing in this project has been deleted.' }, name, role, meta)
+        : h('a', { href: fileHash(p.id) }, name, role, meta));
+    }));
+  };
+  filter.addEventListener('input', showProjects);
+  showProjects();
   page(
-    h('header', { class: 'topbar' }, h('span', { class: 'brand' }, h('img', { src: '/logo.svg', alt: '', width: '22', height: '22' }), 'BeeDuck'), h('span', { class: 'spacer' }), accountMenu(user)),
+    h('header', { class: 'topbar' }, h('a', { class: 'brand', href: '/' }, h('img', { src: '/logo.svg', alt: '', width: '32', height: '32' }), 'BeeDuck'),
+      h('span', { class: 'spacer' }), h('a', { href: '/docs/godot' }, 'Godot guide'), accountMenu(user)),
     h('main', { class: 'projects-page' },
-      h('h1', {}, 'Projects'),
-      projects.length
-        ? h('ul', { class: 'project-list' }, ...projects.map((p) => h('li', {}, p.closed
-            // Still listed, so nobody takes it for deleted.
-            ? h('div', { class: 'closed', title: 'Its owner’s account is suspended. Nothing in it has been deleted.' }, h('span', { class: 'project-name' }, p.name), h('span', { class: 'project-meta' }, 'Unavailable: owner suspended'))
-            : h('a', { href: fileHash(p.id) }, h('span', { class: 'project-name' }, p.name),
-              h('span', { class: 'project-meta' }, p.version ? `version ${p.version}` : 'empty')))))
-        : h('p', { class: 'empty-note' }, 'You have no projects yet. A project holds the files one game shares: dialogue, data, scripts.'),
-      // Owned projects are what the limit counts; the list also holds projects shared with this person.
+      h('div', { class: 'projects-title' }, h('h1', {}, 'Projects'),
+        limits ? h('span', { class: 'note' }, `${owned} of ${limits.projects} owned · ${limits.plan === 'free' ? 'Free' : 'Paid'}`) : ''),
+      !projects.length ? h('p', { class: 'empty-note' }, 'You have no projects yet. Create one for your game’s dialogue, data and scripts.') : '',
       limits && owned >= limits.projects
         ? h('p', { class: 'note' }, `You own ${owned} projects, the most ${limits.plan === 'free' ? 'a free account' : 'an account'} allows. Delete one to make another.`,
             ...(limits.plan === 'free' && sells ? [' ', h('a', { href: '#/plan' }, `The paid plan allows ${PLANS.paid.projects}.`)] : []))
-        : h('section', { class: 'card' }, create)));
+        : h('section', { class: 'card' }, create),
+      projects.length > 1 ? filter : '', list, noMatches));
   if (!projects.length) create.querySelector('input')?.focus();
 }
 
@@ -426,6 +441,8 @@ async function route(): Promise<void> {
 }
 
 applyTheme();
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme());
+window.addEventListener('storage', event => { if (event.key === 'beeduck.theme') applyTheme(); });
 window.addEventListener('hashchange', () => void route());
 // Signed out, signed in or deleted in another tab: nothing of the old account stays on this one.
 onAccountChange(startOver);

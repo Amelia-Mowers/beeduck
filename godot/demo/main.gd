@@ -56,6 +56,7 @@ var picked: int = 0
 ## What Marlow remembers of this conversation. The dialogue changes it with $>.
 var marlow: Dictionary = { "asked": 0 }
 var shown: String = ""
+var line_revealed: bool = false
 var letters_owed: float = 0.0
 
 # health and damage
@@ -107,7 +108,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		var choices: Array = run.line["choices"]
 		if key == KEY_SPACE or key == KEY_ENTER:
 			# Only once the line is written out, so nothing is skipped by a held key.
-			if shown != run.line["text"]:
+			if not line_revealed and shown != run.line["text"]:
 				shown = run.line["text"]
 			elif choices.is_empty():
 				run.advance()
@@ -159,6 +160,7 @@ func _start_talk() -> void:
 	run = dialogue.start("", { "warlord": _value(enemies.data, ["warlord"], {}), "marlow": marlow })
 	run.line_shown.connect(func(_line: Dictionary) -> void:
 		shown = ""
+		line_revealed = false
 		picked = 0)
 	# A conversation that ends starts over, so the scene never sits empty.
 	run.ended.connect(func(_reason: String) -> void:
@@ -193,8 +195,10 @@ func _tick_talk(delta: float) -> void:
 		else:
 			letters_owed = 0.0
 	line_label.text = shown
-	# Choices appear once the line is written out, the picked one marked.
-	var choices: Array = line.get("choices", []) if shown == text else []
+	# Reveal once per new line. Live rewrites animate the words without hiding the choices.
+	if shown == text:
+		line_revealed = true
+	var choices: Array = line.get("choices", []) if line_revealed else []
 	picked = clampi(picked, 0, maxi(0, line.get("choices", []).size() - 1))
 	for i: int in choice_labels.size():
 		var label: Label = choice_labels[i]

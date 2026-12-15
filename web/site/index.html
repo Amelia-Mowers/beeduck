@@ -6,85 +6,82 @@
   <title>BeeDuck: edit game dialogue and data together, live in the game</title>
   <meta name="description" content="BeeDuck is a shared editor for a game's dialogue and data. The team edits the same files at the same time, and the running game picks up the changes.">
   <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/site.css">
+  <link rel="stylesheet" href="/home.css">
   <script src="/site.js"></script>
+  <script type="module" src="/home.js"></script>
 </head>
 <body>
-  <header class="top">
-    <a class="brand" href="/"><img src="/logo.svg" alt="" width="34" height="34"><span>Bee<b>Duck</b></span></a>
-    <nav>
-      <a href="/docs/godot">Docs</a>
-      <a href="#price">Price</a>
-      <a href="https://github.com/Amelia-Mowers/beeduck">GitHub</a>
-      <a class="button" href="/app">Open the app</a>
-    </nav>
-  </header>
-
-  <main>
-    <section class="lead">
-      <h1>Changing one line of a game shouldn’t take <em>three people.</em></h1>
-      <p>BeeDuck is a shared editor for a game’s dialogue and data. Writers and designers edit the files in the browser, and the game reads them while it runs.</p>
-      <p class="actions"><a class="button big" href="/app">Open the app</a><a class="plain" href="/docs/godot">Get started with Godot</a></p>
-    </section>
-
-    <video class="film" controls preload="none" poster="/poster.jpg" width="1920" height="1080">
-      <source src="/trailer.mp4" type="video/mp4">
-    </video>
-
-    <section class="talk" id="dialogue">
-      <div>
-        <h2>Dialogue you can rewrite mid-conversation</h2>
-        <p>BeeDuck has its own dialogue language. Write a conversation, play it in the game, and edit it while the character is still talking: the line on screen changes and the conversation stays where it was.</p>
-        <ul>
-          <li>Choices, conditions and jumps, in a form close to Godot Dialogue Manager’s.</li>
-          <li>Writers keep their own variables: <code>var gold = 12</code>, with no game code.</li>
-          <li>Dialogue reads the project’s tables: <code>items.sword.damage</code> is the number in the item table.</li>
-          <li>It can use your game’s own code too: <code>player.health</code> is your player’s health.</li>
-          <li>Sections give a stretch of lines a location, a mood or any other property.</li>
-          <li>Every line has a stable key, ready for save files and translation.</li>
-        </ul>
-        <p><a class="plain" href="/docs/dialogue">How dialogue works</a></p>
+<header class="mast">
+  <a class="wordmark" href="/"><img alt="" src="/logo.svg" width="44" height="44">BeeDuck</a>
+  <a href="/docs/godot">Docs</a>
+  <a href="/#price">Pricing</a>
+  <button id="mode" aria-label="Toggle dark mode" aria-pressed="false" hidden>☾</button>
+  <a class="go" href="/app">Open app ↗</a>
+</header>
+<main class="site">
+  <section class="intro" id="dialogue">
+    <div><div class="eyebrow">Live dialogue　 /　 Godot 4</div>
+      <h1>Write together.<br><em>See it in Godot.</em></h1>
+      <p>Edit dialogue and game data with your team in the browser. With the addon connected, your Godot game updates as you type, even mid-conversation.</p>
+      <div class="actions"><a class="go" href="/docs/godot">Connect Godot ↗</a><a href="#practice">Try the editor ↓</a></div>
+    </div>
+    <figure class="reel" data-shot="dialogue">
+      <div class="footage">
+        <video muted playsinline loop preload="none" aria-label="live dialogue recording" aria-describedby="dialogue-caption"></video>
+        <div class="screen-label">BeeDuck　/　intro.bdtalk</div><div class="screen-label second">Godot 4　/　Running game</div>
       </div>
-<pre><code class="lang-talk">data items = "data/items.csv"
-var gold = 12
-
-@shop [#location=smithy]
-Smith: A sword does {{items.sword.damage}} damage.
-- Buy it. [if gold &gt;= 10]
-    set gold -= 10
-    Smith: That leaves you {{gold}} gold.
-    $&gt; player.equip("sword")
-- Not today. =&gt; END
-@end shop</code></pre>
-    </section>
-
-    <section class="talk" id="preview">
-      <img src="/preview.png" width="1260" height="900" alt="The editor with a conversation playing in a panel under the file: a line of dialogue, a Continue button, and the value of the variable gold.">
-      <div>
-        <h2>Play it before the game has it</h2>
-        <p>Press Preview and the conversation plays in the editor, with its choices, variables and data. No game needs to be running.</p>
-        <ul>
-          <li>When a game is running, the editor shows which line it is on.</li>
-          <li>Each variable shows its value in the game. Click it to change it.</li>
-          <li>One button sends the game to any line, and another takes it back a line.</li>
-        </ul>
-        <p><a class="plain" href="/docs/dialogue#preview">How the preview works</a></p>
+      <figcaption><button class="motion" aria-label="Play live dialogue">Play</button><span id="dialogue-caption">The road changes from “closed” to “crawling with slimes” while Marlow is speaking.</span></figcaption>
+    </figure>
+  </section>
+  <section class="intro story" id="collaboration">
+    <div><div class="eyebrow">Collaboration</div>
+      <h2>Two writers.<br><em>One conversation.</em></h2>
+      <p>Work in the same file at the same time. See your teammates’ cursors and follow their edits as you write your next line.</p>
+    </div>
+    <figure class="reel" data-shot="together">
+      <div class="footage">
+        <video muted playsinline loop preload="none" aria-label="collaboration recording" aria-describedby="together-caption"></video>
+        <div class="screen-label">BeeDuck　/　Mia’s browser</div><div class="screen-label second">BeeDuck　/　Dana’s browser</div>
       </div>
-    </section>
-
-    <section class="points">
-      <div><h2>Edit together</h2><p>Everyone on the team works in the same files at the same time and sees each other’s changes as they are typed.</p></div>
-      <div><h2>See it in the game</h2><p>A game in development loads its content from BeeDuck, so a rewritten line or a new number shows up while the game is running.</p></div>
-      <div><h2>Tables for data</h2><p>Item and enemy data open as a table. Change a cell and the game uses the new value.</p></div>
-      <div><h2>The game checks every change</h2><p>If a change would break the game, the game says why in the editor and keeps the last version that worked.</p></div>
-      <div><h2>Versions for playtests</h2><p>Tag the state of the project. A build set to that tag stays on it while the team keeps editing.</p></div>
-      <div><h2>Works from a phone</h2><p>Fixing a typo does not need a laptop.</p></div>
-    </section>
-
-    <section class="price" id="price">
-      <h2>Price</h2>
-      <div class="plans">
-        <div class="plan">
+      <figcaption><button class="motion" aria-label="Play collaboration">Play</button><span id="together-caption">Mia renames Marlow while Dana rewrites the bridge line. Both changes appear in both browsers.</span></figcaption>
+    </figure>
+  </section>
+  <section class="intro story" id="game-data">
+    <div><div class="eyebrow">Game data　 /　 Godot 4</div>
+      <h2>Tune the numbers<br><em>mid-fight.</em></h2>
+      <p>Change a weapon’s damage in BeeDuck. The next hit in your running Godot game uses the new value. No restart required.</p>
+      <div class="actions"><a id="try-price" href="#demo">Try changing a price ↓</a></div>
+    </div>
+    <figure class="reel" data-shot="balance">
+      <div class="footage">
+        <video muted playsinline loop preload="none" aria-label="game data recording" aria-describedby="balance-caption"></video>
+        <div class="screen-label">BeeDuck　/　items.csv</div><div class="screen-label second">Godot 4　/　Running game</div>
+      </div>
+      <figcaption><button class="motion" aria-label="Play game data">Play</button><span id="balance-caption">Sword damage changes from 1 to 30 in BeeDuck. Watch the next hit deal 30 damage in Godot.</span></figcaption>
+    </figure>
+  </section>
+  <section id="practice">
+    <span id="preview" aria-hidden="true"></span>
+    <div><h2>Try the browser preview</h2>
+    <p>Rewrite the keeper’s greeting and play both choices. This sample runs here, without a Godot connection.</p></div>
+    <button class="go" id="try">Edit the first line ↓</button>
+  </section>
+  <section id="demo" aria-label="Interactive sample project">
+    <div id="app"><p class="loading">Loading the sample project… <a href="/app">Open the app</a></p></div>
+  </section>
+  <div class="caption"><span>Sample project · Edits stay in this tab until reload.</span><span>Try changing the ferry price in <button id="fares">fares.csv</button>.</span></div>
+  <p class="resources"><a href="/docs/dialogue">Writing dialogue</a> · <a href="/docs/dialogue#preview">Preview guide</a></p>
+  <section class="features">
+    <div><h2>Invite your team</h2><p>Invite writers to edit or give reviewers read-only access to the project.</p></div>
+    <div><h2>Catch broken data</h2><p>When your game rejects a change, BeeDuck shows the error and the game keeps the last working version.</p></div>
+    <div><h2>Pin a playtest</h2><p>Keep a build on one snapshot while your team keeps writing. <a href="/docs/releases#playtests">Playtest guide</a></p></div>
+  </section>
+    <section id="pricing">
+      <h2 id="price">Pricing</h2>
+      <div class="plans2">
+        <article>
           <h3>Free</h3>
           <p class="cost">$0</p>
           <ul>
@@ -94,8 +91,8 @@ Smith: A sword does {{items.sword.damage}} damage.
             <li>Any number of people who only view</li>
           </ul>
           <p>No time limit, and nothing is held back: live editing, history, snapshots, the Godot addon.</p>
-        </div>
-        <div class="plan">
+        </article>
+        <article>
           <h3>Paid</h3>
           <p class="cost">$4.99 <span>a month, or $48 a year</span></p>
           <ul>
@@ -105,17 +102,18 @@ Smith: A sword does {{items.sword.damage}} damage.
             <li>Any number of people who only view</li>
           </ul>
           <p>Only the owner of a project pays. The people you invite do not.</p>
-        </div>
+        </article>
       </div>
-      <p>Cancel at any time. The account goes back to free and keeps everything in it. Sales tax or VAT may be added for your country. Sign in and open <b>Plan</b> in the account menu to upgrade; the details are in the <a href="/terms#paid">terms</a>. Running BeeDuck on your own server is free and has none of these limits.</p>
+      <p>Cancel at any time. The account goes back to free and keeps everything in it. Sales tax or VAT may be added for your country. Sign in and open <b>Plan</b> in the account menu to upgrade; the details are in the <a href="/terms#paid">terms</a>. <a href="/docs/self-hosting">Running BeeDuck on your own server</a> is free and has none of these limits.</p>
     </section>
 
-    <section class="state">
-      <h2>Where it stands</h2>
-      <p>BeeDuck is early. It works with Godot 4 today through an addon, and with any other tool through plain web requests. It is open source under the MIT licence, and you can run it on your own server.</p>
-    </section>
-  </main>
-
-  <footer><span>BeeDuck is open source.</span> <a href="https://github.com/Amelia-Mowers/beeduck">github.com/Amelia-Mowers/beeduck</a> <span class="legal"><a href="/privacy">Privacy</a><a href="/terms">Terms</a></span></footer>
+  <section class="release">
+    <h2>Build live. Ship local.</h2>
+    <p>BeeDuck is open source under the MIT licence. Connect Godot 4 with the addon, or use web requests in other tools. Exported Godot games read local files.</p>
+    <div class="actions"><a class="go" href="/docs/godot">Connect Godot ↗</a><a href="/docs/releases">Prepare a release</a></div>
+  </section>
+</main>
+<footer><a href="https://github.com/Amelia-Mowers/beeduck">GitHub</a><a href="/docs/self-hosting">Self-hosting</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></footer>
+<dialog aria-labelledby="reset-title"><form method="dialog"><h2 id="reset-title">Reset Lantern Coast?</h2><p>This clears your sample edits and local history.</p><button autofocus>Cancel</button> <button value="reset" class="danger">Reset project</button></form></dialog>
 </body>
 </html>

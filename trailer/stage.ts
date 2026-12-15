@@ -194,7 +194,7 @@ export async function openStage(options: { out: string; editor: { x: number; y: 
     for (const child of children) child.kill();
     await seed.close().catch(() => {});
     await app.close().catch(() => {});
-    rmSync(work, { recursive: true, force: true });
+    rmSync(work, { recursive: true, force: true, maxRetries: 5 });
     writeFileSync(join(options.out, 'page-errors.json'), JSON.stringify(errors, null, 1));
   };
 

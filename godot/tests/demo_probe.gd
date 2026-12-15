@@ -25,6 +25,17 @@ func _ready() -> void:
 	_say("first")
 	# Space writes the line out, then takes the choice that is marked: the first.
 	await _press(KEY_SPACE)
+	demo._tick_talk(0.0)
+	var original := FileAccess.get_file_as_string("res://content/dialogue/intro.bdtalk")
+	demo.dialogue.set_text(original.replace("closed.", "crawling with slimes."))
+	var stable := true
+	var animated := false
+	for frame in 90:
+		demo._tick_talk(1.0 / 60.0)
+		animated = animated or demo.shown != demo.run.line["text"]
+		stable = stable and demo.choice_labels[0].visible and demo.choice_labels[1].visible
+	print("EDIT|", JSON.stringify([animated, stable, demo.shown]))
+	demo.dialogue.set_text(original)
 	await _press(KEY_SPACE)
 	_say("asked")
 	await _press(KEY_SPACE)
