@@ -703,7 +703,7 @@ test('talk: variables declared in one file are used in another, shown to the edi
   const text = (): string => client.files.get(path)!.toString();
   await helpers.eventually(() => { assert.match(text(), /\[[a-z0-9]{6}\] Keeper: Now/); });
   const keyOf = (line: string): string => new RegExp(`\\[([a-z0-9]{6})\\] ${line}`).exec(text())![1];
-  launch({ PROBE_TALK: path });
+  launch({ PROBE_TALK: path, PROBE_LOCALE: 'fr' });
   const talked = (what: string, check: (event: any) => boolean = () => true) => (event: any) => event.kind === 'talk' && event.what === what && check(event);
   const first = await seen('the first line, with a variable another file declared', talked('shown'));
   assert.equal(first.text, 'You have 10.');
@@ -756,7 +756,13 @@ test('talk: variables declared in one file are used in another, shown to the edi
   await helpers.eventually(() => { assert.deepEqual([client.games().mia?.vars?.gold, client.games().mia?.seen, client.games().mia?.walk], [47, [keyOf('Keeper: Only once')], undefined]); });
   // A route the game cannot take: it stops where it parts, and says so to the editor.
   await ask({ walk: { path, target: keyOf('Keeper: Now'), start: { section: '', picks: [] }, acts: [{ choose: keyOf('Keeper: Now'), picks: [] }] } });
+  from = events.length;
   await helpers.eventually(() => { assert.match(client.games().mia?.walk?.said ?? '', /^The game went another way at "You have 47\.": the choice the route takes is not offered/); });
+
+  // A translation table arrives: the game is in French, so the line on screen is said in French, by its key, values and all.
+  from = events.length;
+  client.write('lines.translation.csv', `keys,_file,en,fr,_stale\n${keyOf('Keeper: You')},${path},You have {{gold}}.,"Vous avez {{gold}}, ""ami"".",\n${keyOf('Keeper: Now')},${path},Now {{gold}}.,,\n`);
+  assert.equal((await seen('the line in French', talked('changed'), from)).text, 'Vous avez 47, "ami".');
 
   // A new variable, declared while the game runs, is there at once.
   client.files.get('dialogue/flags.bdtalk')!.insert(0, 'var keys = 2\n');

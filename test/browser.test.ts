@@ -1122,7 +1122,7 @@ test('browser: a new file can be given its kind by choosing it, without knowing 
   const mia = await person('mia');
   await mia.goto(`/app#/p/${made.id}/notes.txt`);
   await mia.click('.tree-head button', 'New file');
-  await mia.until(`document.activeElement?.matches('.tree input') && document.querySelectorAll('.kind-pick .chip').length === 8`, 'the name and the kinds');
+  await mia.until(`document.activeElement?.matches('.tree input') && document.querySelectorAll('.kind-pick .chip').length === 9`, 'the name and the kinds');
   await mia.type('docs/plan');
   await mia.click('.kind-pick .chip', 'Document');
   await mia.until(`document.activeElement?.matches('.tree input') && document.activeElement.value === 'docs/plan.md' && document.querySelector('.kind-pick .chip[aria-pressed="true"]')?.textContent === 'Document'`, 'the ending to be written, and the name still being typed');
@@ -1205,6 +1205,44 @@ test('browser: a board is columns of cards, and moving a card rewrites only what
   await mia.click('.board-notes a', 'Combat');
   await mia.until(`location.hash.endsWith('/docs/Combat.md')`, 'the link in the notes of a card to be followed');
   await mia.close();
+});
+
+test('browser: a translation table brings in the dialogue\'s lines, is translated a language at a time, and says what has gone stale', { skip }, async () => {
+  const made = await project('Translated', { 'dialogue/gate.bdtalk': 'Guard: Halt.\n- Pay.\n    Guard: Thanks.\n', 'lines.translation.csv': 'keys,_file,_speaker,en,_stale\n' });
+  const mia = await person('mia');
+  await open(mia, made.id, 'dialogue/gate.bdtalk');
+  await eventually(() => assert.match(made.text('dialogue/gate.bdtalk') ?? '', /\[[a-z0-9]{6}\] Guard: Thanks/));
+  const keyOf = (line: string): string => new RegExp(`\\[([a-z0-9]{6})\\] ${line}`).exec(made.text('dialogue/gate.bdtalk')!)![1];
+  await mia.goto(`/app#/p/${made.id}/lines.translation.csv`);
+  await mia.until(`document.querySelector('.translation .board-empty')`, 'the empty table');
+  await mia.click('.translation-bar .tool', 'Bring in lines');
+  await mia.until(`document.querySelectorAll('.translation-table tbody tr').length === 3`, 'the three lines');
+  assert.equal(made.text('lines.translation.csv'), `keys,_file,_speaker,en,_stale\n${keyOf('Guard: Halt')},dialogue/gate.bdtalk,Guard,Halt.,\n${keyOf('- Pay')},dialogue/gate.bdtalk,,Pay.,\n${keyOf('Guard: Thanks')},dialogue/gate.bdtalk,Guard,Thanks.,\n`);
+  // A language to translate into, and a line translated.
+  await mia.click('.translation-bar .tool', 'Add a language');
+  await mia.type('fr\n');
+  await mia.until(`document.querySelector('.translation-bar [role="status"]')?.textContent === '0 of 3 translated'`, 'the count');
+  await mia.click('.translation-cell');
+  await mia.type('Halte.\n');
+  await mia.until(`document.querySelector('.translation-bar [role="status"]')?.textContent === '1 of 3 translated'`, 'the line translated');
+  await eventually(() => assert.match(made.text('lines.translation.csv') ?? '', /,Guard,Halt\.,Halte\.,\n/));
+  // The guard's words change: brought in again, the translation is marked, and can be said to still hold.
+  made.link.write('dialogue/gate.bdtalk', made.text('dialogue/gate.bdtalk')!.replace('Halt.', 'Stop there.'));
+  // The change reaches the page a moment after it is written.
+  await eventually(async () => {
+    await mia.click('.translation-bar .tool', 'Bring in lines');
+    assert.equal(await mia.js(`document.querySelector('.translation-bar [role="status"]')?.textContent`), '0 of 3 translated, 1 stale');
+  });
+  await eventually(() => assert.match(made.text('lines.translation.csv') ?? '', /,Guard,Stop there\.,Halte\.,fr\n/));
+  await mia.click('.translation-bar .seg button', 'Stale 1');
+  await mia.until(`document.querySelectorAll('.translation-table tbody tr').length === 1`, 'only the stale line');
+  if (process.env.BEEDUCK_SHOT_TRANSLATION) writeFileSync(process.env.BEEDUCK_SHOT_TRANSLATION, Buffer.from((await mia.send('Page.captureScreenshot')).data, 'base64'));
+  await mia.click('.translation-flag .tool', 'Still right');
+  await eventually(() => assert.match(made.text('lines.translation.csv') ?? '', /,Guard,Stop there\.,Halte\.,\n/));
+  // The same file is still a table, and text.
+  await mia.click('.filebar .seg button', 'Table');
+  await mia.until(`document.querySelector('.grid input')`, 'the plain table');
+  await clean();
 });
 
 test('browser: a view with nothing in it asks what to show, and writes the question', { skip }, async () => {

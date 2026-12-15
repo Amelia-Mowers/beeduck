@@ -23,6 +23,8 @@ func _ready() -> void:
 	_status()
 	for path: String in ["data/enemies.json", "data/items.csv", "dialogue/intro.txt"]:
 		_report(path)
+	if OS.get_environment("PROBE_LOCALE") != "":
+		TranslationServer.set_locale(OS.get_environment("PROBE_LOCALE"))
 	if OS.get_environment("PROBE_TALK") != "":
 		_converse(OS.get_environment("PROBE_TALK"))
 	if OS.get_environment("PROBE_SCRIPT") != "":

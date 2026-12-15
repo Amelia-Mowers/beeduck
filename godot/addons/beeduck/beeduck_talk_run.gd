@@ -569,7 +569,7 @@ func _render(node: Dictionary) -> Dictionary:
 			continue
 		if choice["show"] != null and not _true(choice["show"], choice["line"]):
 			continue
-		var offered: Dictionary = BeeDuckTalk.read_text(_fill(choice["text"], choice["line"]))
+		var offered: Dictionary = BeeDuckTalk.read_text(_fill(BeeDuckTalk.words(choice["key"], choice["text"]), choice["line"]))
 		offered.merge({
 			"key": choice["key"], "tags": choice["tags"].duplicate(), "properties": _properties(choice["tags"]),
 			"allowed": choice["code"] == null or _true(choice["code"], choice["line"]),
@@ -582,7 +582,7 @@ func _render(node: Dictionary) -> Dictionary:
 	var repeated: bool = node["kind"] == "choices" and _carried != "" and _program["keys"].has(_carried) and _program["nodes"][_program["keys"][_carried]]["kind"] == "line"
 	if repeated:
 		words = _program["nodes"][_program["keys"][_carried]]
-	var shown: Dictionary = BeeDuckTalk.read_text(_fill(words["text"], words["line"]))
+	var shown: Dictionary = BeeDuckTalk.read_text(_fill(BeeDuckTalk.words(words["key"], words["text"]), words["line"]))
 	shown.merge({
 		"key": node["key"], "speaker": BeeDuckTalk.read_text(_fill(words["speaker"], words["line"]))["plain"],
 		# A line has the properties of the sections it is in, the innermost winning, and then its own.

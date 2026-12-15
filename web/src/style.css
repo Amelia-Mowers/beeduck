@@ -712,6 +712,19 @@ span.md-block { display: inline-block; vertical-align: top; margin: 0; }
 .view-line { font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
 .view-line span { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
 .view-note { margin: 4px 18px; }
+.translation-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px 18px 10px; font-size: 13px; }
+.translation-bar label { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.translation-add { display: inline-flex; gap: 4px; }
+.translation-table { table-layout: fixed; width: 100%; }
+.translation-table td { vertical-align: top; }
+.translation-table .view-go { width: 44px; }
+.translation-cell { display: block; width: 100%; box-sizing: border-box; resize: none; overflow: hidden; border: 1px solid transparent; border-radius: 4px; background: none; color: inherit; font: inherit; padding: 2px 4px; margin: -2px -4px; }
+.translation-cell:hover:not([readonly]) { border-color: var(--line); }
+.translation-cell:focus { border-color: var(--accent); outline: none; background: var(--bg); }
+.translation-missing .translation-cell:not(:focus) { border-color: var(--line); border-style: dashed; }
+.translation-flag { margin-top: 4px; font-size: 12px; color: var(--muted); }
+.translation-stale .translation-cell { border-left: 3px solid var(--accent); }
+.translation-gone td { opacity: 0.6; }
 .view-setup { padding: 28px 24px; max-width: 34rem; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; overflow: auto; }
 .view-setup h2 { margin: 0; }
 .view-setup p { margin: 0; }

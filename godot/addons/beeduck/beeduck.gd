@@ -95,6 +95,7 @@ var _declared: bool = false      # whether every dialogue file's variables have 
 var _last_run: WeakRef           # the conversation that last showed a line, for the editor's Back
 var _place: Array = []           # [path, key] of the conversation line last told to the editor
 var _place_told: Array = []      # what the server was last sent
+var _translations: Dictionary = {}  # path of a translation table -> the Translations made from it
 var _walk_said: String = ""      # why the last walk the editor asked for did not arrive, if it did not
 var _place_busy: bool = false
 var _place_timer: Timer          # says it again now and then, so the editor knows the game is still there
@@ -354,6 +355,47 @@ func _declare_variables() -> void:
 	for path: String in paths:
 		_declare_from(path)
 	_tell_memory()
+	# The project's translation tables, and again whenever one is edited.
+	for path: String in paths:
+		_translate_from(path)
+	file_changed.connect(_translate_from)
+
+
+## Give Godot the translations in a table of the project (a file whose name ends in
+## .translation.csv), in place of what the same file gave before. Dialogue lines are looked up
+## by their key, so [code]TranslationServer.set_locale("fr")[/code] is all a game does.
+## The language the dialogue is written in (the first one) is not given: its words are the dialogue's own.
+func _translate_from(path: String) -> void:
+	if not path.ends_with(".translation.csv"):
+		return
+	for old: Translation in _translations.get(path, []):
+		TranslationServer.remove_translation(old)
+	_translations.erase(path)
+	if not has_file(path):
+		return
+	var rows: Array = BeeDuckTalk.read_csv(get_text(path))
+	if rows.is_empty():
+		return
+	var made: Array = []
+	var first: bool = true
+	for column: int in range(1, rows[0].size()):
+		var locale: String = rows[0][column]
+		if locale == "" or locale.begins_with("_") or locale.begins_with("?"):
+			continue
+		if first:
+			first = false
+			continue
+		var translation := Translation.new()
+		translation.locale = locale
+		for row: Array in rows.slice(1):
+			if column < row.size() and row[0] != "" and row[column] != "":
+				translation.add_message(row[0], row[column])
+		TranslationServer.add_translation(translation)
+		made.append(translation)
+	_translations[path] = made
+	for talk: BeeDuckTalk in _talks.values():
+		for run: BeeDuckTalkRun in talk.runs():
+			run.refresh()
 
 
 ## The files of the local copy, as paths within it.

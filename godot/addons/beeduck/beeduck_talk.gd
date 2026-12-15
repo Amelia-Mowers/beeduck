@@ -225,6 +225,54 @@ func start(section: String = "", names: Dictionary = {}, values: Dictionary = {}
 	return run
 
 
+## The words of a line or choice in the language the game is in: its translation, by its key,
+## if a translation table of the project has one, and otherwise as written.
+static func words(key: String, written: String) -> String:
+	var said: String = TranslationServer.translate(key)
+	return written if said == key or said == "" else said
+
+
+## The rows of a CSV text, each an Array of its cells. Cells in double quotes may hold commas,
+## line breaks, and quotes written twice.
+static func read_csv(text: String) -> Array:
+	var rows: Array = []
+	var row: Array = []
+	var cell: String = ""
+	var quoted: bool = false
+	var at: int = 0
+	var size: int = text.length()
+	while at < size:
+		var c: String = text[at]
+		if quoted:
+			if c == "\"" and at + 1 < size and text[at + 1] == "\"":
+				cell += "\""
+				at += 1
+			elif c == "\"":
+				quoted = false
+			else:
+				cell += c
+		elif c == "\"" and cell == "":
+			quoted = true
+		elif c == ",":
+			row.append(cell)
+			cell = ""
+		elif c == "\n" or c == "\r":
+			if c == "\r" and at + 1 < size and text[at + 1] == "\n":
+				at += 1
+			row.append(cell)
+			cell = ""
+			if row.size() > 1 or row[0] != "":
+				rows.append(row)
+			row = []
+		else:
+			cell += c
+		at += 1
+	if cell != "" or not row.is_empty():
+		row.append(cell)
+		rows.append(row)
+	return rows
+
+
 ## A conversation picked up where another left off: [param position] is what
 ## [member BeeDuckTalkRun.position] gave, as kept in a save file.
 func start_at(position: Variant, names: Dictionary = {}) -> BeeDuckTalkRun:

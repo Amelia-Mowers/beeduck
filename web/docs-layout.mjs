@@ -9,6 +9,7 @@ export const CHAPTERS = [
   ['documents', 'Documents'],
   ['boards', 'Boards'],
   ['views', 'Views'],
+  ['translations', 'Translations'],
   ['scripts', 'Scripts'],
   ['releases', 'Releases and playtests'],
   ['godot-reference', 'Addon reference'],

@@ -84,6 +84,7 @@ This project lives in this tab until you reload.
   ]
 }
 `,
+  'lines.translation.csv': 'keys,_file,_speaker,en,fr,_stale\n',
   'crossings.view': `from fares.csv
 sort price
 show destination, price

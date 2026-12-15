@@ -281,6 +281,11 @@ user-facing account is the Documents chapter of the docs; how it is built:
   rewrites a card's `column` and `order` and nothing else, and `order` is a
   key that sorts between its neighbours' (`orderBetween`), so no other card
   is touched. The file is never rewritten whole.
+- **A `*.translation.csv` file is the translation table** (`shared/translation.ts`,
+  `web/src/translation.ts`): Godot's CSV translation layout, rows by line key,
+  `_` columns for notes Godot skips (`_file`, `_speaker`, `_stale`). Bring in
+  lines regenerates it from every dialogue file; the addon loads it into
+  `TranslationServer` and `BeeDuckTalk.words()` looks lines up by key.
 - A view with nothing written in it shows a form (`drawSetup` in
   `web/src/view.ts`): source, columns, table or board. It writes the query text.
 - The homepage demo (`web/src/demo.ts`) holds a sample of every kind of file,

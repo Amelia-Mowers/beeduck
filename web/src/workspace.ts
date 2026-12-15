@@ -18,6 +18,8 @@ import { changeSize, lineChanges } from '../../shared/diff.ts';
 import { shownChanges } from './changes.ts';
 import { mountBoard } from './board.ts';
 import { mountView } from './view.ts';
+import { mountTranslation } from './translation.ts';
+import { isTranslation, STARTER as TRANSLATION_STARTER } from '../../shared/translation.ts';
 import { STARTER as VIEW_STARTER } from '../../shared/view.ts';
 import { STARTER as BOARD_STARTER } from '../../shared/board.ts';
 import { backlinks, headingsIn, linksIn, placeOf, resolve as resolveLink, retarget, search, tagsOf, type Project as MarkdownProject } from '../../shared/md.ts';
@@ -198,6 +200,8 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   /** The table view of a CSV file, when that is what is showing instead of `view`. */
   let grid: Grid | null = null;
   let csvAsText = false;
+  /** A translation table shown as a plain table or as text, instead of for translating. */
+  let translateOff = false;
   let boardAsText = false;
   /** Markdown as written, not drawn. Each person's own choice, kept between visits. */
   let mdAsText = localStorage.getItem('beeduck-md-view') === 'text';
@@ -313,7 +317,8 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     } catch (error) { toast(error instanceof Error ? error.message : 'The game could not be reached.', { error: true }); }
   }
   const viewPick = h('div', { class: 'seg', role: 'group', 'aria-label': 'View', hidden: true },
-    ...(['Table', 'Visual', 'Board', 'View', 'Text'] as const).map((name) => h('button', { type: 'button', 'data-view': name, onclick: () => {
+    ...(['Translate', 'Table', 'Visual', 'Board', 'View', 'Text'] as const).map((name) => h('button', { type: 'button', 'data-view': name, onclick: () => {
+      if (openPath && isTranslation(openPath)) translateOff = name !== 'Translate';
       if (openPath && typeFor(openPath, settings()).format === 'markdown') {
         mdAsText = name === 'Text';
         localStorage.setItem('beeduck-md-view', mdAsText ? 'text' : 'visual');
@@ -327,7 +332,14 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       if (openPath) void open(openPath);
     } }, name)));
   /** The view buttons a kind of file has, and which is pressed. */
-  function showViewPick(format: string, asTable: boolean): void {
+  function showViewPick(format: string, asTable: boolean, translating: boolean | null = null): void {
+    if (translating !== null) {
+      for (const button of viewPick.querySelectorAll('button')) {
+        button.hidden = !['Translate', 'Table', 'Text'].includes(button.dataset.view!);
+        button.setAttribute('aria-pressed', String(button.dataset.view === (translating ? 'Translate' : asTable ? 'Table' : 'Text')));
+      }
+      return;
+    }
     const shown = format === 'markdown' ? ['Visual', 'Text'] : format === 'board' ? ['Board', 'Text'] : format === 'view' ? ['View', 'Text'] : ['Table', 'Text'];
     const pressed = format === 'markdown' ? (mdAsText ? 'Text' : 'Visual') : format === 'board' || format === 'view' ? (boardAsText ? 'Text' : format === 'view' ? 'View' : 'Board') : asTable ? 'Table' : 'Text';
     for (const button of viewPick.querySelectorAll('button')) {
@@ -507,9 +519,18 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       banner.hidden = false;
       put(banner, h('span', {}, `This file has more than ${MAX_TABLE_CELLS.toLocaleString('en')} cells, which is too many to show as a table. It is shown as text.`));
     }
-    const asTable = type.format === 'csv' && !csvAsText && !tooLarge;
-    showViewPick(type.format, asTable);
-    if (type.format === 'board' && !boardAsText) {
+    const translating = type.format === 'csv' && isTranslation(path) && !translateOff && !tooLarge;
+    const asTable = type.format === 'csv' && !csvAsText && !tooLarge && !translating;
+    showViewPick(type.format, asTable, type.format === 'csv' && isTranslation(path) ? translating : null);
+    if (translating) {
+      view?.destroy();
+      view = null;
+      grid?.destroy();
+      put(stage);
+      grid = mountTranslation(stage, { path, text: () => files.get(path)?.toString() ?? '', readOnly: !info.canEdit, open: (target, key) => openAt(target, key),
+        dialogues: () => { declarations(); return [...parsed].map(([at, entry]) => ({ path: at, talk: entry.talk })); },
+        write: (edits) => { const into = files.get(path); if (into && info.canEdit) doc.transact(() => { for (const edit of [...edits].sort((a, b) => b.from - a.from)) { if (edit.to > edit.from) into.delete(edit.from, edit.to - edit.from); if (edit.insert) into.insert(edit.from, edit.insert); } }); } });
+    } else if (type.format === 'board' && !boardAsText) {
       view?.destroy();
       view = null;
       grid?.destroy();
@@ -813,7 +834,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   doc.on('update', () => {
     clearTimeout(docsTimer);
     docsTimer = setTimeout(() => {
-      if (openPath && !previewing && !view && typeFor(openPath, settings()).format === 'view') grid?.refresh();
+      if (openPath && !previewing && !view && (typeFor(openPath, settings()).format === 'view' || (isTranslation(openPath) && !translateOff))) grid?.refresh();
       if (!view || !openPath || previewing || typeFor(openPath, settings()).format !== 'markdown') return;
       view.dispatch({ effects: projectChanged.of(null) });
       relint(view);
@@ -883,6 +904,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     { name: 'Document', ending: 'md', starter: '# Title\n\n' },
     { name: 'Board', ending: 'board', starter: BOARD_STARTER },
     { name: 'View', ending: 'view', starter: VIEW_STARTER },
+    { name: 'Translations', ending: 'translation.csv', starter: TRANSLATION_STARTER },
     { name: 'Script', ending: 'gd', starter: 'extends RefCounted\n\n' },
     { name: 'Text', ending: 'txt', starter: '' },
   ];

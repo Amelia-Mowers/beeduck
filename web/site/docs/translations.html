@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Translations · BeeDuck</title>
+  <meta name="description" content="Translate a game's dialogue in BeeDuck: one table of every line by its key, a language at a time, with stale translations marked, read live by the Godot addon.">
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/site.css">
+  <link rel="stylesheet" href="/docs.css">
+  <script src="/site.js"></script>
+</head>
+<body class="reading">
+<header class="mast">
+  <a class="wordmark" href="/"><img alt="" src="/logo.svg" width="44" height="44">BeeDuck</a>
+  <a href="/docs/godot" aria-current="page">Docs</a>
+  <a href="/#price">Pricing</a>
+  <button id="mode" aria-label="Toggle dark mode" aria-pressed="false" hidden>☾</button>
+  <a class="go" href="/app">Open app ↗</a>
+</header>
+  <main class="doc">
+    <h1>Translations</h1>
+    <p class="intro">A file whose name ends in <code>.translation.csv</code> is the project’s translation table: one row for every line and choice of the dialogue, by its key, and one column for each language. Translators work in it beside the writers, and the game says each line in the language it is set to.</p>
+
+    <h2 id="make">Making the table</h2>
+    <ul>
+      <li>Choose <b>New file</b>, then <b>Translations</b>, and give it a name: <code>lines.translation.csv</code>. A project has one.</li>
+      <li><b>Bring in lines</b> fills it from every dialogue file: a row for each line and choice, with the file it is in and who says it.</li>
+      <li><b>Add a language</b> takes a language as Godot names it: <code>fr</code>, <code>de</code>, <code>pt_BR</code>.</li>
+    </ul>
+
+    <h2 id="translate">Translating</h2>
+    <ul>
+      <li><b>One language at a time.</b> The words as written are on the left and the language chosen above the table on the right. Click a cell and type; Enter keeps it, Shift+Enter makes a new line, Escape gives up.</li>
+      <li><b>Missing</b>, <b>Stale</b> and <b>Gone</b>, above the table, show only those rows, with how many there are of each.</li>
+      <li>The arrow at the end of a row opens the line where it is written, to read what is said around it.</li>
+      <li>Write <code>{{gold}}</code> and <code>[b]…[/b]</code> in a translation as they are in the line: values are filled in, and words marked, after the translation is chosen.</li>
+      <li>Everyone works in the table at once, like any other file.</li>
+    </ul>
+
+    <h2 id="stale">When the dialogue changes</h2>
+    <p>The table does not follow the dialogue by itself. Press <b>Bring in lines</b> again when the writing has moved on:</p>
+    <ul>
+      <li><b>New lines</b> get rows, in the order of the files.</li>
+      <li><b>A line whose words changed</b> gets the new words, and each translation it had is marked <b>stale</b>: made for words that are no longer the line’s. Type it again, or press <b>Still right</b> if it still holds.</li>
+      <li><b>A line that is no longer in any file</b> is kept, marked <b>gone</b>, so a translation is not lost to a line cut by mistake. If the line comes back, so does its row. <b>Remove gone</b>, shown with the gone rows, takes them out.</li>
+      <li>A line keeps its translations when it is edited, moved or cut and pasted into another file: they go by its <a href="dialogue#keys">key</a>, not by its words.</li>
+    </ul>
+
+    <h2 id="file">The file</h2>
+<pre><code>keys,_file,_speaker,en,fr,_stale
+k3f9x2,dialogue/gate.bdtalk,Guard,Halt.,Halte.,
+m2p8qd,dialogue/gate.bdtalk,,Pay the toll.,Payer.,fr</code></pre>
+    <ul>
+      <li>It is a CSV file as Godot reads translations: <code>keys</code>, then a column for each language. <b>Table</b> and <b>Text</b>, above it, show it that way.</li>
+      <li><b>The first language is the one the dialogue is written in.</b> Its column is filled from the dialogue and is not typed in.</li>
+      <li>Columns whose name starts with <code>_</code> are notes, which Godot leaves out: the file, the speaker, and in <code>_stale</code> the languages whose translation is stale, or <code>gone</code>. Add your own, such as <code>_note</code>, in the table view; they are kept.</li>
+    </ul>
+
+    <h2 id="game">In the game</h2>
+<pre><code class="lang-gdscript">TranslationServer.set_locale("fr")</code></pre>
+    <ul>
+      <li><b>That is all.</b> The addon gives Godot the table’s translations, and a conversation says each line and choice in the game’s language if the table has it, and as written if not.</li>
+      <li><b>Translations are live</b>, like the rest of the project: type one in the editor and the line on screen in the running game changes.</li>
+      <li>The same translations answer <code>tr("k3f9x2")</code> anywhere in the game.</li>
+      <li>After changing the language while a line is showing, call <code>run.refresh()</code> to say it again.</li>
+      <li>A stale translation is still used: old words in the right language are better than none.</li>
+      <li>This needs addon 0.6. An exported game reads the table from the copy of the project it was exported with.</li>
+    </ul>
+
+    <h2 id="limits">Not there yet</h2>
+    <ul>
+      <li>Names of speakers are not translated: the game has the speaker as written.</li>
+      <li>Words of the game that are not dialogue. Keep those in a table of your own that Godot imports.</li>
+      <li>Plurals and <code>?context</code> columns.</li>
+      <li>A preview in another language: the editor’s preview says lines as written.</li>
+    </ul>
+  </main>
+
+  <footer><a href="https://github.com/Amelia-Mowers/beeduck">GitHub</a><a href="/docs/self-hosting">Self-hosting</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></footer>
+</body>
+</html>

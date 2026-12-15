@@ -22,8 +22,8 @@ test('site: every code sample is coloured, and says exactly what it said before'
     assert.equal(same(plain(after)), same(before), `${page}: nothing outside the samples changed`);
     for (const sample of samples(after)) if (sample.includes('<span class="hl-')) coloured++;
   }
-  // One sample is a web server's settings file, in a format of its own, and stays plain.
-  assert.equal(coloured, pages.reduce((sum, page) => sum + samples(readFileSync(join(site, page), 'utf8')).length, 0) - 1);
+  // Two samples stay plain: a web server's settings file, in a format of its own, and a CSV table.
+  assert.equal(coloured, pages.reduce((sum, page) => sum + samples(readFileSync(join(site, page), 'utf8')).length, 0) - 2);
 });
 
 test('site: a dialogue sample is coloured as the editor reads it, and a language nobody knows is an error', () => {
