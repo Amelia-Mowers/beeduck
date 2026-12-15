@@ -17,6 +17,20 @@ const wanted = process.argv.slice(3);
 
 const content = (path: string): string => readFileSync(join(import.meta.dirname, '../godot/content', path), 'utf8');
 
+/** A shop written with a variable and a data file, so it plays the same in the game and in the editor's preview. */
+const SHOP = `data items = "data/items.csv"
+var gold = 12
+
+~ start
+Old Marlow: A sword does {{items.sword.damage}} damage. It costs 10 gold, and you have {{gold}}.
+- Buy it. [if gold >= 10]
+    set gold -= 10
+    Old Marlow: A fine choice. That leaves you {{gold}} gold.
+- Not today.
+    Old Marlow: Come back when you are ready.
+=> start
+`;
+
 const TAKES: Record<string, { phone?: boolean; film: (stage: Stage) => Promise<void> }> = {
   // Dialogue: the writer rewrites the end of a line, and the character takes back the old words and says the new ones.
   dialogue: { film: async (stage) => {
@@ -44,6 +58,38 @@ const TAKES: Record<string, { phone?: boolean; film: (stage: Stage) => Promise<v
     await sleep(1300);
     await stage.click('button', 'Jump game here');
     await sleep(5200);
+  } },
+
+  // Variables: the editor shows what the running game remembers, and the writer changes it from there.
+  variables: { film: async (stage) => {
+    stage.seed.write('dialogue/intro.bdtalk', SHOP);
+    await sleep(300);
+    stage.startGame('talk');
+    await stage.show('dialogue/intro.bdtalk');
+    await sleep(5000);
+    stage.startRecording('variables');
+    await sleep(2400);
+    await stage.click('.cm-content .talk-value');
+    await sleep(700);
+    await stage.erase(2, 160);
+    await stage.type('50', 320);
+    await sleep(500);
+    await stage.press('Enter', 13);
+    await sleep(5500);
+  } },
+
+  // Preview: the writer plays the conversation in the editor, with no game running.
+  preview: { film: async (stage) => {
+    stage.seed.write('dialogue/intro.bdtalk', SHOP);
+    await sleep(300);
+    await stage.show('dialogue/intro.bdtalk');
+    await sleep(3000);
+    stage.startRecording('preview');
+    await sleep(1800);
+    await stage.click('button.tool', 'Preview');
+    await sleep(3400);
+    await stage.click('.talk-play-choices button', 'Buy it');
+    await sleep(4200);
   } },
 
   // Together: two people at their own screens, in one file. Each rewrites a different line and sees the other's words arrive.

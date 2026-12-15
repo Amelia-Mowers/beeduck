@@ -37,20 +37,39 @@
         <p>BeeDuck has its own dialogue language. Write a conversation, play it in the game, and edit it while the character is still talking: the line on screen changes and the conversation stays where it was.</p>
         <ul>
           <li>Choices, conditions and jumps, in a form close to Godot Dialogue Manager’s.</li>
-          <li>Conditions and changes are your game’s own code: <code>player.gold</code> is your player’s gold.</li>
-          <li>The editor shows which line your game is on, and one button takes the game to any other.</li>
+          <li>Writers keep their own variables: <code>var gold = 12</code>, with no game code.</li>
+          <li>Dialogue reads the project’s tables: <code>items.sword.damage</code> is the number in the item table.</li>
+          <li>It can use your game’s own code too: <code>player.health</code> is your player’s health.</li>
+          <li>Sections give a stretch of lines a location, a mood or any other property.</li>
           <li>Every line has a stable key, ready for save files and translation.</li>
         </ul>
         <p><a class="plain" href="/docs/dialogue">How dialogue works</a></p>
       </div>
-<pre><code class="lang-talk">Guard: Halt. You have {{player.gold}} gold.
-- A friend.
-    Guard: Then pass, friend.
-    $&gt; guard.trust += 1
-- Pay the toll. [if player.gold &gt;= 5]
-    $&gt; player.gold -= 5
-    Guard: Go on in.
-- Leave. =&gt; END</code></pre>
+<pre><code class="lang-talk">data items = "data/items.csv"
+var gold = 12
+
+@shop [#location=smithy]
+Smith: A sword does {{items.sword.damage}} damage.
+- Buy it. [if gold &gt;= 10]
+    set gold -= 10
+    Smith: That leaves you {{gold}} gold.
+    $&gt; player.equip("sword")
+- Not today. =&gt; END
+@end shop</code></pre>
+    </section>
+
+    <section class="talk" id="preview">
+      <img src="/preview.png" width="1260" height="900" alt="The editor with a conversation playing in a panel under the file: a line of dialogue, a Continue button, and the value of the variable gold.">
+      <div>
+        <h2>Play it before the game has it</h2>
+        <p>Press Preview and the conversation plays in the editor, with its choices, variables and data. No game needs to be running.</p>
+        <ul>
+          <li>When a game is running, the editor shows which line it is on.</li>
+          <li>Each variable shows its value in the game. Click it to change it.</li>
+          <li>One button sends the game to any line, and another takes it back a line.</li>
+        </ul>
+        <p><a class="plain" href="/docs/dialogue#preview">How the preview works</a></p>
+      </div>
     </section>
 
     <section class="points">

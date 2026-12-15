@@ -27,7 +27,12 @@ BeeDuck is a shared editor for the words and numbers in a game: dialogue, enemy 
 What the addon does:
 
 - Reads JSON and CSV files as properties: `BeeDuck.open("data/enemies.json").slime.health`. The value is current every time it is read.
-- Plays dialogue written in BeeDuck Talk, a small language with choices, conditions and jumps: `BeeDuck.open_dialogue("dialogue/gate.bdtalk").start()`. A conversation keeps its place while the file is edited, the editor shows which line your game is on, and a button there takes the game to any other line. Conditions and changes in the dialogue are GDScript expressions run against objects your game names.
+- Plays dialogue written in BeeDuck Talk, a small language with choices, conditions and jumps: `BeeDuck.open_dialogue("dialogue/gate.bdtalk").start()`. A conversation keeps its place while the file is edited, the editor shows which line your game is on, and a button there takes the game to any other line.
+- Gives writers their own variables (`var gold = 12`, `set gold -= 10`) with no game code, saved and restored with `BeeDuck.memory`. The editor shows each variable's value in the running game and changes it with a click.
+- Lets dialogue read the project's JSON and CSV files (`{{items.sword.damage}}`), and call your game through GDScript expressions run against objects your game names.
+- Gives a stretch of dialogue properties, such as a location or music, with sections: every line inside carries them however the conversation got there.
+- Goes back a line with `run.back()`, with the variables put back as they were.
+- Comes with a plain dialogue box to start from. Conversations can also be played in the browser editor with no game running.
 - Reads any other file as text with `BeeDuck.get_text(path)`.
 - Keeps the game running when someone makes a mistake. Text that does not parse, or that breaks a rule the game adds with `BeeDuck.add_check()`, is not applied; the game keeps the last version that worked, and the editor shows the problem on the line.
 - Loads a named snapshot instead of the current version, for a playtest build.

@@ -150,7 +150,7 @@ input::placeholder { color: var(--muted); opacity: .8; }
 .tree .field-error { padding: 2px 8px 6px; }
 
 .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.filebar { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 4px 14px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.filebar { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 4px 14px; border-bottom: 1px solid var(--line); font-size: 13px; flex-wrap: wrap; row-gap: 4px; }
 .crumb { display: flex; gap: 5px; color: var(--muted); flex: none; max-width: 60%; overflow: hidden; white-space: nowrap; }
 .crumb .leaf { color: var(--ink); font-weight: 600; }
 .saved { color: var(--muted); font-size: 12px; white-space: nowrap; }
