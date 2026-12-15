@@ -74,6 +74,8 @@ class Lookup extends RefCounted:
 	var missing: Array = []
 	## Names that were given, but for an object that has since been freed.
 	var gone: Array = []
+	## Data names whose file could not be read.
+	var unread: Array = []
 
 	func _get(property: StringName) -> Variant:
 		var name := String(property)
@@ -82,6 +84,14 @@ class Lookup extends RefCounted:
 			return false
 		if (variables_only or not locals.has(name)) and BeeDuckTalk.memory.has(name):
 			return BeeDuckTalk.memory.value(name)
+		# The project's data, by the name a dialogue file gave it: read, never changed.
+		var data_path: String = BeeDuckTalk.memory.data_path(name)
+		if data_path != "":
+			var hub: Node = (Engine.get_main_loop() as SceneTree).root.get_node_or_null("BeeDuck") if Engine.get_main_loop() is SceneTree else null
+			var value: Variant = hub.talk_data(data_path) if hub != null else null
+			if value == null:
+				unread.append([name, data_path, hub.explain(data_path) if hub != null else "the BeeDuck autoload is not there"])
+			return value
 		if variables_only:
 			if name != "script":
 				missing.append(name)
@@ -420,13 +430,17 @@ func _eval(code: String, at: int) -> Array:
 		return [false, null]
 	_names.missing.clear()
 	_names.gone.clear()
+	_names.unread.clear()
 	var value: Variant = expression.execute([], _names, false)
+	if not _names.unread.is_empty():
+		_fail("\"%s\" is %s, which could not be read. %s" % _names.unread[0], at)
+		return [false, null]
 	if expression.has_execute_failed():
 		if not _names.gone.is_empty():
 			_fail("\"%s\" was given to this conversation, but the object has since been freed. Register it again when it is made, or call BeeDuck.unregister_name(\"%s\")." % [_names.gone[0], _names.gone[0]], at)
 		elif not _names.missing.is_empty():
 			if _names.variables_only:
-				_fail("A set line works with variables only, and \"%s\" is not one. To change the game, use $>." % _names.missing[0], at)
+				_fail("A set line works with variables and data only, and \"%s\" is neither. To change the game, use $>." % _names.missing[0], at)
 			else:
 				_fail("\"%s\" is not a name this conversation knows. Declare it as a variable (var %s = 0), pass it to start(), register it with BeeDuck.register_name(\"%s\", ...), or make it an autoload." % [_names.missing[0], _names.missing[0], _names.missing[0]], at)
 		else:
@@ -439,6 +453,9 @@ func _eval(code: String, at: int) -> Array:
 func _set_variable(node: Dictionary) -> void:
 	var memory: BeeDuckMemory = BeeDuckTalk.memory
 	var name: String = node["name"]
+	if memory.data_path(name) != "":
+		_fail("\"%s\" is the project's data, which dialogue reads and does not change. Edit %s to change it." % [name, memory.data_path(name)], node["line"])
+		return
 	if not memory.has(name):
 		_fail(memory.refusal(name, null), node["line"])
 		return
@@ -448,7 +465,7 @@ func _set_variable(node: Dictionary) -> void:
 	if not result[0]:
 		return
 	if not _names.missing.is_empty():
-		_fail("A set line works with variables only, and \"%s\" is not one. To change the game, use $>." % _names.missing[0], node["line"])
+		_fail("A set line works with variables and data only, and \"%s\" is neither. To change the game, use $>." % _names.missing[0], node["line"])
 		return
 	var value: Variant = result[1]
 	if node["op"] != "=":
@@ -472,6 +489,11 @@ func _set_variable(node: Dictionary) -> void:
 	memory.set_value(name, value)
 
 
+## Show the line on screen again if it now reads differently: after a change to something it shows.
+func refresh() -> void:
+	_on_memory("", null)
+
+
 ## A variable changed, by the game or the editor: what is on screen may read differently now.
 func _on_memory(_name: String, _value: Variant) -> void:
 	if finished or _busy or line.is_empty() or _id < 0:
@@ -491,6 +513,11 @@ func _settle(value: Variant) -> Variant:
 ## Carry out a $> line: a call, or setting something.
 func _mutate(code: String, at: int) -> void:
 	var parts: Dictionary = BeeDuckTalk.split_assignment(code)
+	if not parts.is_empty():
+		var root: String = parts["left"].strip_edges().get_slice(".", 0).get_slice("[", 0).strip_edges()
+		if BeeDuckTalk.memory.data_path(root) != "":
+			_fail("\"%s\" is the project's data, which dialogue reads and does not change. Edit %s to change it." % [root, BeeDuckTalk.memory.data_path(root)], at)
+			return
 	if parts.is_empty():
 		var called: Array = _eval(code, at)
 		if called[0]:

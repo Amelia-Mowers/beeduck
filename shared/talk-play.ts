@@ -3,7 +3,7 @@
 // only the project's variables. What a line asks of the game it cannot
 // answer: a condition that depends on the game counts as false, a value is
 // left as written, a $> line is skipped, and each is said, with its line.
-import { evaluate, kindOf, operate, same, toText, truthy, type Value } from './talk-expr.ts';
+import { type Data, evaluate, kindOf, operate, same, toText, truthy, type Value } from './talk-expr.ts';
 import type { Node, Talk } from './talk.ts';
 
 export type Part = { text: string; properties: Record<string, string | true> };
@@ -192,6 +192,10 @@ export class Play {
   private carried = '';
   private talk: Talk;
   readonly memory: Memory;
+  /** The project's data files that dialogue names, to read from. */
+  data: ReadonlyMap<string, Data> = new Map();
+  /** Everything an expression can name here: the data, and the variables as they are now. */
+  private get names(): Map<string, Value | Data> { return new Map<string, Value | Data>([...this.data, ...this.memory.values]); }
 
   constructor(talk: Talk, memory: Memory) {
     this.talk = talk;
@@ -272,7 +276,7 @@ export class Play {
     if (!this.said.some((said) => said.line === line && said.message === message)) this.said.push({ line, message, ...(skipped ? { skipped } : {}) });
   }
   private truth(code: string, line: number): boolean {
-    const result = evaluate(code, this.memory.values);
+    const result = evaluate(code, this.names);
     if (!result.ok) this.say(line, `${result.why}. Counted as false: ${code}`);
     return result.ok && truthy(result.value);
   }
@@ -285,7 +289,7 @@ export class Play {
       const close = open < 0 ? -1 : text.indexOf('}}', open + 2);
       if (close < 0) return out + text.slice(from);
       const code = text.slice(open + 2, close).trim();
-      const result = evaluate(code, this.memory.values);
+      const result = evaluate(code, this.names);
       if (!result.ok) this.say(line, `${result.why}. Left as written: {{${code}}}`);
       // What is left as written is made plain text, so its brackets are not read as anything.
       out += text.slice(from, open) + (result.ok ? toText(result.value) : `\\{\\{${code}\\}\\}`);
@@ -295,7 +299,7 @@ export class Play {
   private set(step: Step): void {
     const old = this.memory.values.get(step.name);
     if (old === undefined) return this.say(step.line, `There is no variable named "${step.name}". Declare it with: var ${step.name} = 0`);
-    const result = evaluate(step.code, this.memory.values);
+    const result = evaluate(step.code, this.names);
     if (!result.ok) return this.say(step.line, `${result.why}. Not done: set ${step.name} ${step.op} ${step.code}`);
     const value = step.op === '=' ? result.value : operate(step.op[0], old, result.value);
     if (value instanceof Error) return this.say(step.line, `${value.message}.`);

@@ -90,6 +90,7 @@ var _relays: Dictionary = {}     # path -> BeeDuckData
 var _talks: Dictionary = {}      # path -> BeeDuckTalk
 var _jump_seen: int = 0          # the last jump request taken, so it is taken once
 var _ask_seen: int = 0           # the last other request from the editor taken: go back a line, set a variable
+var _talk_data: Dictionary = {}  # data file -> the copy dialogue reads, made when first asked for
 var _declared: bool = false      # whether every dialogue file's variables have been read
 var _last_run: WeakRef           # the conversation that last showed a line, for the editor's Back
 var _place: Array = []           # [path, key] of the conversation line last told to the editor
@@ -335,6 +336,13 @@ func _declare_variables() -> void:
 	_declared = true
 	_load_before_first_frame()
 	BeeDuckTalk.memory.changed.connect(func(_name: String, _value: Variant) -> void: _tell_memory.call_deferred())
+	# A data file dialogue reads was edited: the line on screen may read differently now.
+	file_changed.connect(func(changed: String) -> void:
+		if BeeDuckTalk.memory.data_names().values().has(changed):
+			_talk_data.erase(changed)
+			for talk: BeeDuckTalk in _talks.values():
+				for run: BeeDuckTalkRun in talk.runs():
+					run.refresh())
 	var paths: Array = _files.keys() if _remote_ready else _local_files(_dir, "")
 	for path: String in paths:
 		_declare_from(path)
@@ -359,10 +367,44 @@ func _declare_from(path: String) -> void:
 	if path.get_extension() != "bdtalk" or _talks.has(path) or not _declared:
 		return
 	var starts: Dictionary = {}
+	var named: Dictionary = {}
 	if has_file(path):
-		for found: Dictionary in BeeDuckTalk.Parser.parse(get_text(path))["vars"]:
+		var parsed: Dictionary = BeeDuckTalk.Parser.parse(get_text(path))
+		for found: Dictionary in parsed["vars"]:
 			starts[found["name"]] = found["value"]
+		for found: Dictionary in parsed["data"]:
+			named[found["name"]] = found["path"]
 	BeeDuckTalk.memory.declare(path, starts)
+	BeeDuckTalk.memory.declare_data(path, named)
+
+
+## A data file as dialogue reads it: a copy that cannot be changed, in which a number with
+## no fraction is a whole number (JSON has one kind of number, and {{items.sword.damage}} should say 7).
+func talk_data(path: String) -> Variant:
+	if not _talk_data.has(path):
+		var data: Variant = get_data(path)
+		if data == null:
+			return null
+		_talk_data[path] = _for_talk(data)
+	return _talk_data[path]
+
+
+static func _for_talk(value: Variant) -> Variant:
+	if value is float:
+		return int(value) if value == floorf(value) and absf(value) < 9007199254740992.0 else value
+	if value is Dictionary:
+		var table: Dictionary = {}
+		for key: Variant in value:
+			table[key] = _for_talk(value[key])
+		table.make_read_only()
+		return table
+	if value is Array:
+		var list: Array = []
+		for item: Variant in value:
+			list.append(_for_talk(item))
+		list.make_read_only()
+		return list
+	return value
 
 
 ## A variable changed: the editor shows values beside where they are declared.
@@ -1280,6 +1322,7 @@ func _set_error(path: String, message: String) -> void:
 
 
 func _refresh_data(path: String) -> void:
+	_talk_data.erase(path)
 	if not has_file(path):
 		_data.erase(path)
 		_set_error(path, "")

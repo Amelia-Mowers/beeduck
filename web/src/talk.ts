@@ -4,8 +4,8 @@
 // stepped over by the cursor, and left out of anything copied or pasted.
 import { EditorState, type Extension, Prec, type Range, StateEffect, StateField } from '@codemirror/state';
 import { Decoration, type DecorationSet, EditorView, keymap, ViewPlugin, type ViewUpdate, WidgetType } from '@codemirror/view';
-import { parse, readLine, type SpanKind, withoutKeys } from '../../shared/talk.ts';
-import { asLiteral, gameNames, kindOf, literal, toText, type Value } from '../../shared/talk-expr.ts';
+import { expressionIn, parse, readLine, type SpanKind, withoutKeys } from '../../shared/talk.ts';
+import { asLiteral, type Data, gameNames, kindOf, literal, toText, type Value } from '../../shared/talk-expr.ts';
 import type { Problem } from './checks.ts';
 
 const CLASSES: Record<Exclude<SpanKind, 'key'>, string> = {
@@ -28,7 +28,8 @@ const games = StateField.define<GameAt[]>({
  * they hold now where something is playing, which is this person's running game or the preview.
  */
 export type World = {
-  declared: ReadonlyMap<string, Value>;
+  /** With the data files dialogue names, so what reads one is not taken for the game's. */
+  declared: ReadonlyMap<string, Value | Data>;
   values: { where: string; of: ReadonlyMap<string, Value>; set: (name: string, value: Value) => void } | null;
 };
 export const worldIs = StateEffect.define<World>();
@@ -105,13 +106,11 @@ class ValueWidget extends WidgetType {
 }
 
 const needsGame = Decoration.mark({ class: 'talk-game', attributes: { title: 'This asks the game, so the preview cannot work it out. Where the preview should take a side, add: or preview' } });
-/** The expression inside a piece of code as it is written in a line: {{ this }}, [if this], [show_if this]. */
-const inner = (code: string): string => code.replace(/^\{\{|\}\}$/g, '').replace(/^\[(?:show_if|if)\b|\]$/g, '');
 
 function decorate(view: EditorView): { all: DecorationSet; keys: DecorationSet } {
   const all: Range<Decoration>[] = [];
   const keys: Range<Decoration>[] = [];
-  const known = view.state.field(world, false) ?? { declared: new Map<string, Value>(), values: null };
+  const known = view.state.field(world, false) ?? { declared: new Map<string, Value | Data>(), values: null };
   for (const { from, to } of view.visibleRanges) {
     for (let at = from; at <= to;) {
       const line = view.state.doc.lineAt(at);
@@ -122,7 +121,7 @@ function decorate(view: EditorView): { all: DecorationSet; keys: DecorationSet }
         if (span.kind === 'key') { all.push(hidden.range(span.from, span.to)); keys.push(hidden.range(span.from, span.to)); }
         else all.push(marks.get(span.kind)!.range(span.from, span.to));
         // A $> line is all the game's, and says so by itself. Anywhere else, what reaches into the game is marked.
-        if (span.kind === 'code' && read.kind !== 'mutation' && read.kind !== 'var' && gameNames(inner(line.text.slice(span.from - line.from, span.to - line.from)), known.declared).length > 0) all.push(needsGame.range(span.from, span.to));
+        if (span.kind === 'code' && read.kind !== 'mutation' && read.kind !== 'var' && read.kind !== 'data' && gameNames(expressionIn(line.text.slice(span.from - line.from, span.to - line.from)), known.declared).length > 0) all.push(needsGame.range(span.from, span.to));
       }
       const now = read.kind === 'var' && read.name ? known.values?.of.get(read.name) : undefined;
       if (now !== undefined) all.push(Decoration.widget({ widget: new ValueWidget(read.name!, now, known.values!.where, known.values!.set), side: 1 }).range(line.to));

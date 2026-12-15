@@ -2,8 +2,9 @@
 // need nothing but variables, and what the preview does where a line asks for the game.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { float, int, type Value } from '../shared/talk-expr.ts';
+import { existsSync, readFileSync } from 'node:fs';
+import { type Data, float, int, readData, type Value } from '../shared/talk-expr.ts';
+import { readCsv } from '../shared/csv.ts';
 import { parse } from '../shared/talk.ts';
 import { Memory, Play, readText, type Shown } from '../shared/talk-play.ts';
 
@@ -15,13 +16,21 @@ function start(text: string, at?: string): { play: Play; memory: Memory } {
   const memory = new Memory();
   memory.declare(declared(text));
   const play = new Play(parse(text), memory);
+  // The data files it names are the demo game's own, as the game reads them from its local copy.
+  play.data = new Map(parse(text).data.flatMap((named) => {
+    const file = new URL(`../godot/content/${named.path}`, import.meta.url);
+    if (!existsSync(file)) return [];
+    const content = readFileSync(file, 'utf8');
+    const data = readData(named.name, named.path.endsWith('.csv') ? 'csv' : 'json', content, readCsv(content).map((row) => row.cells.map((cell) => cell.value)));
+    return data ? [[named.name, data] as [string, Data]] : [];
+  }));
   play.begin(at);
   return { play, memory };
 }
 /** What the game's record says of a line: who, the words, the choices, and where it is when it is inside a section. */
 const look = (line: Shown | null): unknown[] => line ? [line.speaker, line.plain, line.choices.map((choice) => choice.allowed ? choice.plain : `(${choice.plain})`), ...(line.sections.length > 0 ? [{ all: line.properties, label: line.label, sections: line.sections }] : [])] : [];
 
-for (const entry of plays.filter((play) => /^(variables: declared|back:|choices after a condition|sections:)/.test(play.name))) {
+for (const entry of plays.filter((play) => /^(variables: declared|back:|choices after a condition|sections:|data:)/.test(play.name))) {
   test(`preview, as in the game: ${entry.name}`, () => {
     const { play, memory } = start(entry.text, entry.section);
     const said: unknown[][] = [['shown', ...look(play.line)]];

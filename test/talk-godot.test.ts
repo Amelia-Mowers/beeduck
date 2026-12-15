@@ -15,18 +15,19 @@ type Play = { name: string; expect: { said: unknown[]; state?: Record<string, un
 
 test('talk in Godot: the same cases, and conversations that keep their place through edits', { skip: !hasGodot }, () => {
   assert.equal(spawnSync('godot', ['--headless', '--path', project, '--import'], { timeout: 120_000 }).status, 0, 'godot --import');
-  const ran = spawnSync('godot', ['--headless', '--path', project, 'res://tests/talk_probe.tscn'], { env: { ...process.env, TALK_CASES: casesPath, TALK_PLAYS: playsPath, TALK_EXPRESSIONS: join(import.meta.dirname, 'talk-expr-cases.json') }, encoding: 'utf8', timeout: 90_000 });
+  const ran = spawnSync('godot', ['--headless', '--path', project, 'res://tests/talk_probe.tscn'], { env: { ...process.env, BEEDUCK_SOURCE: 'local', TALK_CASES: casesPath, TALK_PLAYS: playsPath, TALK_EXPRESSIONS: join(import.meta.dirname, 'talk-expr-cases.json') }, encoding: 'utf8', timeout: 90_000 });
   const lines = ran.stdout.split('\n').filter((l) => l.startsWith('BD|')).map((l) => JSON.parse(l.slice(3)));
   assert.doesNotMatch(ran.stderr, /SCRIPT ERROR|Parse Error/, ran.stderr);
 
-  const cases = JSON.parse(readFileSync(casesPath, 'utf8')) as { name: string; sections?: unknown; vars?: unknown; problems: number; says?: string }[];
-  const parsed = lines.find((l) => l.kind === 'cases')?.parsed as { sections: unknown; vars: unknown; problems: string[] }[];
+  const cases = JSON.parse(readFileSync(casesPath, 'utf8')) as { name: string; sections?: unknown; vars?: unknown; data?: unknown; problems: number; says?: string }[];
+  const parsed = lines.find((l) => l.kind === 'cases')?.parsed as { sections: unknown; vars: unknown; data: unknown; problems: string[] }[];
   assert.ok(parsed, `the probe said nothing:\n${ran.stdout}\n${ran.stderr}`);
   cases.forEach((entry, i) => {
     assert.equal(parsed[i].problems.length, entry.problems, `${entry.name}: ${JSON.stringify(parsed[i].problems)}`);
     if (entry.says) assert.ok(parsed[i].problems.some((message) => message.includes(entry.says!)), `${entry.name}: ${JSON.stringify(parsed[i].problems)}`);
     if (entry.sections) assert.deepEqual(parsed[i].sections, entry.sections, entry.name);
     if (entry.vars) assert.deepEqual(parsed[i].vars, entry.vars, entry.name);
+    if (entry.data) assert.deepEqual(parsed[i].data, entry.data, entry.name);
   });
 
   // Expressions on variables: Godot's answers are the ones the editor's preview is held to.

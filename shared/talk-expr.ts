@@ -14,7 +14,45 @@
 export type Num = { n: number; int: boolean };
 export type Value = boolean | string | Num;
 export type Result = { ok: true; value: Value } | { ok: false; why: string };
-export type Vars = ReadonlyMap<string, Value>;
+/**
+ * A data file of the project, or a table or list inside one, as dialogue reads it: `data items = "data/items.csv"`
+ * and then `items.sword.damage`. Read-only, and the same in the browser as in the game.
+ */
+export class Data {
+  readonly raw: unknown;
+  /** How the expression got here, for saying what is missing: items.sword */
+  readonly path: string;
+  constructor(raw: unknown, path: string) {
+    this.raw = raw;
+    this.path = path;
+  }
+}
+export type Vars = ReadonlyMap<string, Value | Data>;
+
+/** A CSV cell as the game types it: a whole number, a number, true or false, or the text as written. */
+export function cellValue(cell: string): unknown {
+  const trimmed = cell.trim();
+  if (/^[-+]?\d+$/.test(trimmed) || /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/.test(trimmed)) return Number(trimmed);
+  if (trimmed === 'true' || trimmed === 'false') return trimmed === 'true';
+  return cell;
+}
+/**
+ * A data file as dialogue reads it. JSON is itself. CSV is its rows by their first cell, each row its cells by
+ * the header's names. `cells` is the CSV already split into rows of cells. Null if the text does not read.
+ */
+export function readData(name: string, format: 'json' | 'csv', text: string, cells?: string[][]): Data | null {
+  if (format === 'json') {
+    try { return new Data(JSON.parse(text), name); } catch { return null; }
+  }
+  const table: Record<string, Record<string, unknown>> = {};
+  const [header, ...rows] = cells ?? [];
+  if (!header) return new Data(table, name);
+  for (const row of rows) {
+    if (row.length === 1 && row[0] === '') continue;
+    table[row[0]] = Object.fromEntries(header.map((column, i) => [column.trim(), cellValue(row[i] ?? '')]));
+  }
+  return new Data(table, name);
+}
 
 export const int = (n: number): Num => ({ n, int: true });
 export const float = (n: number): Num => ({ n, int: false });
@@ -65,7 +103,7 @@ function tokens(code: string): Token[] | string {
 }
 
 /** What one part of an expression came to: a value, or the reason there is none. `game` says the reason is that it is the game's to know. */
-type Part = { value: Value } | { why: string; game: boolean };
+type Part = { value: Value } | { why: string; game: boolean; table?: Data };
 const known = (part: Part): part is { value: Value } => 'value' in part;
 const fail = (why: string): Part => ({ why, game: false });
 
@@ -98,8 +136,30 @@ export function operate(op: string, a: Value, b: Value): Value | Error {
  * The value of an expression, from the variables alone. `preview` is true here and false in the game.
  * Fails, with the reason, when the answer depends on something only the game knows.
  */
-export function evaluate(code: string, vars: Vars): Result {
+export function evaluate(code: string, vars: Vars, misses?: string[]): Result {
   const read = tokens(code);
+  /** Something asked of the project's data that is not in it: said, and kept for the editor to mark. */
+  const miss = (why: string): Part => { misses?.push(why); return fail(why); };
+  /** One thing out of the data: a plain value, or the table or list it is. A number with no fraction is whole. */
+  const out = (raw: unknown, path: string): Part | Data => {
+    if (typeof raw === 'number') return { value: Number.isInteger(raw) ? int(raw) : float(raw) };
+    if (typeof raw === 'string' || typeof raw === 'boolean') return { value: raw };
+    if (raw === null || raw === undefined) return fail(`${path} is empty`);
+    return new Data(raw, path);
+  };
+  const entry = (data: Data, key: Value): Part | Data => {
+    const shown = isNum(key) ? toText(key) : JSON.stringify(key);
+    if (Array.isArray(data.raw)) {
+      if (!isNum(key) || !key.int) return fail(`${data.path} is a list, read by position: ${data.path}[0]`);
+      const at = key.n < 0 ? data.raw.length + key.n : key.n;
+      return at >= 0 && at < data.raw.length ? out(data.raw[at], `${data.path}[${shown}]`) : miss(`${data.path} has ${data.raw.length} in it, so there is no ${data.path}[${shown}]`);
+    }
+    if (typeof key !== 'string') return fail(`${data.path} is read by name, as in ${data.path}["name"]`);
+    const record = data.raw as Record<string, unknown>;
+    return Object.hasOwn(record, key) ? out(record[key], /^[A-Za-z_][A-Za-z0-9_]*$/.test(key) ? `${data.path}.${key}` : `${data.path}[${shown}]`) : miss(`${data.path} has no ${shown}`);
+  };
+  const has = (data: Data, key: Value): boolean => (Array.isArray(data.raw) ? data.raw.some((item) => { const found = out(item, ''); return !(found instanceof Data) && known(found) && same(found.value, key); }) : typeof key === 'string' && Object.hasOwn(data.raw as object, key));
+  const whole = (data: Data): Part => ({ why: `${data.path} is a whole ${Array.isArray(data.raw) ? 'list' : 'table'} here: name one value in it, as in ${data.path}${Array.isArray(data.raw) ? '[0]' : '.name'}`, game: false, table: data });
   if (typeof read === 'string') return { ok: false, why: read };
   let at = 0;
   const peek = (): Token => read[at];
@@ -146,6 +206,8 @@ export function evaluate(code: string, vars: Vars): Result {
       at++;
       const right = sum();
       if (!known(left)) continue;
+      // Is it one of the names in a table of the project's data, or one of the things in a list?
+      if (op.text === 'in' && 'table' in right && right.table) { left = { value: has(right.table, left.value) }; continue; }
       if (!known(right)) { left = right; continue; }
       const a = left.value, b = right.value;
       if (op.text === 'in') left = typeof a === 'string' && typeof b === 'string' ? { value: b.includes(a) } : fail('"in" works here between two pieces of text');
@@ -212,7 +274,8 @@ export function evaluate(code: string, vars: Vars): Result {
           part = value instanceof Error ? fail(value.message) : { value };
         }
       } else if (name === 'preview') part = { value: true };
-      else if (vars.has(name)) part = { value: vars.get(name)! };
+      else if (vars.get(name) instanceof Data) return reach(vars.get(name) as Data);
+      else if (vars.has(name)) part = { value: vars.get(name) as Value };
       else part = { why: `"${name}" is the game's to know, so the preview cannot tell`, game: true };
     } else return fail(token.kind === 'end' ? 'Something is missing at the end' : `"${token.text}" is not expected here`);
     // What follows a name with a dot, a call or an index is the game's, unless it was a plain value.
@@ -225,9 +288,61 @@ export function evaluate(code: string, vars: Vars): Result {
     }
   };
 
+  /** Into the project's data: .name, ["name"], [0], and .get(), .has() and .size() as a Dictionary or Array has them. */
+  const reach = (from: Data): Part => {
+    let here: Part | Data = from;
+    for (;;) {
+      const next = peek();
+      if (next.kind !== 'op' || !['.', '['].includes(next.text)) return here instanceof Data ? whole(here) : here;
+      at++;
+      let key: Part;
+      let method = '';
+      const args: Part[] = [];
+      if (next.text === '[') {
+        key = ternary();
+        if (!take(']')) return fail('A [ is never closed');
+      } else {
+        const named = read[at];
+        if (named.kind !== 'name') return fail('A name is expected after the dot');
+        at++;
+        key = { value: named.text };
+        if (take('(')) {
+          method = named.text;
+          if (!take(')')) {
+            do args.push(ternary()); while (take(','));
+            if (!take(')')) return fail('A ( is never closed');
+          }
+        }
+      }
+      if (!(here instanceof Data)) {
+        // Past a plain value there is nothing to reach into, unless something failed on the way.
+        if (known(here)) here = fail('A plain value has nothing inside it to read');
+        continue;
+      }
+      if (method !== '') {
+        const unknown = args.find((arg) => !known(arg));
+        const given = args.map((arg) => (arg as { value: Value }).value);
+        if (unknown && !(method === 'get' && args.length === 2 && known(args[0]))) here = unknown;
+        else if (method === 'size' && args.length === 0) here = { value: int(Array.isArray(here.raw) ? here.raw.length : Object.keys(here.raw as object).length) };
+        else if (method === 'has' && args.length === 1) here = { value: has(here, given[0]) };
+        else if (method === 'get' && (args.length === 1 || args.length === 2) && !Array.isArray(here.raw)) {
+          const found: boolean = typeof given[0] === 'string' && Object.hasOwn(here.raw as object, given[0]);
+          here = found || args.length === 1 ? entry(here, given[0]) : args[1];
+        } else here = fail(`The preview reads data with .get(), .has() and .size(): it does not know .${method}() with ${args.length} in the brackets`);
+      } else here = known(key) ? entry(here, key.value) : key;
+    }
+  };
+
   const result = ternary();
   if (peek().kind !== 'end') return { ok: false, why: `"${peek().text}" is not expected here` };
   return known(result) ? { ok: true, value: result.value } : { ok: false, why: result.why };
+}
+
+/** What an expression asks of the project's data that is not in it: a row or a column that does not exist. */
+export function dataMisses(code: string, vars: Vars): string[] {
+  const misses: string[] = [];
+  evaluate(code, vars, misses);
+  return [...new Set(misses)];
 }
 
 /** The names an expression starts from that are not variables: what it asks of the game. */

@@ -19,6 +19,8 @@ signal changed(name: String, value: Variant)
 var _sources: Dictionary = {}   # the file (or dialogue) declaring -> { name: starting value }
 var _starts: Dictionary = {}    # name -> starting value, across all of them
 var _values: Dictionary = {}
+var _data_sources: Dictionary = {}  # the file declaring -> { name: path of a data file }
+var _data: Dictionary = {}          # name -> path, across all of them
 var _journal: Array = []        # [name, the value before], oldest first
 var _dropped: int = 0           # how many old entries were let go
 const JOURNAL_MAX := 4000
@@ -47,6 +49,32 @@ func declare(source: String, starts: Dictionary) -> void:
 			changed.emit(name, _starts[name])
 		elif _starts[name] is int and _values[name] is float and _values[name] == floorf(_values[name]):
 			_values[name] = int(_values[name])
+
+
+## The data files one dialogue file names ([code]data items = "data/items.csv"[/code]),
+## replacing what it named before. Dialogue reads them by these names and does not change them.
+func declare_data(source: String, names: Dictionary) -> void:
+	if names.is_empty():
+		_data_sources.erase(source)
+	else:
+		_data_sources[source] = names
+	_data = {}
+	var sources: Array = _data_sources.keys()
+	sources.sort()
+	for from: String in sources:
+		for name: String in _data_sources[from]:
+			if not _data.has(name):
+				_data[name] = _data_sources[from][name]
+
+
+## The data file a name stands for, or "" if it is not a data name.
+func data_path(name: String) -> String:
+	return _data.get(name, "")
+
+
+## The data files dialogue names: name -> path.
+func data_names() -> Dictionary:
+	return _data.duplicate()
 
 
 static func _same(a: Variant, b: Variant) -> bool:

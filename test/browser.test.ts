@@ -183,8 +183,8 @@ test('browser: the line a game is on is marked, and carets are still shared whil
 });
 
 test('browser: a dialogue file is played in the editor with the project\'s variables, which can be set there; a running game\'s are shown and set too', { skip }, async () => {
-  const SHOP = 'var gold = 10\n@shop [#location=shop]\nKeeper: [#calm] You have {{gold}} of {{purse.max}}.\n@end shop\n$> purse.open()\nset gold -= 3\n- Pay [b]now[/b]. [if gold >= 5]\n    set met = true\n    Keeper: Paid, {{gold}} left. {{met}}\n- Leave.\n    Keeper: Bye.\n';
-  const made = await project('Played', { 'dialogue/flags.bdtalk': 'var met = false\n', 'dialogue/shop.bdtalk': SHOP });
+  const SHOP = 'var gold = 10\n@shop [#location=shop]\nKeeper: [#calm] You have {{gold}} of {{purse.max}}.\n@end shop\n$> purse.open()\nset gold -= 3\n- Pay [b]now[/b]. [if gold >= 5]\n    set met = true\n    Keeper: Paid, {{gold}} left. {{met}}\n- Leave.\n    Keeper: Bye. {{items.sword.damage}} {{items.swrod.x}}\ndata items = "data/items.csv"\n';
+  const made = await project('Played', { 'dialogue/flags.bdtalk': 'var met = false\n', 'dialogue/shop.bdtalk': SHOP, 'data/items.csv': ITEMS });
   const mia = await person('mia');
   await open(mia, made.id, 'dialogue/shop.bdtalk');
   await eventually(() => assert.match(made.text('dialogue/shop.bdtalk') ?? '', /\[[a-z0-9]{6}\] Keeper: Bye/));
@@ -193,6 +193,8 @@ test('browser: a dialogue file is played in the editor with the project\'s varia
   await eventually(async () => assert.deepEqual(await text('.talk-game'), ['{{purse.max}}']));
   assert.deepEqual(await text('.talk-now'), []);
   assert.ok(!(await mia.sees('.tool', '◀ Back game')));
+  // The project's data is read by the name the file gives it: not the game's, and a row that is not there is marked.
+  await eventually(async () => assert.deepEqual(await text('.cm-lintRange-error'), ['{{items.swrod.x}}']));
 
   // The preview: the first line, the value it could not fill said with its line, and the variable beside where it is declared.
   await mia.click('.filebar .tool', 'Preview');

@@ -68,6 +68,10 @@ func set_text(text: String) -> bool:
 		starts[found["name"]] = found["value"]
 	_source = path if path != "" else "@%d" % get_instance_id()
 	memory.declare(_source, starts)
+	var named: Dictionary = {}
+	for found: Dictionary in parsed["data"]:
+		named[found["name"]] = found["path"]
+	memory.declare_data(_source, named)
 	_program = _compile(sections)
 	changed.emit()
 	return problems.is_empty()
@@ -77,6 +81,7 @@ func _notification(what: int) -> void:
 	# A dialogue made from text takes its variables with it when it goes.
 	if what == NOTIFICATION_PREDELETE and _source.begins_with("@"):
 		memory.declare(_source, {})
+		memory.declare_data(_source, {})
 
 
 ## The names of the labels, in the order written. Lines before the first label are under one named "".

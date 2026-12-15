@@ -12,8 +12,8 @@ import { forceLinting, linter, lintGutter, type Diagnostic } from '@codemirror/l
 import { cleanType, cleanTypes, DEFAULT_TYPES, typeFor, validPattern, validSchemaPath, type FileType, type Settings } from '../../shared/filetypes.ts';
 import { dataProblems } from './checks.ts';
 import { gamesAt, talk, talkProblems, valueButton, worldIs } from './talk.ts';
-import { parse as parseTalk, readLine, variableProblems, type Talk } from '../../shared/talk.ts';
-import { float, int, type Value } from '../../shared/talk-expr.ts';
+import { parse as parseTalk, readLine, variableProblems, type NamedData, type Talk } from '../../shared/talk.ts';
+import { type Data, float, int, readData, type Value } from '../../shared/talk-expr.ts';
 import { Memory, Play, type Part } from '../../shared/talk-play.ts';
 import { mountGrid, type Grid } from './grid.ts';
 import { fitsTable, MAX_TABLE_CELLS, readCsv } from '../../shared/csv.ts';
@@ -496,7 +496,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     if (types.some((entry) => entry.schema === path)) {
       try { JSON.parse(content); found.push(...schemaProblems(locateJson(content))); } catch { /* not JSON yet: the strict check says so */ }
     }
-    if (type.format === 'talk') found.push(...variableProblems(parseTalk(content), path, declarations()).map((problem) => ({ ...problem, to: Math.min(problem.to, content.length), severity: 'error' as const })));
+    if (type.format === 'talk') found.push(...variableProblems(parseTalk(content), path, declarations(), namedData()).map((problem) => ({ ...problem, to: Math.min(problem.to, content.length), severity: 'error' as const })));
     if ((type.format === 'json' || type.format === 'csv') && type.schema && type.schema !== path) found.push(...schemaCheck(type.format, content, type.schema, files.get(type.schema)?.toString() ?? null));
     return found;
   }
@@ -1077,6 +1077,31 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     for (const path of [...parsed.keys()]) if (!files.has(path)) parsed.delete(path);
     return found;
   }
+  /** The data files dialogue names (data items = "data/items.csv"), each read as the game reads it. */
+  const dataRead = new Map<string, { text: string; value: Data | null }>();
+  function namedData(): Map<string, NamedData> {
+    declarations();
+    const found = new Map<string, NamedData>();
+    const config = settings();
+    for (const from of [...parsed.keys()].sort()) {
+      for (const named of parsed.get(from)!.talk.data) {
+        if (found.has(named.name)) continue;
+        const file = files.get(named.path);
+        const format = typeFor(named.path, config).format;
+        if (!file) found.set(named.name, { path: named.path, from, value: null, why: `${named.path} is not a file in this project` });
+        else if (format !== 'json' && format !== 'csv') found.set(named.name, { path: named.path, from, value: null, why: `${named.path} is not a JSON or CSV file, so dialogue cannot read values from it` });
+        else {
+          const text = file.toString();
+          const key = `${named.name}\n${named.path}`;
+          if (dataRead.get(key)?.text !== text) dataRead.set(key, { text, value: readData(named.name, format, text, format === 'csv' ? readCsv(text).map((row) => row.cells.map((cell) => cell.value)) : undefined) });
+          const value = dataRead.get(key)!.value;
+          found.set(named.name, { path: named.path, from, value, ...(value ? {} : { why: `${named.path} does not read as JSON at the moment` }) });
+        }
+      }
+    }
+    return found;
+  }
+  const dataNow = (): Map<string, Data> => new Map([...namedData()].flatMap(([name, found]) => (found.value ? [[name, found.value] as [string, Data]] : [])));
   const startsNow = (): Map<string, Value> => new Map([...declarations()].map(([name, found]) => [name, found.value]));
 
   /** This person's own running game, as the server says: where it is and what the variables hold. */
@@ -1106,11 +1131,12 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       }
       values = { where: 'your running game', of: held, set: (name, value) => void askGame({ set: { name, value: typeof value === 'object' ? value.n : value } }) };
     }
-    const now = JSON.stringify([[...starts], values?.where, [...(values?.of ?? [])]]);
+    const data = dataNow();
+    const now = JSON.stringify([[...starts], [...data].map(([name, found]) => [name, found.raw]), values?.where, [...(values?.of ?? [])]]);
     if (view === worldView && now === worldShown) return;
     worldView = view;
     worldShown = now;
-    view.dispatch({ effects: worldIs.of({ declared: starts, values }) });
+    view.dispatch({ effects: worldIs.of({ declared: new Map<string, Value | Data>([...data, ...starts]), values }) });
   }
 
   function startPlay(fromCursor = false): void {
@@ -1118,6 +1144,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     playMemory.declare(startsNow());
     if (!fromCursor) playMemory.reset();
     playing = new Play(parseTalk(view.state.doc.toString()), playMemory);
+    playing.data = dataNow();
     let key: string | null = null;
     if (fromCursor) {
       for (let n = view.state.doc.lineAt(view.state.selection.main.head).number; n >= 1 && !key; n--) {
@@ -1139,6 +1166,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     playTimer = setTimeout(() => {
       if (playing && view && openPath && !previewing) {
         playMemory.declare(startsNow());
+        playing.data = dataNow();
         playing.adopt(parseTalk(view.state.doc.toString()));
         renderPlay();
       } else showWorld();

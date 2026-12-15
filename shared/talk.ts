@@ -24,7 +24,7 @@
 // the server (writing keys). The game has its own parser, held to the same
 // cases in test/talk-cases.json.
 
-import { evaluate, gameNames, literal, type Value } from './talk-expr.ts';
+import { Data, dataMisses, evaluate, gameNames, literal, type Value } from './talk-expr.ts';
 
 const LETTERS = 'bcdfghjkmnpqrstvwxz';
 const DIGITS = '23456789';
@@ -56,7 +56,7 @@ export type SpanKind = 'key' | 'comment' | 'section' | 'speaker' | 'tag' | 'code
 export type Span = { from: number; to: number; kind: SpanKind };
 export type Problem = { from: number; to: number; message: string };
 /** `section` is a label line (~ name); `region` and `region_end` open and close a section (@name, @end name). */
-export type LineKind = 'blank' | 'comment' | 'section' | 'region' | 'region_end' | 'line' | 'choice' | 'jump' | 'if' | 'elif' | 'else' | 'mutation' | 'var' | 'set';
+export type LineKind = 'blank' | 'comment' | 'section' | 'region' | 'region_end' | 'line' | 'choice' | 'jump' | 'if' | 'elif' | 'else' | 'mutation' | 'var' | 'set' | 'data';
 
 /** One line of the file as written. Offsets count from the start of the text. */
 export type TalkLine = {
@@ -106,7 +106,9 @@ export type Node =
 export type Section = { name: string; line: number; body: Node[] };
 /** A variable a file declares: `var gold = 10`. Variables belong to the whole project. */
 export type Var = { name: string; value: Value; line: number };
-export type Talk = { sections: Section[]; vars: Var[]; problems: Problem[]; lines: TalkLine[] };
+/** A data file a dialogue file names, to read from: `data items = "data/items.csv"`. Like a variable, the name is the whole project's. */
+export type DataName = { name: string; path: string; line: number };
+export type Talk = { sections: Section[]; vars: Var[]; data: DataName[]; problems: Problem[]; lines: TalkLine[]; text: string };
 
 /** Read one line. `from` is where it starts in the whole text. */
 export function readLine(raw: string, number: number, from: number, problems: Problem[] = []): TalkLine {
@@ -246,6 +248,17 @@ export function readLine(raw: string, number: number, from: number, problems: Pr
     if (found[1] === 'preview') problem('"preview" is taken: it is true in the editor\'s preview and false in the game');
     else if (value === null) problem('A variable starts from a plain value: a number, true, false or "text"', body.length - found[2].length, found[2].length);
     else line.value = value;
+  } else if ((found = /^data\s+([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)\s*(.*)$/.exec(body))) {
+    // A name for one of the project's data files, which dialogue can then read and not change.
+    line.kind = 'data';
+    line.name = found[1];
+    span(0, 4, 'keyword');
+    span(body.indexOf(found[1], 4), found[1].length, 'target');
+    span(body.length - found[2].length, found[2].length, 'code');
+    const path = literal(found[2]);
+    if (found[1] === 'preview') problem('"preview" is taken: it is true in the editor\'s preview and false in the game');
+    else if (typeof path !== 'string' || path === '') problem('A data name is given a JSON or CSV file of the project, in quotes: data items = "data/items.csv"', body.length - found[2].length, found[2].length);
+    else line.code = path;
   } else if ((found = /^set\s+([A-Za-z_][A-Za-z0-9_]*)\s*(=(?!=)|[-+*/%]=)\s*(.*)$/.exec(body))) {
     // A change to a variable. Unlike $>, it can be undone, and the preview can do it too.
     line.kind = 'set';
@@ -346,6 +359,7 @@ export function parse(text: string): Talk {
   const at = (line: TalkLine, message: string): void => { problems.push({ from: line.keyTo, to: Math.max(line.to, line.keyTo + 1), message }); };
 
   const vars: Var[] = [];
+  const data: DataName[] = [];
   /** Every section opened, and the ones not closed yet, outermost first. */
   const regions: { name: string; line: number }[] = [];
   const unclosed: string[] = [];
@@ -354,7 +368,15 @@ export function parse(text: string): Talk {
     if (line.kind === 'var') {
       // Wherever it is written, a variable is declared for the whole project: it is not a step of the conversation.
       if (vars.some((other) => other.name === line.name)) at(line, `There is already a variable named ${line.name}`);
+      else if (data.some((other) => other.name === line.name)) at(line, `${line.name} already names a data file`);
       else if (line.value !== undefined) vars.push({ name: line.name!, value: line.value, line: line.number });
+      continue;
+    }
+    if (line.kind === 'data') {
+      // Like a variable, declared for the whole project wherever it is written.
+      if (data.some((other) => other.name === line.name)) at(line, `${line.name} already names a data file`);
+      else if (vars.some((other) => other.name === line.name)) at(line, `There is already a variable named ${line.name}`);
+      else if (line.code !== undefined) data.push({ name: line.name!, path: line.code, line: line.number });
       continue;
     }
     if (line.kind === 'section') {
@@ -462,7 +484,7 @@ export function parse(text: string): Talk {
     problems.push({ from: span.from, to: span.to, message: `There is no label or section named ${line.target} in this file` });
   }
   problems.sort((a, b) => a.from - b.from);
-  return { sections, vars, problems, lines };
+  return { sections, vars, data, problems, lines, text };
 }
 
 /** Whether a line of this kind is something a conversation can be stopped on or come back to, and so carries a key. */
@@ -537,26 +559,50 @@ export function withoutKeys(text: string): string {
     .replace(KEY_ANYWHERE, (whole, key: string) => (validKey(key) ? '' : whole))).join('\n');
 }
 
+/** The expression inside a piece of code as it is written in a line: {{ this }}, [if this], [show_if this]. */
+export const expressionIn = (code: string): string => code.replace(/^\{\{|\}\}$/g, '').replace(/^\[(?:show_if|if)\b|\]$/g, '');
+
+/** A data file named by the project's dialogue: the file, the dialogue file that names it, and what it holds (null, with why, if it cannot be read). */
+export type NamedData = { path: string; from: string; value: Data | null; why?: string };
+
 /**
- * What is wrong with how a file uses variables, which takes knowing the whole project's:
- * `declared` is every variable of the project with the file that declares it.
+ * What is wrong with how a file uses variables and data, which takes knowing the whole project's:
+ * `declared` is every variable of the project with the file that declares it, `named` every data name.
  */
-export function variableProblems(talk: Talk, path: string, declared: ReadonlyMap<string, { value: Value; path: string }>): Problem[] {
+export function variableProblems(talk: Talk, path: string, declared: ReadonlyMap<string, { value: Value; path: string }>, named: ReadonlyMap<string, NamedData> = new Map()): Problem[] {
   const problems: Problem[] = [];
-  const starts = new Map([...declared].map(([name, found]) => [name, found.value]));
+  const starts = new Map<string, Value | Data>([...declared].map(([name, found]) => [name, found.value]));
+  // Data that could not be read is still a name the project knows: only what is asked of it cannot be checked.
+  const unread = new Set<string>();
+  for (const [name, found] of named) { if (found.value) starts.set(name, found.value); else unread.add(name); }
   const at = (line: TalkLine, message: string): void => { problems.push({ from: line.keyTo, to: Math.max(line.to, line.keyTo + 1), message }); };
   for (const line of talk.lines) {
     const name = line.name ?? '';
     if (line.kind === 'var' && declared.has(name) && declared.get(name)!.path !== path) at(line, `${name} is already declared in ${declared.get(name)!.path}. A variable belongs to the whole project, so it is declared once.`);
-    else if (line.kind === 'set') {
-      if (!declared.has(name)) at(line, `There is no variable named ${name}. Declare it with: var ${name} = 0`);
-      const games = gameNames(line.code ?? '', starts);
+    else if (line.kind === 'var' && named.has(name)) at(line, `${name} already names a data file, in ${named.get(name)!.from}`);
+    else if (line.kind === 'data' && line.code !== undefined) {
+      const found = named.get(name);
+      if (declared.has(name)) at(line, `There is already a variable named ${name}, in ${declared.get(name)!.path}`);
+      else if (found && found.from !== path) at(line, `${name} already names a data file, in ${found.from}. A name belongs to the whole project, so it is given once.`);
+      else if (found && !found.value) at(line, found.why ?? `${line.code} could not be read`);
+    } else if (line.kind === 'set') {
+      if (named.has(name)) at(line, `${name} is the project's data, which dialogue reads and does not change. Edit ${named.get(name)!.path} to change it.`);
+      else if (!declared.has(name)) at(line, `There is no variable named ${name}. Declare it with: var ${name} = 0`);
+      const games = gameNames(line.code ?? '', starts).filter((game) => !unread.has(game));
       const read = evaluate(line.code ?? '', starts);
-      if (games.length > 0) at(line, `A set line works with variables only, and "${games[0]}" is not one. To change the game, use $>.`);
+      if (games.length > 0) at(line, `A set line works with variables and data only, and "${games[0]}" is neither. To change the game, use $>.`);
       else if (!read.ok && /not expected|missing|never closed|cannot read|needs an "else"/.test(read.why)) at(line, read.why);
     } else if (line.kind === 'mutation') {
-      const set = /^([A-Za-z_][A-Za-z0-9_]*)\s*(?:=(?!=)|[-+*/%]=)/.exec(line.code ?? '');
-      if (set && declared.has(set[1])) at(line, `${set[1]} is a variable: change it with "set ${line.code}", so the change can be undone.`);
+      const set = /^([A-Za-z_][A-Za-z0-9_]*)\b[^=]*?(?:=(?!=)|[-+*/%]=)/.exec(line.code ?? '');
+      const whole = /^([A-Za-z_][A-Za-z0-9_]*)\s*(?:=(?!=)|[-+*/%]=)/.exec(line.code ?? '');
+      if (whole && declared.has(whole[1])) at(line, `${whole[1]} is a variable: change it with "set ${line.code}", so the change can be undone.`);
+      else if (set && named.has(set[1])) at(line, `${set[1]} is the project's data, which dialogue reads and does not change. Edit ${named.get(set[1])!.path} to change it.`);
+    }
+    // Anything asked of the data that is not in it: a row or a column that does not exist.
+    if (line.kind === 'var' || line.kind === 'data') continue;
+    for (const span of line.spans) {
+      if (span.kind !== 'code') continue;
+      for (const miss of dataMisses(expressionIn(talk.text.slice(span.from, span.to)), starts)) problems.push({ from: span.from, to: span.to, message: `${miss}.` });
     }
   }
   return problems;

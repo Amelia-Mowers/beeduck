@@ -45,7 +45,7 @@ func _ready() -> void:
 	var parsed: Array = []
 	for case: Dictionary in cases:
 		var result: Dictionary = Parser.parse(case["text"])
-		parsed.append({ "vars": _strip(result["vars"]), "sections": _strip(result["sections"]), "problems": result["problems"].map(func(p: Dictionary) -> String: return p["message"]) })
+		parsed.append({ "data": _strip(result["data"]), "vars": _strip(result["vars"]), "sections": _strip(result["sections"]), "problems": result["problems"].map(func(p: Dictionary) -> String: return p["message"]) })
 	print("BD|", JSON.stringify({ "kind": "cases", "parsed": parsed }))
 
 	# Expressions on variables alone, as Godot works them out: the editor's preview is held to the same answers.

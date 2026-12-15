@@ -23,6 +23,7 @@ static var _name: RegEx = RegEx.create_from_string("^[A-Za-z_][A-Za-z0-9_]*$")
 static var _jump: RegEx = RegEx.create_from_string("^=>(<?)\\s*(.*)$")
 static var _condition: RegEx = RegEx.create_from_string("^(if|elif)(?:\\s+(.*))?$")
 static var _var: RegEx = RegEx.create_from_string("^var\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*=(?!=)\\s*(.*)$")
+static var _data: RegEx = RegEx.create_from_string("^data\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*=(?!=)\\s*(.*)$")
 static var _set: RegEx = RegEx.create_from_string("^set\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(=(?!=)|[-+*/%]=)\\s*(.*)$")
 static var _whole: RegEx = RegEx.create_from_string("^-?\\d+$")
 static var _fraction: RegEx = RegEx.create_from_string("^-?\\d+\\.\\d+$")
@@ -151,6 +152,19 @@ static func read_line(raw: String, number: int, problems: Array) -> Dictionary:
 			problem.call("A variable starts from a plain value: a number, true, false or \"text\"")
 		else:
 			line["value"] = value
+		return line
+	found = _data.search(body)
+	if found:
+		# A name for one of the project's data files, which dialogue can then read and not change.
+		line["kind"] = "data"
+		line["name"] = found.get_string(1)
+		var path: Variant = literal(found.get_string(2))
+		if line["name"] == "preview":
+			problem.call("\"preview\" is taken: it is true in the editor's preview and false in the game")
+		elif not path is String or path == "":
+			problem.call("A data name is given a JSON or CSV file of the project, in quotes: data items = \"data/items.csv\"")
+		else:
+			line["path"] = path
 		return line
 	found = _set.search(body)
 	if found:
@@ -315,6 +329,7 @@ static func parse(text: String) -> Dictionary:
 		problems.append({ "line": line["number"], "message": message })
 
 	var vars: Array = []
+	var data: Array = []
 	var regions: Dictionary = {}  # every section opened: name -> its line
 	var unclosed: Array = []      # the ones not closed yet, outermost first
 	for line: Dictionary in lines:
@@ -325,8 +340,19 @@ static func parse(text: String) -> Dictionary:
 			# Wherever it is written, a variable is declared for the whole project: it is not a step of the conversation.
 			if vars.any(func(other: Dictionary) -> bool: return other["name"] == line["name"]):
 				say.call(line, "There is already a variable named %s" % line["name"])
+			elif data.any(func(other: Dictionary) -> bool: return other["name"] == line["name"]):
+				say.call(line, "%s already names a data file" % line["name"])
 			elif line.has("value"):
 				vars.append({ "name": line["name"], "value": line["value"], "line": line["number"] })
+			continue
+		if kind == "data":
+			# Like a variable, declared for the whole project wherever it is written.
+			if data.any(func(other: Dictionary) -> bool: return other["name"] == line["name"]):
+				say.call(line, "%s already names a data file" % line["name"])
+			elif vars.any(func(other: Dictionary) -> bool: return other["name"] == line["name"]):
+				say.call(line, "There is already a variable named %s" % line["name"])
+			elif line.has("path"):
+				data.append({ "name": line["name"], "path": line["path"], "line": line["number"] })
 			continue
 		if kind == "section":
 			if line["indent"] > 0:
@@ -434,4 +460,4 @@ static func parse(text: String) -> Dictionary:
 			continue
 		problems.append({ "line": line["number"], "message": "There is no label or section named %s in this file" % target })
 	problems.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["line"] < b["line"])
-	return { "sections": sections, "vars": vars, "problems": problems }
+	return { "sections": sections, "vars": vars, "data": data, "problems": problems }
