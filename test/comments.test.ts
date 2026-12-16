@@ -58,3 +58,24 @@ test('comments: a game is not given them, and a tool that asks is', async () => 
   const plain = await (await fetch(`${server.base}/raw/${id}/manifest`, { headers })).json() as { files: { path: string }[] };
   assert.deepEqual(plain.files.map((file) => file.path), ['gate.bdtalk']);
 });
+
+test('comments: when someone last looked is kept for them by the server, the same from every machine', async () => {
+  const began = Date.now();
+  // Here for the first time: everything said before now has been looked at.
+  const first = await call('GET', `/api/projects/${id}/seen`, { cookie: viewer });
+  assert.equal(first.status, 200);
+  assert.ok(first.data.feed >= began && Object.keys(first.data.files).length === 0);
+  assert.deepEqual((await call('GET', `/api/projects/${id}/seen`, { cookie: viewer })).data, first.data, 'and it stays so');
+  // A file's comments looked at, from one machine; another signed in as the same person is told.
+  const file = await call('POST', `/api/projects/${id}/seen`, { cookie: viewer, body: { path: 'gate.bdtalk' } });
+  assert.ok(file.data.files['gate.bdtalk'] >= began && file.data.feed === first.data.feed);
+  const elsewhere = await helpers.signIn(server.base, 'vera');
+  assert.deepEqual((await call('GET', `/api/projects/${id}/seen`, { cookie: elsewhere })).data, file.data);
+  // The feed looked at: that covers every file.
+  const feed = await call('POST', `/api/projects/${id}/seen`, { cookie: elsewhere, body: { path: null } });
+  assert.ok(feed.data.feed >= file.data.files['gate.bdtalk'] && Object.keys(feed.data.files).length === 0);
+  // Each person's own; not for strangers; not for nonsense.
+  assert.notDeepEqual((await call('GET', `/api/projects/${id}/seen`, { cookie: owner })).data.feed, undefined);
+  assert.equal((await call('GET', `/api/projects/${id}/seen`, { cookie: stranger })).status, 404);
+  assert.equal((await call('POST', `/api/projects/${id}/seen`, { cookie: viewer, body: { path: '../x' } })).status, 400);
+});

@@ -1020,19 +1020,27 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   let feedArchived = false;
   /** What counted as new when the feed was opened, kept while it stays open. */
   let feedSince: number | null = null;
-  /** When this person last looked: at the feed, and at each file's comments. Their own, kept in this browser. */
-  const SEEN = `beeduck-comments-seen-${projectId}`;
-  function seenAt(): { feed: number; files: Record<string, number> } {
-    try { const kept = JSON.parse(localStorage.getItem(SEEN) ?? ''); if (typeof kept?.feed === 'number') return { feed: kept.feed, files: typeof kept.files === 'object' && kept.files ? kept.files : {} }; } catch { /* first time here */ }
-    // Someone new to a project is not told that everything ever said is unread.
-    const first = { feed: Date.now(), files: {} };
-    localStorage.setItem(SEEN, JSON.stringify(first));
-    return first;
+  /**
+   * When this person last looked: at the feed, and at each file's comments. Kept by the server, so it
+   * is the same on every machine they use; nothing counts as new until the server has said.
+   */
+  let seen: { feed: number; files: Record<string, number> } = { feed: Date.now(), files: {} };
+  let seenKnown = Boolean(sample);
+  const seenAt = (): { feed: number; files: Record<string, number> } => seen;
+  async function loadSeen(): Promise<void> {
+    if (sample) return;
+    try { seen = await api('GET', `/projects/${projectId}/seen`); seenKnown = true; showUnread(); if (tab === 'comments') renderThreads(); } catch { /* asked again when the page is next looked at */ }
   }
+  void loadSeen();
+  // Come back to after a while, perhaps having read them on another machine.
+  const seenOnReturn = (): void => { if (!document.hidden) void loadSeen(); };
+  document.addEventListener('visibilitychange', seenOnReturn);
   function markSeen(path: string | null): void {
-    const seen = seenAt();
-    if (path === null) { seen.feed = Date.now(); seen.files = {}; } else seen.files[path] = Date.now();
-    localStorage.setItem(SEEN, JSON.stringify(seen));
+    if (!seenKnown) return;
+    // Said to the server only when it changes what counts as new.
+    const news = everyThread().some((entry) => (path === null || entry.path === path) && entry.last.by !== user.login && entry.last.at > Math.max(seen.feed, seen.files[entry.path] ?? 0));
+    if (path === null) { if (news || Object.keys(seen.files).length > 0) seen = { feed: Date.now(), files: {} }; } else if (news) seen.files[path] = Date.now();
+    if (news && !sample) void api('POST', `/projects/${projectId}/seen`, { path }).catch(() => {});
     showUnread();
   }
   /** Every thread of the project, with the last thing said in it. */
@@ -1044,7 +1052,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     const button = tabButtons.comments;
     if (!button) return;
     const seen = seenAt();
-    const count = everyThread().filter(({ path, thread, last }) => !thread.archived && last.by !== user.login && last.at > Math.max(seen.feed, seen.files[path] ?? 0)).length;
+    const count = !seenKnown ? 0 : everyThread().filter(({ path, thread, last }) => !thread.archived && last.by !== user.login && last.at > Math.max(seen.feed, seen.files[path] ?? 0)).length;
     let badge = button.querySelector<HTMLElement>('.badge');
     if (count === 0) return void badge?.remove();
     if (!badge) button.append(badge = h('span', { class: 'badge' }));
@@ -1074,7 +1082,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     if (commentsAll) {
       // The feed: every thread of the project, the one last spoken in first.
       const since = feedSince ?? seenAt().feed;
-      feedSince = since;
+      if (seenKnown) feedSince = since;
       const all = everyThread().filter((entry) => (feedArchived || !entry.thread.archived) && (!feedMine || mine(entry.thread))).sort((a, b) => b.last.at - a.last.at);
       const toggle = (on: boolean, label: string, title: string, flip: () => void): HTMLElement => h('button', { type: 'button', class: 'tool', title, 'aria-pressed': String(on), onclick: () => { flip(); renderThreads(); } }, label);
       put(list, h('div', { class: 'feed-filters' }, toggle(feedMine, 'Names me', 'Only threads that name you', () => { feedMine = !feedMine; }), toggle(feedArchived, 'Archived too', 'Threads that were put away as well', () => { feedArchived = !feedArchived; })),
@@ -2178,6 +2186,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       clearTimeout(fullTimer);
       clearInterval(reportTimer);
       document.removeEventListener('keydown', onKey);
+      document.removeEventListener('visibilitychange', seenOnReturn);
       revealedToken = null;
       tokenAsk++;
       watchSchema(null);

@@ -1401,8 +1401,15 @@ test('browser: comments are made on lines, words and rows, answered by a viewer,
   assert.equal(await mia.sees('.topbar .tool .badge'), false, 'all of it was looked at');
   assert.equal((await call('POST', `/api/projects/${made.id}/comments`, { cookie: cookies.sam, body: { path: 'gate.bdtalk', text: 'One more thing.' } })).status, 200);
   await mia.until(`document.querySelector('.topbar .tool .badge')?.textContent === '1'`, 'one unread on the button');
+  // What has been looked at is kept by the server: another machine of theirs counts the same one, and no more.
+  const phone = await person('mia');
+  await open(phone, made.id, 'lore.md');
+  await phone.until(`document.querySelector('.topbar .tool .badge')?.textContent === '1'`, 'the same one unread on another machine');
   await mia.click('.topbar .tool', 'Comments');
   await mia.until(`document.querySelector('.feed-entry .feed-new') && !document.querySelector('.topbar .tool .badge')`, 'the feed, and the count gone');
+  // Looked at here, it is not new there either, once that machine is looked at again.
+  await phone.js(`document.dispatchEvent(new Event('visibilitychange'))`);
+  await phone.until(`!document.querySelector('.topbar .tool .badge')`, 'the count gone on the other machine');
   if (process.env.BEEDUCK_SHOT_FEED) writeFileSync(process.env.BEEDUCK_SHOT_FEED, Buffer.from((await mia.send('Page.captureScreenshot')).data, 'base64'));
   // An entry leads to its place, with the file's own threads.
   await mia.click('.feed-entry', 'Row sword');

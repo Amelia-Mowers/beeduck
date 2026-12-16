@@ -233,7 +233,7 @@ export function createCore(db: Db, options: Options) {
 
   /** Remove a project and everything kept for it. Call inside a transaction. */
   function wipeProject(id: string): void {
-    for (const table of ['members', 'tokens', 'doc_updates', 'versions', 'file_versions', 'settings_versions', 'reports', 'report_runs', 'snapshots', 'cli_links', 'cli_connects']) {
+    for (const table of ['members', 'tokens', 'doc_updates', 'versions', 'file_versions', 'settings_versions', 'reports', 'report_runs', 'snapshots', 'cli_links', 'cli_connects', 'comments_seen']) {
       db.prepare(`DELETE FROM ${table} WHERE project_id = ?`).run(id);
     }
     db.prepare('DELETE FROM projects WHERE id = ?').run(id);
@@ -812,6 +812,7 @@ export function createCore(db: Db, options: Options) {
         transaction(db, () => {
           for (const project of owned) wipeProject(project.id);
           db.prepare('DELETE FROM members WHERE user_id = ?').run(user.id);
+          db.prepare('DELETE FROM comments_seen WHERE user_id = ?').run(user.id);
           db.prepare('DELETE FROM tokens WHERE user_id = ?').run(user.id);
           db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id);
           db.prepare('DELETE FROM old_logins WHERE user_id = ?').run(user.id);
@@ -930,6 +931,7 @@ export function createCore(db: Db, options: Options) {
         if (!other || (!isOwner && other.id !== user.id)) throw new HttpError(403, 'Only the owner can remove members');
         if (other.id === project.owner_id) throw new HttpError(400, 'The owner cannot be removed');
         db.prepare('DELETE FROM members WHERE project_id = ? AND user_id = ?').run(project.id, other.id);
+        db.prepare('DELETE FROM comments_seen WHERE project_id = ? AND user_id = ?').run(project.id, other.id);
         // Their read tokens for this project go with them.
         db.prepare('DELETE FROM tokens WHERE project_id = ? AND user_id = ?').run(project.id, other.id);
         rooms.get(project.id)?.kick(other.login);
@@ -945,6 +947,29 @@ export function createCore(db: Db, options: Options) {
           LEFT JOIN users u ON u.id = t.user_id
           WHERE t.project_id = ? AND (? OR t.user_id = ?) ORDER BY t.id`).all(user.id, project.id, isOwner ? 1 : 0, user.id);
         return json(200, { tokens });
+      }
+
+      case 'GET projects/:id/seen':
+      case 'POST projects/:id/seen': {
+        // When this person last looked at the project's comments, so that what is new to them is the same
+        // on every machine. Someone here for the first time has looked at everything said before now.
+        const kept = db.prepare('SELECT feed, files FROM comments_seen WHERE project_id = ? AND user_id = ?').get(project.id, user.id) as { feed: number; files: string } | undefined;
+        let files: Record<string, number> = {};
+        try { files = kept ? JSON.parse(kept.files) : {}; } catch { /* start again */ }
+        let feed = kept?.feed ?? Date.now();
+        if (request.method === 'POST') {
+          // Looked at the feed of every file (path null), or at one file's comments.
+          const { path } = await readBody(request);
+          if (path === null || path === undefined) { feed = Date.now(); files = {}; }
+          else if (typeof path === 'string' && validPath(path)) {
+            files[path] = Date.now();
+            // Not without end: the files looked at longest ago are forgotten first.
+            const most = Object.entries(files).sort((a, b) => b[1] - a[1]).slice(0, 500);
+            files = Object.fromEntries(most);
+          } else throw new HttpError(400, 'Looked at the comments of a file (path), or of all of them (null)');
+        }
+        if (request.method === 'POST' || !kept) db.prepare('INSERT INTO comments_seen (project_id, user_id, feed, files) VALUES (?, ?, ?, ?) ON CONFLICT (project_id, user_id) DO UPDATE SET feed = excluded.feed, files = excluded.files').run(project.id, user.id, feed, JSON.stringify(files));
+        return json(200, { feed, files });
       }
 
       case 'POST projects/:id/comments': {

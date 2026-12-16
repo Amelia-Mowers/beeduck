@@ -170,6 +170,17 @@ CREATE TABLE IF NOT EXISTS cli_connects (
   user_id INTEGER,
   created_at INTEGER NOT NULL
 );
+
+-- When each person last looked at a project's comments: at the feed of all of
+-- them, and at each file's (JSON, path -> time). Theirs alone, and the same on
+-- every machine they sign in from.
+CREATE TABLE IF NOT EXISTS comments_seen (
+  project_id TEXT NOT NULL,
+  user_id INTEGER NOT NULL,
+  feed INTEGER NOT NULL,
+  files TEXT NOT NULL DEFAULT '{}',
+  PRIMARY KEY (project_id, user_id)
+);
 `;
 
 /** Create the tables, and bring a database made by an older version up to date. */
