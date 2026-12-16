@@ -1015,6 +1015,42 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
           onclick: () => writeNotes(path, (source) => archiveThread(source, thread.id, !thread.archived, { by: user.login, at: Date.now() })) }, thread.archived ? 'Restore' : 'Archive')),
       box);
   }
+  /** The feed: only threads that name me, and those put away too. */
+  let feedMine = false;
+  let feedArchived = false;
+  /** What counted as new when the feed was opened, kept while it stays open. */
+  let feedSince: number | null = null;
+  /** When this person last looked: at the feed, and at each file's comments. Their own, kept in this browser. */
+  const SEEN = `beeduck-comments-seen-${projectId}`;
+  function seenAt(): { feed: number; files: Record<string, number> } {
+    try { const kept = JSON.parse(localStorage.getItem(SEEN) ?? ''); if (typeof kept?.feed === 'number') return { feed: kept.feed, files: typeof kept.files === 'object' && kept.files ? kept.files : {} }; } catch { /* first time here */ }
+    // Someone new to a project is not told that everything ever said is unread.
+    const first = { feed: Date.now(), files: {} };
+    localStorage.setItem(SEEN, JSON.stringify(first));
+    return first;
+  }
+  function markSeen(path: string | null): void {
+    const seen = seenAt();
+    if (path === null) { seen.feed = Date.now(); seen.files = {}; } else seen.files[path] = Date.now();
+    localStorage.setItem(SEEN, JSON.stringify(seen));
+    showUnread();
+  }
+  /** Every thread of the project, with the last thing said in it. */
+  function everyThread(): { path: string; thread: Thread; last: { by: string; at: number; text: string } }[] {
+    return [...files.keys()].filter((path) => isNotes(path) && files.has(notedPath(path))).flatMap((side) => notesOf(notedPath(side)).threads.map((thread) => ({ path: notedPath(side), thread, last: thread.replies.at(-1) ?? thread })));
+  }
+  /** On the Comments button: how many threads someone else has spoken in since this person looked. */
+  function showUnread(): void {
+    const button = tabButtons.comments;
+    if (!button) return;
+    const seen = seenAt();
+    const count = everyThread().filter(({ path, thread, last }) => !thread.archived && last.by !== user.login && last.at > Math.max(seen.feed, seen.files[path] ?? 0)).length;
+    let badge = button.querySelector<HTMLElement>('.badge');
+    if (count === 0) return void badge?.remove();
+    if (!badge) button.append(badge = h('span', { class: 'badge' }));
+    badge.textContent = count > 99 ? '99+' : String(count);
+    badge.title = `${count} ${count === 1 ? 'thread has' : 'threads have'} something new`;
+  }
   let threadsLater: ReturnType<typeof setTimeout> | undefined;
   function renderThreads(): void {
     const list = panel.querySelector<HTMLElement>('.thread-list');
@@ -1036,14 +1072,29 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       return { open: open.sort((a, b) => a.at - b.at || a.thread.at - b.thread.at), archived };
     };
     if (commentsAll) {
-      const all = [...files.keys()].filter((path) => isNotes(path) && files.has(notedPath(path))).map((path) => ({ path: notedPath(path), ...cardsFor(notedPath(path)) })).filter((entry) => entry.open.length > 0)
-        .sort((a, b) => Number(b.open.some((entry) => mine(entry.thread))) - Number(a.open.some((entry) => mine(entry.thread))) || a.path.localeCompare(b.path));
-      put(list, all.length === 0 && h('p', { class: 'note' }, 'No open comments in this project.'),
-        ...all.map((entry) => h('div', { class: 'thread-file' }, h('button', { type: 'button', class: 'found-file', onclick: () => openAt(entry.path, '') }, entry.path, entry.open.some((one) => mine(one.thread)) && h('span', { class: 'pill' }, 'names you')), ...entry.open.map((one) => one.card))));
+      // The feed: every thread of the project, the one last spoken in first.
+      const since = feedSince ?? seenAt().feed;
+      feedSince = since;
+      const all = everyThread().filter((entry) => (feedArchived || !entry.thread.archived) && (!feedMine || mine(entry.thread))).sort((a, b) => b.last.at - a.last.at);
+      const toggle = (on: boolean, label: string, title: string, flip: () => void): HTMLElement => h('button', { type: 'button', class: 'tool', title, 'aria-pressed': String(on), onclick: () => { flip(); renderThreads(); } }, label);
+      put(list, h('div', { class: 'feed-filters' }, toggle(feedMine, 'Names me', 'Only threads that name you', () => { feedMine = !feedMine; }), toggle(feedArchived, 'Archived too', 'Threads that were put away as well', () => { feedArchived = !feedArchived; })),
+        all.length === 0 && h('p', { class: 'note' }, feedMine ? 'Nothing names you.' : 'Nothing has been said in this project yet.'),
+        ...all.slice(0, 200).map(({ path, thread, last }) => {
+          const text = files.get(path)?.toString() ?? '';
+          const where = whereIs(path, thread, text, typeFor(path, settings()).format === 'talk' ? talkAt(path) ?? parseTalk(text) : null);
+          const fresh = last.at > Math.max(since, seenAt().files[path] ?? 0) && last.by !== user.login;
+          return h('button', { type: 'button', class: `feed-entry${thread.archived ? ' archived' : ''}`, 'data-thread': thread.id, onclick: () => { commentsAll = false; goToThread(path, thread); if (tab === 'comments') renderComments(); } },
+            h('span', { class: 'feed-where' }, fresh && h('span', { class: 'feed-new', title: 'New since you last looked' }), h('b', {}, path), where.gone || !thread.on ? '' : ` · ${where.label}`),
+            h('span', { class: 'feed-said' }, h('b', {}, `${last.by}: `), ...saidWords(short(last.text.replace(/\s+/g, ' '), 140))),
+            h('span', { class: 'feed-foot note' }, timeAgo(last.at), thread.replies.length > 0 && ` · ${thread.replies.length} ${thread.replies.length === 1 ? 'reply' : 'replies'}`, mine(thread) && h('span', { class: 'pill' }, 'names you'), thread.archived && h('span', { class: 'pill' }, 'archived')));
+        }));
+      // Looked at: nothing in it is new the next time.
+      markSeen(null);
       return;
     }
     if (!openPath || isNotes(openPath)) return put(list, h('p', { class: 'note' }, 'Open a file to see what has been said about it.'));
     const { open, archived } = cardsFor(openPath);
+    markSeen(openPath);
     const kept = list.querySelector<HTMLDetailsElement>('details')?.open ?? false;
     put(list, open.length === 0 && h('p', { class: 'note' }, 'Nothing has been said about this file yet.'), ...open.map((entry) => entry.card),
       archived.length > 0 && h('details', { class: 'thread-archived', open: kept ? '' : undefined }, h('summary', {}, `Archived (${archived.length})`), ...archived));
@@ -1067,11 +1118,13 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     };
     // Enter sends, as it does wherever messages are typed; Shift and Enter is a new line.
     words.addEventListener('keydown', (event) => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); void send(); } });
-    const scope = (all: boolean, label: string): HTMLElement => h('button', { type: 'button', 'aria-pressed': String(commentsAll === all), onclick: () => { commentsAll = all; renderComments(); } }, label);
-    panelFrame('Comments', h('div', { class: 'seg', role: 'group', 'aria-label': 'Which comments' }, scope(false, 'This file'), scope(true, 'Whole project')),
+    const scope = (all: boolean, label: string): HTMLElement => h('button', { type: 'button', 'aria-pressed': String(commentsAll === all), onclick: () => { commentsAll = all; feedSince = null; renderComments(); } }, label);
+    panelFrame('Comments',
       h('div', { class: 'thread-list' }),
       !commentsAll && openPath && !isNotes(openPath) && h('div', { class: 'thread-new' }, h('p', { class: 'note thread-target' }), h('div', { class: 'thread-box' }, words, iconButton('send', 'Comment', () => void send(), 'primary thread-send'))));
     panel.querySelector('.panel-body')?.classList.add('comments-body');
+    // Which comments, beside the panel's name.
+    panel.querySelector('.panel-head h2')?.after(h('div', { class: 'seg comments-scope', role: 'group', 'aria-label': 'Which comments' }, scope(false, 'This file'), scope(true, 'All files')));
     showTarget();
     renderThreads();
   }
@@ -1096,6 +1149,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
 
   /** Other files changed: what the open document shows of them may read differently now. */
   let docsTimer: ReturnType<typeof setTimeout> | undefined;
+  let unreadTimer: ReturnType<typeof setTimeout> | undefined;
   let panelTimer: ReturnType<typeof setTimeout> | undefined;
   doc.on('update', () => {
     clearTimeout(docsTimer);
@@ -1106,7 +1160,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       relint(view);
     }, 400);
     marksSoon();
-    if (tab === 'comments') { clearTimeout(threadsLater); threadsLater = setTimeout(renderThreads, 300); }
+    if (tab === 'comments') { clearTimeout(threadsLater); threadsLater = setTimeout(renderThreads, 300); } else { clearTimeout(unreadTimer); unreadTimer = setTimeout(showUnread, 500); }
     if (tab === 'links' || (tab === 'search' && searchWords.trim() !== '')) { clearTimeout(panelTimer); panelTimer = setTimeout(() => { if (tab === 'links') void renderPanel(); else if (tab === 'search') { const list = panel.querySelector<HTMLElement>('.found-list'); if (list) renderSearch(list); } }, 600); }
   });
 
@@ -1321,6 +1375,7 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   function showTab(next: Tab | null): void {
     // A token on show is put away whenever the panel closes or moves on, and an answer still on its way is ignored.
     if (next !== tab) { revealedToken = null; tokenAsk++; }
+    if (next !== tab) feedSince = null;
     const previous = tab;
     tab = next;
     drawer(false);

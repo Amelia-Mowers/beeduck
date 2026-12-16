@@ -1384,13 +1384,31 @@ test('browser: comments are made on lines, words and rows, answered by a viewer,
   await mia.until(`document.querySelector('.thread-list .thread-on')?.textContent === 'Row sword'`, 'the thread on the row');
   assert.match(notes('items.csv'), /"on":\{"row":"sword"\}/);
 
-  // The whole project: every file with open threads.
-  await mia.click('.panel .seg button', 'Whole project');
-  await mia.until(`document.querySelectorAll('.thread-file').length === 3`, 'the three files');
-  assert.deepEqual(await mia.js(`[...document.querySelectorAll('.thread-file > .found-file')].map((e) => e.firstChild.textContent)`), ['gate.bdtalk', 'items.csv', 'lore.md']);
+  // The feed: every thread of the project, the one last spoken in first, each leading to its place.
+  await mia.click('.panel .seg button', 'All files');
+  await mia.until(`document.querySelectorAll('.feed-entry').length === 4`, 'the four threads');
+  const feed = (): Promise<string[][]> => mia.js(`[...document.querySelectorAll('.feed-entry')].map((e) => [e.querySelector('.feed-where').textContent, e.querySelector('.feed-said').textContent])`);
+  assert.deepEqual(await feed(), [['items.csv · Row sword', 'mia: Too weak.'], ['lore.md · “The maul is slow.”', 'mia: Is it?'], ['gate.bdtalk', 'sam: Shouty.'], ['gate.bdtalk · Guard: Thanks.!', 'sam: It is fine.']]);
+  // Someone else speaks while it is open: their thread comes to the top, marked as new.
+  assert.equal((await call('POST', `/api/projects/${made.id}/comments`, { cookie: cookies.sam, body: { path: 'lore.md', text: 'Slower than the sword, @mia?' } })).status, 200);
+  await mia.until(`document.querySelector('.feed-entry .feed-new') && document.querySelectorAll('.feed-entry').length === 5`, 'the new thread, marked');
+  assert.deepEqual((await feed())[0], ['lore.md', 'sam: Slower than the sword, @mia?']);
+  await mia.click('.feed-filters .tool', 'Names me');
+  await mia.until(`document.querySelectorAll('.feed-entry').length === 1`, 'only what names them');
+  await mia.click('.feed-filters .tool', 'Names me');
+  // Closed, the button counts the threads someone else has spoken in since.
+  await mia.click('.panel .icon-button', 'Close panel');
+  assert.equal(await mia.sees('.topbar .tool .badge'), false, 'all of it was looked at');
+  assert.equal((await call('POST', `/api/projects/${made.id}/comments`, { cookie: cookies.sam, body: { path: 'gate.bdtalk', text: 'One more thing.' } })).status, 200);
+  await mia.until(`document.querySelector('.topbar .tool .badge')?.textContent === '1'`, 'one unread on the button');
+  await mia.click('.topbar .tool', 'Comments');
+  await mia.until(`document.querySelector('.feed-entry .feed-new') && !document.querySelector('.topbar .tool .badge')`, 'the feed, and the count gone');
+  if (process.env.BEEDUCK_SHOT_FEED) writeFileSync(process.env.BEEDUCK_SHOT_FEED, Buffer.from((await mia.send('Page.captureScreenshot')).data, 'base64'));
+  // An entry leads to its place, with the file's own threads.
+  await mia.click('.feed-entry', 'Row sword');
+  await mia.until(`document.querySelector('.crumb .leaf')?.textContent === 'items.csv' && document.querySelector('.thread-list .thread-on')?.textContent === 'Row sword'`, 'the row\'s file and its thread');
 
   // What is said about a file goes with it when it is renamed.
-  await mia.click('.panel .seg button', 'This file');
   await mia.click('.tree button', 'Rename or move items.csv');
   await mia.until(`document.activeElement?.matches('.tree input') && document.activeElement.value === 'items.csv'`, 'the name to be editable');
   await mia.press('a', { control: true });
