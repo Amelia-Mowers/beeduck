@@ -1001,15 +1001,19 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
   }
   function threadCard(path: string, thread: Thread, where: { label: string; gone: boolean }): HTMLElement {
     const spoken = (said: { by: string; at: number; text: string }): HTMLElement => h('div', { class: 'thread-said' }, h('div', { class: 'thread-by' }, h('b', {}, said.by || 'someone'), h('span', { class: 'note' }, timeAgo(said.at))), h('p', {}, ...saidWords(said.text)));
-    const answer = h('input', { type: 'text', class: 'thread-answer', placeholder: 'Reply', 'aria-label': 'Reply', maxlength: '4000' });
+    const answer = h('input', { type: 'text', class: 'thread-answer', placeholder: 'Reply, then Enter', 'aria-label': 'Reply', maxlength: '4000' });
     const send = async (): Promise<void> => { const words = answer.value; if (words.trim() === '') return; answer.value = ''; if (!(await say(path, null, words, thread.id))) answer.value = words; };
-    answer.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); void send(); } });
+    answer.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); void send(); } if (event.key === 'Escape' && answer.value === '') { event.stopPropagation(); box.hidden = true; } });
+    // The field to answer in is out of the way until asked for.
+    const box = h('div', { class: 'thread-reply', hidden: true }, answer);
     return h('article', { class: `thread${thread.archived ? ' archived' : ''}`, 'data-thread': thread.id },
       h('button', { type: 'button', class: `thread-on${where.gone ? ' gone' : ''}`, title: 'Go there', onclick: () => goToThread(path, thread) }, where.gone ? `${where.label ? `${where.label} · ` : ''}the text this was about is gone` : where.label),
       spoken(thread), ...thread.replies.map(spoken),
-      !thread.archived && h('div', { class: 'thread-reply' }, answer, h('button', { type: 'button', class: 'tool', onclick: () => void send() }, 'Reply')),
-      info.canEdit && h('button', { type: 'button', class: 'quiet thread-archive', title: thread.archived ? 'Bring this thread back' : 'Put this thread away. It is kept, and History shows when.',
-        onclick: () => writeNotes(path, (source) => archiveThread(source, thread.id, !thread.archived, { by: user.login, at: Date.now() })) }, thread.archived ? 'Restore' : 'Archive'));
+      h('div', { class: 'thread-acts' },
+        !thread.archived && h('button', { type: 'button', class: 'quiet', onclick: () => { box.hidden = false; answer.focus(); } }, 'Reply'),
+        info.canEdit && h('button', { type: 'button', class: 'quiet thread-archive', title: thread.archived ? 'Bring this thread back' : 'Put this thread away. It is kept, and History shows when.',
+          onclick: () => writeNotes(path, (source) => archiveThread(source, thread.id, !thread.archived, { by: user.login, at: Date.now() })) }, thread.archived ? 'Restore' : 'Archive')),
+      box);
   }
   let threadsLater: ReturnType<typeof setTimeout> | undefined;
   function renderThreads(): void {
@@ -1025,7 +1029,9 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
       const open = [], archived = [];
       for (const thread of notesOf(path).threads) {
         const where = whereIs(path, thread, text, talk);
-        if (thread.archived) archived.push(threadCard(path, thread, where)); else open.push({ thread, card: threadCard(path, thread, where), at: where.gone ? Infinity : where.at });
+        const card = threadCard(path, thread, where);
+        card.dataset.at = String(thread.at);
+        if (thread.archived) archived.push(card); else open.push({ thread, card, at: where.gone ? Infinity : where.at });
       }
       return { open: open.sort((a, b) => a.at - b.at || a.thread.at - b.thread.at), archived };
     };
@@ -1047,13 +1053,25 @@ export async function openWorkspace(root: HTMLElement, user: User, projectId: st
     if (tab === 'comments' && target) target.textContent = `On ${placeNow().label}`;
   }
   function renderComments(): void {
-    const words = h('textarea', { class: 'thread-words', rows: '3', placeholder: 'Say something. @name names someone.', 'aria-label': 'New comment', maxlength: '4000' });
-    const send = async (): Promise<void> => { if (!openPath) return; const typed = words.value; if (typed.trim() === '') return void words.focus(); const place = placeNow(); words.value = ''; if (!(await say(openPath, place.on, typed, null))) words.value = typed; };
-    words.addEventListener('keydown', (event) => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); void send(); } });
+    // As in any place for messages: what has been said above, and the box to say more at the bottom.
+    const words = h('textarea', { class: 'thread-words', rows: '2', placeholder: 'Comment. @name names someone.', 'aria-label': 'New comment', maxlength: '4000' });
+    const send = async (): Promise<void> => {
+      if (!openPath) return;
+      const typed = words.value;
+      if (typed.trim() === '') return void words.focus();
+      const place = placeNow();
+      words.value = '';
+      if (!(await say(openPath, place.on, typed, null))) { words.value = typed; return; }
+      // The new thread is where its line is in the file, which may not be the end: bring it into sight.
+      setTimeout(() => { const list = panel.querySelector<HTMLElement>('.thread-list'); [...(list?.querySelectorAll<HTMLElement>(':scope > .thread') ?? [])].sort((a, b) => Number(b.dataset.at) - Number(a.dataset.at))[0]?.scrollIntoView({ block: 'nearest' }); }, 350);
+    };
+    // Enter sends, as it does wherever messages are typed; Shift and Enter is a new line.
+    words.addEventListener('keydown', (event) => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); void send(); } });
     const scope = (all: boolean, label: string): HTMLElement => h('button', { type: 'button', 'aria-pressed': String(commentsAll === all), onclick: () => { commentsAll = all; renderComments(); } }, label);
     panelFrame('Comments', h('div', { class: 'seg', role: 'group', 'aria-label': 'Which comments' }, scope(false, 'This file'), scope(true, 'Whole project')),
-      !commentsAll && openPath && !isNotes(openPath) && h('div', { class: 'thread-new' }, h('p', { class: 'note thread-target' }), words, h('button', { type: 'button', class: 'primary', onclick: () => void send() }, 'Comment')),
-      h('div', { class: 'thread-list' }));
+      h('div', { class: 'thread-list' }),
+      !commentsAll && openPath && !isNotes(openPath) && h('div', { class: 'thread-new' }, h('p', { class: 'note thread-target' }), h('div', { class: 'thread-box' }, words, iconButton('send', 'Comment', () => void send(), 'primary thread-send'))));
+    panel.querySelector('.panel-body')?.classList.add('comments-body');
     showTarget();
     renderThreads();
   }

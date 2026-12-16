@@ -1302,7 +1302,7 @@ test('browser: comments are made on lines, words and rows, answered by a viewer,
   await mia.until(`document.querySelector('.thread-target')?.textContent.startsWith('On line 3: Guard: Thanks.')`, 'what the comment would be on');
   await mia.click('.thread-words');
   await mia.type('Too polite? @sam what do you think');
-  await mia.click('.thread-new button', 'Comment');
+  await mia.press('Enter');
   await mia.until(`document.querySelectorAll('.thread-list > .thread').length === 1`, 'the thread');
   assert.deepEqual(await threads(mia), [['Guard: Thanks.', 'mia: Too polite? @sam what do you think']]);
   await eventually(() => assert.match(notes('gate.bdtalk'), new RegExp(`^\\{"thread":"[a-z0-9]{6}","on":\\{"key":"${keyOf('Guard: Thanks')}"\\},"by":"mia","at":\\d+,"text":"Too polite\\? @sam what do you think"\\}\\n$`)));
@@ -1316,7 +1316,7 @@ test('browser: comments are made on lines, words and rows, answered by a viewer,
   await sam.click('.topbar .tool', 'Comments');
   await sam.until(`document.querySelector('.thread .mention.me')?.textContent === '@sam'`, 'the thread, naming them');
   assert.equal(await sam.sees('.thread-archive'), false, 'archiving is for those who can edit');
-  await sam.click('.thread-answer');
+  await sam.click('.thread-acts button', 'Reply');
   await sam.type('It is fine.');
   await sam.press('Enter');
   await mia.until(`document.querySelectorAll('.thread-said').length === 2`, 'the answer');
@@ -1324,9 +1324,10 @@ test('browser: comments are made on lines, words and rows, answered by a viewer,
   await sam.click('.cm-line', 'Halt');
   await sam.click('.thread-words');
   await sam.type('Shouty.');
-  await sam.click('.thread-new button', 'Comment');
+  await sam.click('.thread-new .thread-send');
   await mia.until(`document.querySelectorAll('.thread-list > .thread').length === 2`, 'the viewer\'s thread');
   assert.deepEqual((await threads(mia)).map((thread) => thread[0]), ['Guard: Halt.', 'Guard: Thanks.'], 'in the order of the file');
+  assert.ok(await mia.js(`document.querySelector('.thread-new').getBoundingClientRect().top > document.querySelector('.thread-list').getBoundingClientRect().top && Math.abs(document.querySelector('.thread-new').getBoundingClientRect().bottom - document.querySelector('.panel').getBoundingClientRect().bottom) < 2`), 'the box to write in is at the bottom, under what has been said');
   if (process.env.BEEDUCK_SHOT_COMMENTS) writeFileSync(process.env.BEEDUCK_SHOT_COMMENTS, Buffer.from((await mia.send('Page.captureScreenshot')).data, 'base64'));
 
   // Archived: put away, kept, and brought back.
@@ -1369,7 +1370,7 @@ test('browser: comments are made on lines, words and rows, answered by a viewer,
   await mia.until(`document.querySelector('.thread-target')?.textContent === 'On “The maul is slow.”'`, 'the words selected');
   await mia.click('.thread-words');
   await mia.type('Is it?');
-  await mia.click('.thread-new button', 'Comment');
+  await mia.press('Enter');
   await mia.until(`document.querySelector('.note-quote')?.textContent === 'The maul is slow.'`, 'the words tinted');
   assert.match(notes('lore.md'), /"on":\{"quote":"The maul is slow\.","before":"# Lore\\n\\n","after":"\\n"\}/);
 
@@ -1379,7 +1380,7 @@ test('browser: comments are made on lines, words and rows, answered by a viewer,
   await mia.until(`document.querySelector('.thread-target')?.textContent === 'On the row sword'`, 'the row stood in');
   await mia.click('.thread-words');
   await mia.type('Too weak.');
-  await mia.click('.thread-new button', 'Comment');
+  await mia.press('Enter');
   await mia.until(`document.querySelector('.thread-list .thread-on')?.textContent === 'Row sword'`, 'the thread on the row');
   assert.match(notes('items.csv'), /"on":\{"row":"sword"\}/);
 
